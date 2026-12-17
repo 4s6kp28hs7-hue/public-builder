@@ -37,6 +37,27 @@ final class AgentTools {
     static let writeTools: Set<String> = ["write_file", "edit_file", "delete_file", "run_file", "run_python", "browser_run_js", "browser_devtools"]
 
     // "./src/a.py", "/a.py" → "src/a.py", "a.py"
+    // The first path of a tool call that would leave the open folder (nil: all inside).
+    // Keys that hold paths or names of files; ids of controls ("file:a/b.py") are checked too
+    static let pathKeys = ["path", "new_path", "folder", "paths", "new_name", "name", "from", "to", "source", "target", "pdf"]
+    static func pathOutsideFolder(_ input: [String: Any]) -> String? {
+        for k in pathKeys {
+            var values: [String] = []
+            if let v = input[k] as? String { values = [v] }
+            else if let a = input[k] as? [String] { values = a }
+            for v in values {
+                // a list like "a.py, b.py" (git paths) and ids like "file:x" or "explorer.file:x"
+                for part in v.split(whereSeparator: { $0 == "," || $0 == "\n" }) {
+                    var t = part.trimmingCharacters(in: .whitespaces)
+                    if let c = t.lastIndex(of: ":"), !t.hasPrefix("http") { t = String(t[t.index(after: c)...]) }
+                    let comps = t.replacingOccurrences(of: "\\", with: "/").split(separator: "/")
+                    if comps.contains("..") || t.contains("\0") || t.hasPrefix("~") { return String(part) }
+                }
+            }
+        }
+        return nil
+    }
+
     static func cleanPath(_ s: String) -> String {
         var t = s.trimmingCharacters(in: .whitespacesAndNewlines)
         while t.hasPrefix("./") { t.removeFirst(2) }
@@ -141,6 +162,12 @@ final class AgentTools {
             let need = AgentAccess.level(of: name)
             return AgentResult(text: "Not allowed: \(name) needs \"\(need.title)\" access, and Idle Pro is set to \"\(access.title)\" (the user can change it in Idle Pro, in the AI panel).",
                                isError: true)
+        }
+        // only the folder open in Idle Pro: a path that climbs out of it ("../x", "a/../../x") is refused
+        // (found in the final exam of the computer use: write_file "../fuori.py" wrote next to the folder)
+        if let bad = AgentTools.pathOutsideFolder(input) {
+            return AgentResult(text: "Not allowed: \"\(bad)\" is outside the folder open in Idle Pro. "
+                               + "Use paths inside the folder, like main.py or src/app.py.", isError: true)
         }
         let activity = ClaudeActivity.shared
         // the user pressed Stop: nothing runs until Resume (or 20 s without calls)

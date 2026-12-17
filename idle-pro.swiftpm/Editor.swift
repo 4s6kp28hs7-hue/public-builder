@@ -857,6 +857,24 @@ final class CodeTextView: UITextView, NSTextStorageDelegate {
         }
     }
     
+    // Text put in by the app (changes from Claude, Git, Aula live, extensions, completion): exactly that text.
+    // iPadOS can still turn " and ' into curly quotes here even with smartQuotesType = .no (seen on
+    // build-60: lines written by Claude showed “ ” in the editor while the file had " "), and the
+    // curly ones would end up in the file at the next save and break the code
+    override func replace(_ range: UITextRange, withText text: String) {
+        let loc = offset(from: beginningOfDocument, to: range.start)
+        super.replace(range, withText: text)
+        let len = (text as NSString).length
+        let ns = textStorage.string as NSString
+        guard len > 0, loc >= 0, loc + len <= ns.length else { return }
+        let r = NSRange(location: loc, length: len)
+        if ns.substring(with: r) != text {
+            textStorage.beginEditing()
+            textStorage.replaceCharacters(in: r, with: text)
+            textStorage.endEditing()
+        }
+    }
+
     // Typing and Backspace with more cursors act on all of them
     override func insertText(_ text: String) {
         if !extraSelections.isEmpty && markedTextRange == nil {
@@ -1721,6 +1739,13 @@ struct CodeEditor: UIViewRepresentable {
             if tv.text != text {
                 // only the part that changed: the cursor stays where it is (Aula live, Git, extensions)
                 tv.replaceTextKeepingCursor(text)
+                // still different (the system changed some characters on the way): put it in as it is
+                if tv.textStorage.string != text {
+                    let sel = tv.selectedRange
+                    tv.textStorage.replaceCharacters(in: NSRange(location: 0, length: tv.textStorage.length), with: text)
+                    let n = (text as NSString).length
+                    tv.selectedRange = NSRange(location: min(sel.location, n), length: 0)
+                }
                 Highlighter.apply(to: tv.textStorage, plain: plainText, language: language)
                 tv.pendingEdit = nil
                 tv.typingAttributes = Highlighter.baseAttributes
