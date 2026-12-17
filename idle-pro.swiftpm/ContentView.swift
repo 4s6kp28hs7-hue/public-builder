@@ -163,6 +163,14 @@ struct TerminalOutputView: View {
             .onChange(of: term.inputPrompt) { _, _ in
                 DispatchQueue.main.async { scrollToEnd(proxy, lines) }
             }
+            // the panel got shorter or taller (keyboard closed, sash dragged, panel opened low): keep the
+            // prompt in view, like the VS Code terminal does
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
+                DispatchQueue.main.async { scrollToEnd(proxy, lines) }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { scrollToEnd(proxy, lines) }
+            }
         }
     }
     
@@ -293,7 +301,8 @@ struct ClaudeTerminalTag: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 1)
         .background(Color(hex: ClaudeActivity.color).opacity(0.16), in: Capsule())
-        .padding(.trailing, 6)
+        // leaves room for the Select Text button in the top right corner of the terminal (it covered the name)
+        .padding(.trailing, 30)
         .allowsHitTesting(false)
     }
 }
