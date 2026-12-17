@@ -740,6 +740,11 @@ struct ContentView: View {
                     .opacity(0.01)
                     .allowsHitTesting(false)
             }
+            // the engine of the extensions (one Web Worker per extension)
+            EngineHostView()
+                .frame(width: 1, height: 1)
+                .opacity(0.01)
+                .allowsHitTesting(false)
         }
     }
 
@@ -760,6 +765,7 @@ struct ContentView: View {
             || gitDiff != nil || gitPick != nil || gitPatch != nil || showPullRequest || showRepoPicker
             || remote.question != nil || showRemoteKey || showRemotePicker || showFocusMenu || focusEditing || showLayoutMenu || showAIMenu
             || about.shown || extensions.inputBox != nil || extensions.quickPick != nil || extensionDetails != nil
+            || extensions.trustPrompt != nil
     }
 
     @ViewBuilder private var interpreterOverlay: some View {
@@ -1661,6 +1667,10 @@ struct ContentView: View {
                 ExtInputOverlay(input: input, onClose: { extensions.inputBox = nil })
                     .agentWindow("extInput", "Input box of an extension") { extensions.inputBox = nil }
             }
+            if let list = extensions.trustPrompt {
+                ExtTrustOverlay(list: list, folder: ws.folderTitle, host: extensions)
+                    .agentWindow("extTrust", "Trust the extensions of this folder? (only the user can say yes)") { extensions.notNowTrust() }
+            }
             if let q = extensions.quickPick {
                 ExtQuickPickOverlay(pick: q, onClose: { extensions.quickPick = nil })
                     .agentWindow("extQuickPick", "Quick pick of an extension") { extensions.quickPick = nil }
@@ -1685,6 +1695,8 @@ struct ContentView: View {
         let src = ExtensionGallery.template.replacingOccurrences(of: "me.my-extension", with: "me." + Workspace.displayName(name).replacingOccurrences(of: ".js", with: ""))
         ws.applyPythonWrites([name: src])
         activate(name)
+        // the user writes it: the folder is trusted
+        extensions.trustFolder()
         extensions.reload()
     }
 
@@ -1694,6 +1706,7 @@ struct ContentView: View {
         let (path, src) = copy
         if !ws.names.contains(path) { ws.applyPythonWrites([path: src]) }
         activate(path)
+        extensions.trustFolder()
         extensions.reload()
     }
 
@@ -2089,8 +2102,12 @@ struct GitHooks: ViewModifier {
             .onChange(of: root) { _, _ in
                 view.git.attach(view.ws)
                 Task { await view.git.checkRemote() }
+                ExtensionHost.shared.folderChanged()
             }
-            .onChange(of: names) { _, _ in view.git.scheduleStatus(view.ws, delay: 0.3) }
+            .onChange(of: names) { _, _ in
+                view.git.scheduleStatus(view.ws, delay: 0.3)
+                ExtensionHost.shared.folderChanged()
+            }
             .onChange(of: info) { _, m in
                 guard let m = m else { return }
                 view.ws.notice = m

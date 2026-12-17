@@ -42,9 +42,9 @@ extension AgentTools {
              description: "Notifications of Idle Pro: list, clear, dnd_on / dnd_off (Do Not Disturb), post (message: tell the user something, like when a long job is done).",
              schema: schema(["action": choice(["list", "clear", "dnd_on", "dnd_off", "post"]), "message": str()], ["action"])),
         Spec(name: "extensions",
-             description: "Extensions: list (gallery, installed, enabled), info (id: description and settings), install / uninstall / enable / disable (id), set_setting (id, key, value), install_url (url of a .js), create (name, source: JavaScript with the // @name, // @id header, like the gallery ones) writes extensions/<name>.js and loads it, reload.",
-             schema: schema(["action": choice(["list", "info", "install", "uninstall", "enable", "disable", "set_setting", "install_url", "create", "reload"]),
-                             "id": str(), "key": str(), "value": str(), "url": str(), "name": str(), "source": str()], ["action"])),
+             description: "Extensions: list (gallery, installed, enabled), info (id: description, settings, permissions), install / uninstall / enable / disable (id), set_setting (id, key, value), create (name, source: JavaScript with the // @name, // @id header and function activate(idle), like the gallery ones; // @permission network <domain> for fetch) writes extensions/<name>.js and loads it (the user must trust the folder the first time), reload, errors (id optional: the errors of the extensions with their line; clear: true empties them), status (the engine: which extensions run, in their Web Worker). Every extension runs in its own Web Worker (a loop that never ends stops only it); it sees only the open folder.",
+             schema: schema(["action": choice(["list", "info", "install", "uninstall", "enable", "disable", "set_setting", "create", "reload", "errors", "status"]),
+                             "id": str(), "key": str(), "value": str(), "name": str(), "source": str(), "clear": bool("errors: empty them")], ["action"])),
         Spec(name: "pet",
              description: "The pet over the status bar (Pets extension): say (text), jump, react (mood: happy, sad, sleep, wake, love), ball (throw it the ball), treat (give it a bone biscuit).",
              schema: schema(["action": choice(["say", "jump", "react", "ball", "treat"]), "text": str(), "mood": str()], ["action"])),
@@ -482,6 +482,13 @@ extension AgentTools {
                 out.append("Settings:")
                 for s in m.settings { out.append("  " + s.key + " = " + h.configValue(m.id, s) + " — " + s.title + " (\(s.kind))") }
             }
+            if !m.permissions.isEmpty {
+                let off = h.revoked(m.id)
+                out.append("Permissions (only the user changes them):")
+                for p in m.permissions { out.append("  " + p + (off.contains(p) ? " — turned off by the user" : " — on")) }
+            }
+            if h.isRestricted(m.id) { out.append("Restricted: the folder isn't trusted, so it doesn't run.") }
+            if let n = h.errors[m.id]?.count, n > 0 { out.append("\(n) errors: extensions errors id \(m.id)") }
             return AgentTools.ok(out.joined(separator: "\n"))
         case "install":
             guard let m = manifest(id) else { return AgentTools.fail("There is no extension \(id) in the gallery.") }
@@ -503,9 +510,6 @@ extension AgentTools {
             }
             h.setConfig(m.id, key, input["value"] as? String ?? "")
             return AgentTools.ok("\(m.name): \(key) = " + (input["value"] as? String ?? ""))
-        case "install_url":
-            if let e = await h.install(from: input["url"] as? String ?? "") { return AgentTools.fail(e) }
-            return AgentTools.ok("Installed from the link.")
         case "create":
             let n = (input["name"] as? String ?? "my-extension").lowercased().map { $0.isLetter || $0.isNumber ? String($0) : "-" }.joined()
             let src = input["source"] as? String ?? ""
@@ -515,10 +519,31 @@ extension AgentTools {
             if before != nil { ws.agentWrite(path, src) } else { ws.applyPythonWrites([path: src]) }
             showChange(path, before: before, after: src)
             h.reload()
-            return AgentResult(text: "Wrote \(path) and reloaded the extensions.", undo: ChatUndo(path: path, before: before))
+            let note = h.folderTrusted ? "" : " The folder isn't trusted yet: Idle Pro asks the user (only they can say yes) before its extensions run."
+            return AgentResult(text: "Wrote \(path) and reloaded the extensions." + note
+                               + " Read its errors with extensions errors (id).", undo: ChatUndo(path: path, before: before))
         case "reload":
             h.reload()
-            return AgentTools.ok("Extensions reloaded.")
+            return AgentTools.ok("Extensions reloaded." + (h.folderTrusted || h.local.isEmpty ? "" : " The folder isn't trusted: its extensions wait for the user."))
+        case "errors":
+            let target = id.isEmpty ? nil : (manifest(id)?.id ?? id)
+            if input["clear"] as? Bool == true {
+                h.clearErrors(target)
+                return AgentTools.ok("Errors cleared.")
+            }
+            let list = h.errors.filter { target == nil || $0.key == target }.flatMap { $0.value }.sorted { $0.time < $1.time }
+            if list.isEmpty { return AgentTools.ok(target == nil ? "No extension has errors." : "No errors for \(id).") }
+            let f = DateFormatter()
+            f.dateFormat = "HH:mm:ss"
+            let out = list.suffix(40).map { e -> String in
+                var line = f.string(from: e.time) + " " + (h.manifest(e.ext)?.name ?? e.ext) + " (" + e.ext + ")"
+                    + (e.line > 0 ? " line \(e.line)" : "") + ": " + e.text
+                if !e.stack.isEmpty { line += "\n    " + e.stack.split(separator: "\n").prefix(4).joined(separator: "\n    ") }
+                return line
+            }
+            return AgentTools.ok(out.joined(separator: "\n"))
+        case "status":
+            return AgentTools.ok(h.engineReport())
         default:
             return AgentTools.fail("Unknown action \(action).")
         }

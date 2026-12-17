@@ -693,6 +693,9 @@ final class Workspace: ObservableObject {
     }
     
     func readText(_ name: String) -> String { contents[name] ?? Workspace.coordRead(url(name)) ?? "" }
+
+    // the text of a file only if it's already in memory (open or loaded): never reads the disk or iCloud
+    func cachedText(_ name: String) -> String? { contents[name] }
     
     func binding(for name: String) -> Binding<String> {
         Binding(get: { self.contents[name] ?? "" },

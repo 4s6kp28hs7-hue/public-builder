@@ -12,10 +12,6 @@ struct ExtensionsPanel: View {
     @State private var query = ""
     @State private var installedOpen = true
     @State private var marketOpen = true
-    @State private var linkOpen = false
-    @State private var link = ""
-    @State private var linkError: String?
-    @State private var linkBusy = false
 
     private func matches(_ m: ExtensionManifest) -> Bool {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
@@ -32,8 +28,7 @@ struct ExtensionsPanel: View {
                 Spacer(minLength: 4)
                 ActionButton(icon: .refresh, help: "Reload Extensions") { host.reload() }
                 MenuButton(id: "ext.more", alignRight: true, agentLabel: "More Actions… of Extensions", items: {
-                    [VSMenuItem.item("Install from URL…") { linkOpen = true },
-                     VSMenuItem.item("New Extension…") { onNew() },
+                    [VSMenuItem.item("New Extension…") { onNew() },
                      VSMenuItem.item("Reload Extensions") { host.reload() }]
                 }) { open in
                     Codicon(.ellipsis, size: 16)
@@ -53,6 +48,9 @@ struct ExtensionsPanel: View {
                 .padding(.leading, 20).padding(.trailing, 12).padding(.bottom, 8)
             ScrollView {
                 VStack(spacing: 0) {
+                    if !host.local.isEmpty && !host.folderTrusted {
+                        trustBanner
+                    }
                     SectionHeader(title: "INSTALLED", open: $installedOpen) { EmptyView() }
                         .overlay(alignment: .trailing) { badge(installed.count).padding(.trailing, 10) }
                     if installedOpen {
@@ -68,18 +66,6 @@ struct ExtensionsPanel: View {
                         .overlay(alignment: .trailing) { badge(market.count).padding(.trailing, 10) }
                     if marketOpen {
                         ForEach(market) { m in row(m) }
-                        Button { linkOpen.toggle() } label: {
-                            HStack(spacing: 8) {
-                                Codicon(.linkExternal, size: 16, color: VS.fg)
-                                Text("Install from URL…").font(.system(size: 13)).foregroundStyle(VS.fg)
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.leading, 20).frame(height: 30)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .agentControl("extensions.installFromURL", "Install from URL…", selected: linkOpen) { linkOpen.toggle() }
-                        if linkOpen { linkBox }
                         Button(action: onNew) {
                             HStack(spacing: 8) {
                                 Codicon(.add, size: 16, color: VS.fg)
@@ -97,44 +83,21 @@ struct ExtensionsPanel: View {
         }
     }
 
-    // the link of an extension: a .js on GitHub (also the normal page of the file), a Gist "Raw"…
-    private var linkBox: some View {
+    // Restricted Mode: the extensions of this folder don't run until the user trusts it
+    private var trustBanner: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                TextField("", text: $link, prompt: Text("https://…/extension.js").foregroundStyle(Color(hex: 0x989898)))
-                    .agentField("extensions.link", "Address of an extension (.js) to install", text: $link, submit: installLink)
-                    .font(.system(size: 13)).foregroundStyle(VS.fg)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .keyboardType(.URL)
-                    .padding(.horizontal, 6).frame(height: 26)
-                    .background(VS.input)
-                    .overlay(RoundedRectangle(cornerRadius: 2).stroke(VS.inputBorder, lineWidth: 1))
-                    .onSubmit(installLink)
-                VSButton(title: linkBusy ? "…" : "Install", enabled: !link.isEmpty && !linkBusy, action: installLink)
+                Codicon(.lock, size: 14, color: VS.warningFg)
+                Text("Restricted Mode").font(.system(size: 12, weight: .semibold)).foregroundStyle(VS.fg)
             }
-            if let e = linkError {
-                Text(e).font(.system(size: 12)).foregroundStyle(VS.errorFg).fixedSize(horizontal: false, vertical: true)
-            } else {
-                Text("A .js file with function activate(idle): from GitHub, a Gist or any site.")
-                    .font(.system(size: 12)).foregroundStyle(VS.descFg).fixedSize(horizontal: false, vertical: true)
-            }
+            Text("The extensions in this folder's extensions/ don't run until you trust the folder.")
+                .font(.system(size: 12)).foregroundStyle(VS.descFg).fixedSize(horizontal: false, vertical: true)
+            VSButton(title: "Manage…") { host.askTrustAgain() }
+                .agentControl("extensions.trust", "Manage the trust of this folder (the user decides)") { host.askTrustAgain() }
         }
-        .padding(.leading, 20).padding(.trailing, 12).padding(.bottom, 6)
-    }
-
-    private func installLink() {
-        guard !link.isEmpty, !linkBusy else { return }
-        linkBusy = true
-        linkError = nil
-        Task {
-            let e = await host.install(from: link)
-            linkBusy = false
-            linkError = e
-            if e == nil {
-                link = ""
-                linkOpen = false
-            }
-        }
+        .padding(.leading, 20).padding(.trailing, 12).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(VS.warningFg.opacity(0.08))
     }
 
     private func badge(_ n: Int) -> some View {
@@ -155,9 +118,13 @@ struct ExtensionsPanel: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(m.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(VS.fg).lineLimit(1)
-                    if isLocal || host.kind(of: m.id) == .downloaded {
-                        Text(isLocal ? "workspace" : "from URL").font(.system(size: 10)).foregroundStyle(VS.descFg)
+                    if isLocal {
+                        Text(host.isRestricted(m.id) ? "restricted" : "workspace").font(.system(size: 10))
+                            .foregroundStyle(host.isRestricted(m.id) ? VS.warningFg : VS.descFg)
                             .padding(.horizontal, 4).background(VS.input, in: RoundedRectangle(cornerRadius: 3))
+                    }
+                    if !(host.errors[m.id] ?? []).isEmpty {
+                        Codicon(.error, size: 12, color: VS.errorFg)
                     }
                 }
                 Text(m.description).font(.system(size: 12)).foregroundStyle(VS.descFg).lineLimit(2)
@@ -290,6 +257,44 @@ struct ExtensionDetailsOverlay: View {
                     }
                     .padding(20)
                     VS.border.frame(height: 1)
+                    if !m.permissions.isEmpty {
+                        Text("PERMISSIONS")
+                            .font(.system(size: 11)).foregroundStyle(VS.descFg)
+                            .padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 2)
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(m.permissions, id: \.self) { p in ExtPermissionRow(ext: m.id, permission: p, host: host) }
+                        }
+                        .padding(.horizontal, 20).padding(.bottom, 10)
+                        VS.border.frame(height: 1)
+                    }
+                    if let errs = host.errors[m.id], !errs.isEmpty {
+                        HStack {
+                            Text("PROBLEMS (\(errs.count))")
+                                .font(.system(size: 11)).foregroundStyle(VS.descFg)
+                            Spacer()
+                            ActionButton(icon: .clearAll, help: "Clear the Problems of this extension",
+                                         agentID: "extension.clearErrors") { host.clearErrors(m.id) }
+                        }
+                        .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 2)
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 4) {
+                                ForEach(Array(errs.reversed())) { e in
+                                    HStack(alignment: .top, spacing: 6) {
+                                        Codicon(.error, size: 13, color: VS.errorFg)
+                                        Text((e.line > 0 ? "Line \(e.line): " : "") + e.text)
+                                            .font(.system(size: 12)).foregroundStyle(VS.fg)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                            .textSelection(.enabled)
+                                    }
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 20)
+                        }
+                        .frame(maxHeight: 120)
+                        .padding(.bottom, 8)
+                        VS.border.frame(height: 1)
+                    }
                     if !m.settings.isEmpty {
                         Text("SETTINGS")
                             .font(.system(size: 11)).foregroundStyle(VS.descFg)
@@ -323,6 +328,105 @@ struct ExtensionDetailsOverlay: View {
         }
         .background {
             Button("", action: onClose).keyboardShortcut(.cancelAction).opacity(0).allowsHitTesting(false)
+        }
+    }
+}
+
+// MARK: - Workspace Trust: "Do you trust the extensions of this folder?"
+
+// A cloned repository with an extensions/ folder could run code by itself: like VS Code, Idle Pro asks first.
+// Only the user can say yes (the AI can only close the window, which means "Not Now").
+struct ExtTrustOverlay: View {
+    let list: [ExtensionManifest]
+    let folder: String
+    @ObservedObject var host: ExtensionHost
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.45).ignoresSafeArea().contentShape(Rectangle()).onTapGesture { host.notNowTrust() }
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    Codicon(.lock, size: 22, color: VS.warningFg)
+                    Text("Do you trust the extensions of “\(folder)”?")
+                        .font(.system(size: 16, weight: .semibold)).foregroundStyle(VS.fg)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Text("This folder has extensions in its extensions/ folder. An extension runs code inside Idle Pro: it can read the files of this folder and change the editor. Run them only if you wrote them or you trust who did.")
+                    .font(.system(size: 13)).foregroundStyle(VS.descFg)
+                    .fixedSize(horizontal: false, vertical: true)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(list) { m in
+                            HStack(alignment: .top, spacing: 8) {
+                                ExtensionIcon(m: m, size: 26)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(m.name + "  ").font(.system(size: 13, weight: .semibold)).foregroundStyle(VS.fg)
+                                        + Text(m.id).font(.system(size: 11)).foregroundStyle(VS.descFg)
+                                    if !m.permissions.isEmpty {
+                                        Text("Asks for: " + m.permissions.map(ExtensionHost.describe).joined(separator: " · "))
+                                            .font(.system(size: 12)).foregroundStyle(VS.warningFg)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 220)
+                HStack(spacing: 8) {
+                    Spacer()
+                    plainButton("Not Now", primary: false) { host.notNowTrust() }
+                        .agentControl("extTrust.notNow", "Not Now (the extensions of this folder don't run)") { host.notNowTrust() }
+                    // agent: skip trusting a folder is only the user's choice (it lets code run)
+                    plainButton("Trust Folder and Run", primary: true) { host.trustFolder() }
+                }
+            }
+            .padding(20)
+            .frame(width: 520)
+            .background(VS.widget, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(VS.widgetBorder, lineWidth: 1))
+            .shadow(color: Color.black.opacity(0.5), radius: 24, y: 8)
+        }
+        .background {
+            // agent: skip invisible Escape shortcut
+            Button("") { host.notNowTrust() }.keyboardShortcut(.cancelAction).opacity(0).allowsHitTesting(false)
+        }
+    }
+
+    // like VSButton, without registering itself for the AI (the trust button is only the user's)
+    private func plainButton(_ title: String, primary: Bool, action: @escaping () -> Void) -> some View {
+        // agent: skip the id is given where it's used (the trust button has none on purpose)
+        Button(action: action) {
+            Text(title).font(.system(size: 13)).foregroundStyle(primary ? Color.white : VS.fg)
+                .padding(.horizontal, 14).frame(height: 26)
+                .background(primary ? VS.accent : Color(hex: 0x313131), in: RoundedRectangle(cornerRadius: 2))
+                .overlay(RoundedRectangle(cornerRadius: 2).stroke(Color.white.opacity(primary ? 0.1 : 0.15), lineWidth: 1))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// One permission of an extension (// @permission …): on until the user turns it off; only the user changes it
+struct ExtPermissionRow: View {
+    let ext: String
+    let permission: String
+    @ObservedObject var host: ExtensionHost
+
+    var body: some View {
+        let _ = host.permissionsVersion
+        let on = !host.revoked(ext).contains(permission)
+        HStack(spacing: 10) {
+            Codicon(permission.hasPrefix("network:") ? .globe : .file, size: 14, color: VS.fg)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(ExtensionHost.describe(permission)).font(.system(size: 13)).foregroundStyle(VS.fg)
+                Text(permission).font(.system(size: 11, design: .monospaced)).foregroundStyle(VS.descFg)
+            }
+            Spacer(minLength: 8)
+            // agent: skip permissions of an extension are only the user's (like the access of the AI)
+            Toggle("", isOn: Binding(get: { on }, set: { host.setPermission(ext, permission, $0) }))
+                .labelsHidden().tint(VS.accent)
         }
     }
 }

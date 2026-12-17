@@ -82,7 +82,7 @@ final class BridgeClient: ObservableObject {
     With full access you can run any command of the app (list_commands, run_command), change settings
     (get_settings, update_settings), type in the terminal and use the debugger (debug).
     Every part of the app has its tool: layout (views, panels, editor groups, tabs), editor (select, undo, comment…),
-    theme (create color themes), focus, profiles, notifications, extensions (install, settings, write new ones), pet,
+    theme (create color themes), focus, profiles, notifications, extensions (install, settings, write new ones: each runs in its own Web Worker, sees only the open folder, fetch only with // @permission network <domain>; read their errors with extensions errors), pet,
     git (commit with a message, branches, push…), python_env, keybindings, browser_manage, local_history, visualize,
     pdf, live_preview, live_share, remote.
     Computer use: you can also use the interface like the user. get_ui_tree lists the controls on screen with ids

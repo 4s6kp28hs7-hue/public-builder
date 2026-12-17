@@ -1,14 +1,14 @@
 import SwiftUI
-import JavaScriptCore
 import AudioToolbox
 import AVFoundation
 
 // MARK: - Extensions (like VS Code's, written in JavaScript)
-// An extension is a JavaScript file with a few header lines (// @name, // @id…) and a function
-// activate(idle). It runs in its own JavaScript engine (JavaScriptCore) and talks to the app through the
-// "idle" object: events (a program finished, a file saved, the text changed), the editor, the status bar,
-// commands for the Command Palette, messages, sounds, haptics, timers. The Marketplace has ready-made ones;
-// your own can live in the folder (extensions/*.js) and be reloaded while you write them.
+// An extension is a JavaScript file with a few header lines (// @name, // @id, // @permission…) and a function
+// activate(idle). It runs in its own Web Worker of a hidden web view (ExtensionEngine, ExtensionAPI) and talks to
+// the app through the "idle" object: events (a program finished, a file saved, the text changed), the editor, the
+// status bar, commands for the Command Palette, messages, sounds, haptics, timers. The Marketplace has ready-made
+// ones (included in the app); your own live in the folder (extensions/*.js) and run only once you trust the folder.
+// An extension sees only the open folder, and the network only for the domains of its permissions.
 
 extension Notification.Name {
     // userInfo: file, success (Bool), error (String), line (Int)
@@ -33,11 +33,14 @@ struct ExtensionManifest: Identifiable, Hashable {
     let color: UInt32
     let source: String
     var settings: [ExtSetting] = []
+    // "network:api.github.com", "network:*", "files.write"… (// @permission lines)
+    var permissions: [String] = []
 
     // reads the header: // @name …, // @id …, // @description …, // @setting …
     static func parse(_ source: String, fallbackID: String) -> ExtensionManifest {
         var f: [String: String] = [:]
         var settings: [ExtSetting] = []
+        var permissions: [String] = []
         for line in source.components(separatedBy: "\n").prefix(60) {
             let t = line.trimmingCharacters(in: .whitespaces)
             guard t.hasPrefix("// @") else { continue }
@@ -47,6 +50,18 @@ struct ExtensionManifest: Identifiable, Hashable {
             let value = body[sp...].trimmingCharacters(in: .whitespaces)
             if key == "setting" {
                 if let s = ExtSetting.parse(value) { settings.append(s) }
+            } else if key == "permission" {
+                // // @permission network api.github.com, *.example.org  ·  // @permission files.write
+                let parts = value.split(whereSeparator: { $0 == " " || $0 == "," }).map(String.init)
+                guard let kind = parts.first?.lowercased() else { continue }
+                if kind == "network" {
+                    for d in parts.dropFirst() {
+                        let p = "network:" + d.lowercased()
+                        if !permissions.contains(p) { permissions.append(p) }
+                    }
+                } else if !permissions.contains(kind) {
+                    permissions.append(kind)
+                }
             } else {
                 f[key] = value
             }
@@ -55,7 +70,7 @@ struct ExtensionManifest: Identifiable, Hashable {
                                  description: f["description"] ?? "", author: f["author"] ?? "You",
                                  version: f["version"] ?? "0.0.1", icon: f["icon"] ?? "puzzlepiece.extension",
                                  color: UInt32(f["color"].flatMap { Hex.parse($0) } ?? 0x0078D4), source: source,
-                                 settings: settings)
+                                 settings: settings, permissions: permissions)
     }
 }
 
@@ -132,13 +147,21 @@ final class ExtQuickPick: Identifiable {
     }
 }
 
+struct ExtError: Identifiable, Equatable {
+    let id = UUID()
+    let ext: String
+    let time: Date
+    let text: String
+    let line: Int
+    let stack: String
+}
+
 final class ExtensionHost: ObservableObject {
     static let shared = ExtensionHost()
 
     @Published private(set) var installedIDs: [String] = []          // from the Marketplace
     @Published private(set) var disabled: Set<String> = []
     @Published private(set) var local: [ExtensionManifest] = []      // extensions/*.js of the folder
-    @Published private(set) var downloaded: [ExtensionManifest] = [] // installed from a link (kept in the app)
     @Published private(set) var statusItems: [ExtStatusItem] = []
     @Published private(set) var commands: [ExtCommand] = []
     @Published private(set) var notes: [String: [Int: InlineNote]] = [:]
@@ -157,6 +180,11 @@ final class ExtensionHost: ObservableObject {
     private(set) var lastActivity = Date()
     @Published var inputBox: ExtInput?
     @Published private(set) var configVersion = 0
+    // the errors of every extension (last 30), with the line: shown on its page and read by the AI
+    @Published private(set) var errors: [String: [ExtError]] = [:]
+    // Workspace Trust: the extensions of the open folder wait for the user's yes
+    @Published var trustPrompt: [ExtensionManifest]?
+    @Published private(set) var permissionsVersion = 0
     private var decorations: [String: [String: [Int: InlineNote]]] = [:]   // extension → file → line → note
     private var petBubbleWork: DispatchWorkItem?
 
@@ -165,109 +193,59 @@ final class ExtensionHost: ObservableObject {
     var log: ((String, OutLine.Kind) -> Void)?
     var openFile: ((String, Int?) -> Void)?
 
-    private var contexts: [String: JSContext] = [:]
-    private var listeners: [String: [(String, JSValue)]] = [:]       // event → (extension, function)
-    private var commandFns: [String: JSValue] = [:]
-    private var timers: [Int: Timer] = [:]
-    private var timerOwner: [Int: String] = [:]
-    private var nextTimer = 1
+    let engine = ExtensionEngine()
+    private var running: [String: RunInfo] = [:]                       // extension → its worker
+    private var subscribers: [String: Set<String>] = [:]               // event → extensions
+    private var commandOwner: [String: String] = [:]                   // command → extension
     private var changeWork: DispatchWorkItem?
     private var petOwner = ""
     private var lastActive: String?
+    private var dismissedTrust: Set<String> = []                       // "Not Now" in this session
+    private var localGeneration = 0
     private let speech = AVSpeechSynthesizer()
     private var player: AVAudioPlayer?
     private let installedKey = "ext.installed.v1"
     private let disabledKey = "ext.disabled.v1"
+    private let trustedKey = "ext.trustedFolders.v1"
+
+    struct RunInfo {
+        let name: String
+        var sync: Bool? = nil                                           // the synchronous channel works
+        var ready = false
+        let started = Date()
+    }
 
     private init() {
         LaunchGuard.mark("extensions (loading)")
         installedIDs = UserDefaults.standard.stringArray(forKey: installedKey) ?? []
-        downloaded = ExtensionHost.loadDownloaded()
         disabled = Set(UserDefaults.standard.stringArray(forKey: disabledKey) ?? [])
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(programFinished(_:)), name: .programFinished, object: nil)
         nc.addObserver(self, selector: #selector(saved(_:)), name: .workspaceSaved, object: nil)
         nc.addObserver(self, selector: #selector(textChanged(_:)), name: .workspaceTextChanged, object: nil)
+        engine.onMessage = { [weak self] ext, kind, body in await self?.received(ext, kind, body) }
+        engine.onRestart = { [weak self] in self?.restartAfterCrash() }
     }
 
     // MARK: Install, enable, reload
 
     var installed: [ExtensionManifest] {
-        installedIDs.compactMap { id in ExtensionGallery.byID[id] } + downloaded + local
+        installedIDs.compactMap { id in ExtensionGallery.byID[id] } + local
     }
 
-    // the manifest of an extension by its id (settings are read at every keystroke by some of them)
+    // the manifest of an extension by its id
     func manifest(_ id: String) -> ExtensionManifest? {
-        ExtensionGallery.byID[id] ?? downloaded.first { $0.id == id } ?? local.first { $0.id == id }
+        ExtensionGallery.byID[id] ?? local.first { $0.id == id }
     }
 
-    enum Kind { case gallery, downloaded, workspace }
+    enum Kind { case gallery, workspace }
     func kind(of id: String) -> Kind {
-        if downloaded.contains(where: { $0.id == id }) { return .downloaded }
-        if ExtensionGallery.all.contains(where: { $0.id == id }) { return .gallery }
-        return .workspace
+        ExtensionGallery.byID[id] != nil && !local.contains(where: { $0.id == id }) ? .gallery : .workspace
     }
 
-    func isInstalled(_ id: String) -> Bool {
-        installedIDs.contains(id) || local.contains { $0.id == id } || downloaded.contains { $0.id == id }
-    }
-
-    // MARK: Install from a link (a .js on GitHub, a Gist, any web page that serves the file)
-
-    private static var downloadsDir: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Extensions", isDirectory: true)
-    }
-
-    private static func loadDownloaded() -> [ExtensionManifest] {
-        let dir = downloadsDir
-        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
-        return files.filter { $0.pathExtension == "js" }.sorted { $0.lastPathComponent < $1.lastPathComponent }.compactMap { u in
-            guard let s = try? String(contentsOf: u, encoding: .utf8) else { return nil }
-            return ExtensionManifest.parse(s, fallbackID: "url." + u.deletingPathExtension().lastPathComponent)
-        }
-    }
-
-    // github.com/…/blob/… → the raw file
-    static func rawURL(_ s: String) -> URL? {
-        var t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !t.hasPrefix("http") { t = "https://" + t }
-        if t.contains("://github.com/"), t.contains("/blob/") {
-            t = t.replacingOccurrences(of: "://github.com/", with: "://raw.githubusercontent.com/")
-                .replacingOccurrences(of: "/blob/", with: "/")
-        }
-        return URL(string: t)
-    }
-
-    // nil = installed; otherwise what went wrong
-    @MainActor
-    func install(from link: String) async -> String? {
-        guard let u = ExtensionHost.rawURL(link), u.scheme == "https" || u.scheme == "http" else {
-            return "That isn't a web address."
-        }
-        do {
-            let (data, resp) = try await URLSession.shared.data(from: u)
-            if let h = resp as? HTTPURLResponse, !(200..<300).contains(h.statusCode) {
-                return "The page answered \(h.statusCode)."
-            }
-            guard let text = String(data: data, encoding: .utf8), text.contains("function activate") else {
-                return "That file isn't an Idle Pro extension (it needs a function activate(idle))."
-            }
-            let m = ExtensionManifest.parse(text, fallbackID: "url." + u.deletingPathExtension().lastPathComponent)
-            let safe = m.id.map { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" ? String($0) : "_" }.joined()
-            let dir = ExtensionHost.downloadsDir
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            try Data(text.utf8).write(to: dir.appendingPathComponent(safe + ".js"), options: .atomic)
-            downloaded = ExtensionHost.loadDownloaded()
-            disabled.remove(m.id)
-            if let fresh = downloaded.first(where: { $0.id == m.id }) { activate(fresh) }
-            notify("Installed \(m.name).")
-            return nil
-        } catch {
-            return error.localizedDescription
-        }
-    }
+    func isInstalled(_ id: String) -> Bool { installedIDs.contains(id) || local.contains { $0.id == id } }
     func isEnabled(_ id: String) -> Bool { isInstalled(id) && !disabled.contains(id) }
+    func isRunning(_ id: String) -> Bool { running[id] != nil }
 
     func install(_ m: ExtensionManifest) {
         guard !installedIDs.contains(m.id) else { return }
@@ -279,17 +257,6 @@ final class ExtensionHost: ObservableObject {
 
     func uninstall(_ id: String) {
         deactivate(id)
-        if let m = downloaded.first(where: { $0.id == id }) {
-            let dir = ExtensionHost.downloadsDir
-            let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
-            for f in files where f.pathExtension == "js" {
-                if let s = try? String(contentsOf: f, encoding: .utf8),
-                   ExtensionManifest.parse(s, fallbackID: "url." + f.deletingPathExtension().lastPathComponent).id == m.id {
-                    try? FileManager.default.removeItem(at: f)
-                }
-            }
-            downloaded = ExtensionHost.loadDownloaded()
-        }
         installedIDs.removeAll { $0 == id }
         UserDefaults.standard.set(installedIDs, forKey: installedKey)
     }
@@ -300,25 +267,179 @@ final class ExtensionHost: ObservableObject {
         if on, let m = installed.first(where: { $0.id == id }) { activate(m) } else { deactivate(id) }
     }
 
-    // Starts every enabled extension (and the ones in the folder's extensions/ directory)
+    // Starts every enabled extension; the ones in the folder's extensions/ directory only if the folder is trusted
     func startAll() {
-        for id in Array(contexts.keys) { deactivate(id) }
-        local = loadLocal()
-        for m in installed where !disabled.contains(m.id) { activate(m) }
+        for id in Array(running.keys) { deactivate(id) }
+        for m in installedIDs.compactMap({ ExtensionGallery.byID[$0] }) where !disabled.contains(m.id) { activate(m) }
         prepareFilesFolders()
+        localKey = currentLocalKey()
+        loadLocal { [weak self] found in
+            guard let self = self else { return }
+            self.local = found
+            self.startLocal()
+        }
     }
 
-    private func loadLocal() -> [ExtensionManifest] {
-        guard let ws = ws else { return [] }
-        return ws.names.filter { $0.hasPrefix("extensions/") && Workspace.ext($0) == "js" }.sorted().map { p in
-            ExtensionManifest.parse(ws.readText(p), fallbackID: "local." + Workspace.displayName(p))
+    // another folder, or extensions/*.js added or removed: only the extensions of the folder start again
+    private var localKey = ""
+    func folderChanged() {
+        guard ws != nil, LaunchOptions.current.extensions else { return }
+        let key = currentLocalKey()
+        guard key != localKey else { return }
+        localKey = key
+        for m in local { deactivate(m.id) }
+        trustPrompt = nil
+        loadLocal { [weak self] found in
+            guard let self = self else { return }
+            self.local = found
+            self.startLocal()
+        }
+    }
+
+    private func currentLocalKey() -> String {
+        trustKey + "|" + (ws?.names ?? []).filter { $0.hasPrefix("extensions/") && Workspace.ext($0) == "js" }.sorted().joined(separator: ",")
+    }
+
+    private func startLocal() {
+        let mine = local.filter { !disabled.contains($0.id) }
+        guard !mine.isEmpty else { trustPrompt = nil; return }
+        if folderTrusted {
+            for m in mine { activate(m) }
+        } else if !dismissedTrust.contains(trustKey) {
+            trustPrompt = mine
+        }
+    }
+
+    // reads extensions/*.js of the folder away from the interface (a file still in iCloud never blocks the app)
+    private func loadLocal(_ done: @escaping ([ExtensionManifest]) -> Void) {
+        guard let ws = ws else { done([]); return }
+        localGeneration += 1
+        let gen = localGeneration
+        let paths = ws.names.filter { $0.hasPrefix("extensions/") && Workspace.ext($0) == "js" }.sorted()
+        var open: [String: String] = [:]
+        for p in paths { if let t = ws.cachedText(p) { open[p] = t } }
+        let urls = paths.map { ($0, ws.absoluteURL($0)) }
+        DispatchQueue.global(qos: .userInitiated).async {
+            var out: [ExtensionManifest] = []
+            for (p, u) in urls {
+                guard let text = open[p] ?? Workspace.coordRead(u) else { continue }
+                out.append(ExtensionManifest.parse(text, fallbackID: "local." + Workspace.displayName(p)))
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard self?.localGeneration == gen else { return }
+                done(out)
+            }
         }
     }
 
     // "Developer: Reload Extensions" (after editing your own)
     func reload() {
         startAll()
-        notify("Extensions reloaded: \(contexts.count) active.")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self = self else { return }
+            var text = "Extensions reloaded: \(self.running.count) active."
+            if self.trustPrompt != nil { text += " The extensions of this folder wait for your OK." }
+            self.notify(text)
+        }
+    }
+
+    // the page of the engine closed (WebKit): everything starts again
+    private func restartAfterCrash() {
+        let ids = Array(running.keys)
+        for id in ids { cleanUp(id) }
+        running = [:]
+        for id in ids { if let m = manifest(id), isEnabled(id) { activate(m) } }
+    }
+
+    // MARK: Workspace Trust (the extensions of a folder run only after the user's yes)
+
+    private var trustKey: String { ws?.fileKey("") ?? "" }
+
+    var folderTrusted: Bool {
+        Set(UserDefaults.standard.stringArray(forKey: trustedKey) ?? []).contains(trustKey)
+    }
+
+    // only from the user (the trust window or "New Extension…")
+    func trustFolder() {
+        var set = Set(UserDefaults.standard.stringArray(forKey: trustedKey) ?? [])
+        set.insert(trustKey)
+        UserDefaults.standard.set(Array(set), forKey: trustedKey)
+        trustPrompt = nil
+        for m in local where !disabled.contains(m.id) { activate(m) }
+    }
+
+    func untrustFolder() {
+        var set = Set(UserDefaults.standard.stringArray(forKey: trustedKey) ?? [])
+        set.remove(trustKey)
+        UserDefaults.standard.set(Array(set), forKey: trustedKey)
+        for m in local { deactivate(m.id) }
+        notify("The extensions of this folder stopped: they'll ask again before running.")
+    }
+
+    func notNowTrust() {
+        dismissedTrust.insert(trustKey)
+        trustPrompt = nil
+    }
+
+    func askTrustAgain() {
+        dismissedTrust.remove(trustKey)
+        startLocal()
+    }
+
+    // an extension of the folder that doesn't run because the folder isn't trusted
+    func isRestricted(_ id: String) -> Bool { kind(of: id) == .workspace && !folderTrusted }
+
+    // MARK: Permissions (// @permission network api.github.com · // @permission files.write)
+
+    func revoked(_ id: String) -> Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey: "ext.revoked.\(id)") ?? [])
+    }
+
+    func granted(_ m: ExtensionManifest) -> [String] {
+        let off = revoked(m.id)
+        return m.permissions.filter { !off.contains($0) }
+    }
+
+    func has(_ id: String, _ permission: String) -> Bool {
+        guard let m = manifest(id) else { return false }
+        return granted(m).contains(permission)
+    }
+
+    // only from the user (the page of the extension): the extension starts again with the new permissions
+    func setPermission(_ id: String, _ permission: String, _ on: Bool) {
+        var off = revoked(id)
+        if on { off.remove(permission) } else { off.insert(permission) }
+        UserDefaults.standard.set(Array(off), forKey: "ext.revoked.\(id)")
+        permissionsVersion += 1
+        if isRunning(id), let m = manifest(id) { activate(m) }
+    }
+
+    private func allowedDomains(_ m: ExtensionManifest) -> [String] {
+        granted(m).compactMap { $0.hasPrefix("network:") ? String($0.dropFirst(8)) : nil }
+    }
+
+    static func describe(_ permission: String) -> String {
+        if permission.hasPrefix("network:") {
+            let d = String(permission.dropFirst(8))
+            return d == "*" ? "Connect to any website" : "Connect to " + d
+        }
+        switch permission {
+        case "files.write": return "Change, create and rename files of the folder"
+        case "files.read": return "Read the files of the folder"
+        default: return permission
+        }
+    }
+
+    // MARK: Paths: an extension sees only the open folder
+
+    // a path inside the folder, cleaned ("./a", "/a" → "a"), or nil (.., ~, a null byte)
+    static func insideFolder(_ raw: String) -> String? {
+        var t = raw.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\\", with: "/")
+        if t.contains("\0") || t.hasPrefix("~") { return nil }
+        if t.split(separator: "/").contains(where: { $0 == ".." }) { return nil }
+        while t.hasPrefix("./") { t.removeFirst(2) }
+        while t.hasPrefix("/") { t.removeFirst() }
+        return t
     }
 
     // MARK: Settings of the extensions
@@ -327,13 +448,38 @@ final class ExtensionHost: ObservableObject {
         UserDefaults.standard.string(forKey: "ext.cfg.\(ext).\(s.key)") ?? s.defaultValue
     }
 
+    private func configValues(_ ext: String) -> [String: Any] {
+        guard let m = manifest(ext) else { return [:] }
+        var out: [String: Any] = [:]
+        for s in m.settings {
+            let v = configValue(ext, s)
+            switch s.kind {
+            case .bool: out[s.key] = v == "true"
+            case .number: out[s.key] = Double(v) ?? 0
+            default: out[s.key] = v
+            }
+        }
+        return out
+    }
+
     func setConfig(_ ext: String, _ key: String, _ value: String) {
         UserDefaults.standard.set(value, forKey: "ext.cfg.\(ext).\(key)")
         configVersion += 1
-        for (owner, fn) in listeners["config"] ?? [] where owner == ext { fn.call(withArguments: [key]) }
+        if running[ext] != nil {
+            engine.send(ext, ["t": "event", "name": "config", "arg": key, "config": configValues(ext)])
+        }
     }
 
     func resetConfig(_ ext: String, _ s: ExtSetting) { setConfig(ext, s.key, s.defaultValue) }
+
+    private func storageValues(_ ext: String) -> [String: String] {
+        let prefix = "ext.store.\(ext)."
+        var out: [String: String] = [:]
+        for (k, v) in UserDefaults.standard.dictionaryRepresentation() where k.hasPrefix(prefix) {
+            if let s = v as? String { out[String(k.dropFirst(prefix.count))] = s }
+        }
+        return out
+    }
 
     // "Customize Code…": a copy in extensions/ of the folder, to change freely (the original is turned off)
     func customize(_ m: ExtensionManifest) -> (String, String)? {
@@ -345,387 +491,336 @@ final class ExtensionHost: ObservableObject {
         return ("extensions/" + m.id.replacingOccurrences(of: ".", with: "-") + "-custom.js", src)
     }
 
-    // MARK: The JavaScript engine of one extension
+    // MARK: Start and stop one extension (its Web Worker in the engine)
 
     private func activate(_ m: ExtensionManifest) {
+        if kind(of: m.id) == .workspace && !folderTrusted { return }
         LaunchGuard.mark("extension " + m.name)
-        let t0 = CFAbsoluteTimeGetCurrent()
-        defer {
-            let ms = (CFAbsoluteTimeGetCurrent() - t0) * 1000
-            if ms >= 15 { Perf.note("Extension \(m.name) started in \(Int(ms)) ms") }
-        }
         deactivate(m.id)
-        guard let ctx = JSContext() else { return }
-        let extID = m.id
-        let name = m.name
-        ctx.name = name
-        ctx.exceptionHandler = { [weak self] _, ex in
-            self?.log?("[\(name)] \(ex?.toString() ?? "error")", .err)
-        }
-        contexts[extID] = ctx
-        installAPI(ctx, extID, name)
-        ctx.evaluateScript(m.source, withSourceURL: URL(string: "ext://\(extID).js"))
-        if let act = ctx.objectForKeyedSubscript("activate"), act.isObject {
-            act.call(withArguments: [ctx.objectForKeyedSubscript("idle") as Any])
-        }
+        running[m.id] = RunInfo(name: m.name)
+        engine.start(id: m.id, name: m.name, source: m.source, state: state(full: true, text: true),
+                     config: configValues(m.id), storage: storageValues(m.id), allow: allowedDomains(m))
     }
 
     private func deactivate(_ id: String) {
-        guard let ctx = contexts.removeValue(forKey: id) else { return }
-        if let d = ctx.objectForKeyedSubscript("deactivate"), d.isObject { d.call(withArguments: []) }
-        for (e, list) in listeners { listeners[e] = list.filter { $0.0 != id } }
+        guard running.removeValue(forKey: id) != nil else { return }
+        engine.stop(id)
+        cleanUp(id)
+    }
+
+    // what an extension left in the app (commands, status bar, notes, pet): removed when it stops
+    private func cleanUp(_ id: String) {
+        for (e, set) in subscribers { subscribers[e] = set.subtracting([id]) }
         let mine = commands.filter { $0.ext == id }.map(\.id)
-        for c in mine { commandFns[c] = nil }
-        commands.removeAll { $0.ext == id }
-        statusItems.removeAll { $0.id.hasPrefix(id + ":") }
-        for (t, owner) in timerOwner where owner == id {
-            timers[t]?.invalidate()
-            timers[t] = nil
-            timerOwner[t] = nil
-        }
+        for c in mine { commandOwner[c] = nil }
+        if !mine.isEmpty { commands.removeAll { $0.ext == id } }
+        if statusItems.contains(where: { $0.id.hasPrefix(id + ":") }) { statusItems.removeAll { $0.id.hasPrefix(id + ":") } }
         if decorations.removeValue(forKey: id) != nil { mergeNotes() }
         if pet != nil, petOwner == id { pet = nil }
     }
 
-    private func installAPI(_ ctx: JSContext, _ extID: String, _ extName: String) {
-        let idle = JSValue(newObjectIn: ctx)!
-        func obj() -> JSValue { JSValue(newObjectIn: ctx)! }
-        // a Swift block becomes a JavaScript function
-        func set<T>(_ o: JSValue, _ key: String, _ block: T) {
-            o.setObject(unsafeBitCast(block, to: AnyObject.self), forKeyedSubscript: key as NSString)
-        }
+    private func name(_ id: String) -> String { running[id]?.name ?? manifest(id)?.name ?? id }
 
-        // console → OUTPUT
-        let console = obj()
-        let logFn: @convention(block) () -> Void = { [weak self] in
-            let args = JSContext.currentArguments() as? [JSValue] ?? []
-            self?.log?("[\(extName)] " + args.map { $0.toString() ?? "" }.joined(separator: " "), .out)
-        }
-        let errFn: @convention(block) () -> Void = { [weak self] in
-            let args = JSContext.currentArguments() as? [JSValue] ?? []
-            self?.log?("[\(extName)] " + args.map { $0.toString() ?? "" }.joined(separator: " "), .err)
-        }
-        set(console, "log", logFn); set(console, "info", logFn); set(console, "warn", errFn); set(console, "error", errFn)
-        ctx.setObject(console, forKeyedSubscript: "console" as NSString)
+    private func addError(_ ext: String, _ text: String, line: Int, stack: String = "") {
+        var list = errors[ext] ?? []
+        list.append(ExtError(ext: ext, time: Date(), text: text, line: line, stack: stack))
+        if list.count > 30 { list.removeFirst(list.count - 30) }
+        errors[ext] = list
+        log?("[\(name(ext))] " + (line > 0 ? "line \(line): " : "") + text, .err)
+    }
 
-        // events
-        func on(_ event: String) -> @convention(block) (JSValue) -> Void {
-            { [weak self] fn in self?.listeners[event, default: []].append((extID, fn)) }
+    func clearErrors(_ ext: String?) {
+        if let e = ext { errors[e] = nil } else { errors = [:] }
+    }
+
+    // the engine: an extension said something
+    @MainActor private func received(_ ext: String, _ kind: String, _ body: [String: Any]) async -> Any? {
+        switch kind {
+        case "call":
+            guard running[ext] != nil else { return nil }
+            let m = body["m"] as? String ?? ""
+            let a = body["a"] as? [Any] ?? []
+            return await call(ext, m, a)
+        case "ready":
+            running[ext]?.ready = true
+            running[ext]?.sync = body["sync"] as? Bool
+            return nil
+        case "log":
+            let text = body["text"] as? String ?? ""
+            log?("[\(name(ext))] " + text, (body["level"] as? String) == "err" ? .err : .out)
+            return nil
+        case "error":
+            addError(ext, body["text"] as? String ?? "error", line: (body["line"] as? NSNumber)?.intValue ?? 0,
+                     stack: body["stack"] as? String ?? "")
+            return nil
+        case "hung":
+            guard running.removeValue(forKey: ext) != nil else { return nil }
+            cleanUp(ext)
+            let started = body["started"] as? Bool ?? true
+            addError(ext, (started ? "Stopped: it didn't answer for 8 seconds (a loop that never ends?)."
+                                   : "Stopped while starting: it didn't answer for 8 seconds.") + " The app and the other extensions go on; reload the extensions to start it again.", line: 0)
+            notify("\(name(ext)) stopped: it wasn't answering.")
+            return nil
+        default:
+            return nil
         }
-        set(idle, "onDidRunFinish", on("run"))
-        set(idle, "onDidSave", on("save"))
-        set(idle, "onDidChangeText", on("change"))
-        set(idle, "onDidChangeActiveEditor", on("active"))
-        set(idle, "onDidType", on("type"))
-        set(idle, "onDidTapPet", on("pet"))
+    }
+
+    // MARK: The API of the extensions (what the "idle" object asks), with a check of every value
+
+    @MainActor private func call(_ ext: String, _ m: String, _ a: [Any]) async -> Any? {
+        func s(_ i: Int) -> String {
+            guard i < a.count else { return "" }
+            if let v = a[i] as? String { return v }
+            if let n = a[i] as? NSNumber { return n.stringValue }
+            return ""
+        }
+        func n(_ i: Int) -> Int { i < a.count ? ((a[i] as? NSNumber)?.intValue ?? Int(s(i)) ?? 0) : 0 }
+
+        switch m {
+        case "ping": return "pong"
+        case "subscribe":
+            let e = s(0)
+            guard !e.isEmpty else { return nil }
+            subscribers[e, default: []].insert(ext)
+            return nil
+        case "unsubscribe":
+            subscribers[s(0)]?.remove(ext)
+            return nil
 
         // window
-        let window = obj()
-        let info: @convention(block) (String) -> Void = { [weak self] s in self?.notify(s) }
-        set(window, "showInformationMessage", info)
-        set(window, "showErrorMessage", info)
-        let pick: @convention(block) (JSValue, String, JSValue) -> Void = { [weak self] items, placeholder, fn in
-            let list = (items.toArray() ?? []).map { "\($0)" }
-            self?.quickPick = ExtQuickPick(placeholder: placeholder, items: list) { i in
-                fn.call(withArguments: [i.map { $0 as Any } ?? NSNull()])
+        case "notify": notify(String(s(0).prefix(500)))
+        case "quickPick":
+            let list = (a.count > 0 ? a[0] as? [Any] : nil)?.map { "\($0)" } ?? []
+            let cb = n(2)
+            quickPick = ExtQuickPick(placeholder: s(1), items: Array(list.prefix(2000))) { [weak self] i in
+                self?.engine.send(ext, ["t": "cb", "cb": cb, "value": i.map { $0 as Any } ?? NSNull()])
             }
-        }
-        set(window, "showQuickPick", pick)
-        let status: @convention(block) (String, String, String, String) -> Void = { [weak self] id, text, tooltip, command in
-            guard let self = self else { return }
-            let full = extID + ":" + id
-            let item = ExtStatusItem(id: full, text: text, tooltip: tooltip,
-                                     command: command.isEmpty || command == "undefined" ? nil : command)
-            if let i = self.statusItems.firstIndex(where: { $0.id == full }) {
-                if self.statusItems[i] != item { self.statusItems[i] = item }
+        case "inputBox":
+            let cb = n(2)
+            inputBox = ExtInput(prompt: s(0), value: s(1)) { [weak self] text in
+                self?.engine.send(ext, ["t": "cb", "cb": cb, "value": text.map { $0 as Any } ?? NSNull()])
+            }
+        case "status":
+            let full = ext + ":" + s(0)
+            let item = ExtStatusItem(id: full, text: String(s(1).prefix(200)), tooltip: s(2),
+                                     command: s(3).isEmpty || s(3) == "undefined" ? nil : s(3))
+            if let i = statusItems.firstIndex(where: { $0.id == full }) {
+                if statusItems[i] != item { statusItems[i] = item }
             } else {
-                self.statusItems.append(item)
+                statusItems.append(item)
             }
-        }
-        set(window, "setStatusBarItem", status)
-        let removeStatus: @convention(block) (String) -> Void = { [weak self] id in
-            // only when it's there: removing nothing would still redraw the window
-            guard let self = self, self.statusItems.contains(where: { $0.id == extID + ":" + id }) else { return }
-            self.statusItems.removeAll { $0.id == extID + ":" + id }
-        }
-        set(window, "removeStatusBarItem", removeStatus)
-        let confetti: @convention(block) () -> Void = { [weak self] in self?.confetti += 1 }
-        set(window, "confetti", confetti)
-        // "confetti", "fireworks", "shake", "sparks" (at the cursor)
-        let effect: @convention(block) (String) -> Void = { [weak self] name in self?.effect(name) }
-        set(window, "effect", effect)
-        let showPet: @convention(block) (String, String) -> Void = { [weak self] emoji, name in
-            self?.pet = emoji
-            self?.petName = name == "undefined" ? "" : name
-            self?.petOwner = extID
-        }
-        set(window, "showPet", showPet)
-        let hidePet: @convention(block) () -> Void = { [weak self] in
-            if self?.petOwner == extID { self?.pet = nil }
-        }
-        set(window, "hidePet", hidePet)
-        let say: @convention(block) (String) -> Void = { [weak self] text in self?.petSay(text) }
-        set(window, "petSay", say)
-        let jump: @convention(block) () -> Void = { [weak self] in self?.petJump += 1 }
-        set(window, "petJump", jump)
-        // "happy", "sad", "sleep", "wake", "love"
-        let react: @convention(block) (String) -> Void = { [weak self] mood in self?.petReact(mood) }
-        set(window, "petReact", react)
-        let ball: @convention(block) () -> Void = { [weak self] in self?.petReact("ball") }
-        set(window, "petThrowBall", ball)
-        let input: @convention(block) (String, String, JSValue) -> Void = { [weak self] prompt, value, fn in
-            self?.inputBox = ExtInput(prompt: prompt, value: value == "undefined" ? "" : value) { text in
-                fn.call(withArguments: [text.map { $0 as Any } ?? NSNull()])
+        case "removeStatus":
+            let full = ext + ":" + s(0)
+            if statusItems.contains(where: { $0.id == full }) { statusItems.removeAll { $0.id == full } }
+        case "effect": effect(s(0))
+        case "showPet":
+            pet = s(0)
+            petName = s(1) == "undefined" ? "" : s(1)
+            petOwner = ext
+        case "hidePet": if petOwner == ext { pet = nil }
+        case "petSay": petSay(String(s(0).prefix(300)))
+        case "petJump": petJump += 1
+        case "petReact": petReact(s(0))
+
+        // commands
+        case "registerCommand":
+            let id = s(0)
+            guard !id.isEmpty else { return nil }
+            commandOwner[id] = ext
+            commands.removeAll { $0.id == id }
+            commands.append(ExtCommand(id: id, title: s(1).isEmpty ? id : s(1), ext: ext))
+        case "unregisterCommand":
+            let id = s(0)
+            if commandOwner[id] == ext {
+                commandOwner[id] = nil
+                commands.removeAll { $0.id == id }
             }
-        }
-        set(window, "showInputBox", input)
-        idle.setObject(window, forKeyedSubscript: "window" as NSString)
-
-        // settings of this extension (its // @setting lines)
-        let config = obj()
-        let cfgGet: @convention(block) (String) -> Any = { [weak self] key in
-            guard let self = self,
-                  let m = self.manifest(extID),
-                  let s = m.settings.first(where: { $0.key == key }) else { return NSNull() }
-            let v = self.configValue(extID, s)
-            switch s.kind {
-            case .bool: return v == "true"
-            case .number: return Double(v) ?? 0
-            default: return v
-            }
-        }
-        set(config, "get", cfgGet)
-        set(config, "onDidChange", on("config"))
-        idle.setObject(config, forKeyedSubscript: "config" as NSString)
-
-        // the Focus that is on ("" when none): idle.focus.name(), idle.focus.onDidChange(f)
-        let focusObj = obj()
-        let focusName: @convention(block) () -> String = { FocusStore.shared.active?.displayName ?? "" }
-        set(focusObj, "name", focusName)
-        set(focusObj, "onDidChange", on("focus"))
-        idle.setObject(focusObj, forKeyedSubscript: "focus" as NSString)
-
-        // words to check: the misspelled ones (iOS spell checker); lang "en" or "it"
-        let textObj = obj()
-        let misspelled: @convention(block) (String, String) -> [String] = { text, lang in
-            MainActor.assumeIsolated {
-                let checker = UITextChecker()
-                let available = UITextChecker.availableLanguages
-                func code(_ l: String) -> String? {
-                    if available.contains(l) { return l }
-                    return available.first { $0.hasPrefix(l + "_") || $0.hasPrefix(l + "-") }
-                }
-                func wrong(_ text: String, _ language: String) -> [String] {
-                    let ns = text as NSString
-                    var out: [String] = []
-                    var start = 0
-                    while start < ns.length && out.count < 200 {
-                        let r = checker.rangeOfMisspelledWord(in: text, range: NSRange(location: 0, length: ns.length),
-                                                              startingAt: start, wrap: false, language: language)
-                        if r.location == NSNotFound { break }
-                        out.append(ns.substring(with: r))
-                        start = NSMaxRange(r)
-                    }
-                    return out
-                }
-                let asked = lang == "undefined" || lang.isEmpty ? "auto" : lang
-                // "auto": English and the languages of the iPad; a word is a mistake only if it's wrong in all of them
-                // (an Italian comment isn't full of "mistakes" any more)
-                var langs: [String] = []
-                if asked == "auto" {
-                    for l in ["en"] + Locale.preferredLanguages.map({ String($0.prefix(2)) }) {
-                        if let c = code(l), !langs.contains(c) { langs.append(c) }
-                    }
-                } else if let c = code(asked) {
-                    langs = [c]
-                }
-                guard let first = langs.first else { return [] }
-                var bad = wrong(text, first)
-                for l in langs.dropFirst() where !bad.isEmpty {
-                    bad = bad.filter { !wrong($0, l).isEmpty }
-                }
-                return bad
-            }
-        }
-        set(textObj, "misspelled", misspelled)
-        idle.setObject(textObj, forKeyedSubscript: "text" as NSString)
-
-        // commands (Command Palette)
-        let commandsObj = obj()
-        let register: @convention(block) (String, String, JSValue) -> Void = { [weak self] id, title, fn in
-            guard let self = self else { return }
-            self.commandFns[id] = fn
-            self.commands.removeAll { $0.id == id }
-            self.commands.append(ExtCommand(id: id, title: title, ext: extID))
-        }
-        set(commandsObj, "registerCommand", register)
-        let execute: @convention(block) (String) -> Void = { [weak self] id in
-            // the commands of the app: idle.run, idle.save, idle.stop, idle.debug
-            switch id {
+        case "executeCommand":
+            switch s(0) {
             case "idle.run": AppCommand.run.send()
             case "idle.save": AppCommand.save.send()
             case "idle.stop": AppCommand.stop.send()
             case "idle.debug": AppCommand.debug.send()
-            default: self?.run(command: id)
+            default: run(command: s(0))
             }
-        }
-        set(commandsObj, "executeCommand", execute)
-        idle.setObject(commandsObj, forKeyedSubscript: "commands" as NSString)
 
         // editor
-        let editorObj = obj()
-        let getText: @convention(block) () -> String = { [weak self] in
-            guard let ws = self?.ws, let n = ws.activeName else { return "" }
-            return ws.content(of: n)
-        }
-        set(editorObj, "getText", getText)
-        let getFile: @convention(block) () -> String = { [weak self] in self?.ws?.activeName ?? "" }
-        set(editorObj, "getFileName", getFile)
-        let getLang: @convention(block) () -> String = { [weak self] in
-            self?.ws?.activeName.map { SyntaxLanguage.of($0).rawValue } ?? ""
-        }
-        set(editorObj, "getLanguage", getLang)
-        let replaceAll: @convention(block) (String) -> Void = { [weak self] text in
-            guard let ws = self?.ws, let n = ws.activeName else { return }
-            ws.binding(for: n).wrappedValue = text
-        }
-        set(editorObj, "setText", replaceAll)
-        let insert: @convention(block) (String) -> Void = { [weak self] text in
-            let ed = self?.editor
-            MainActor.assumeIsolated { ed?.textView?.insertText(text) }
-        }
-        set(editorObj, "insertText", insert)
-        let selection: @convention(block) () -> String = { [weak self] in
-            let ed = self?.editor
-            return MainActor.assumeIsolated { () -> String in
-                guard let tv = ed?.textView, let r = tv.selectedTextRange else { return "" }
-                return tv.text(in: r) ?? ""
-            }
-        }
-        set(editorObj, "getSelection", selection)
-        let cursorLine: @convention(block) () -> Int = { [weak self] in self?.editor?.cursor.line ?? 1 }
-        set(editorObj, "getCursorLine", cursorLine)
-        let replaceSel: @convention(block) (String) -> Void = { [weak self] text in
-            let ed = self?.editor
+        case "getText":
+            guard let ws = ws, let f = ws.activeName else { return "" }
+            return ws.content(of: f)
+        case "getSelection": return selectionText()
+        case "getCursorLine": return editor?.cursor.line ?? 1
+        case "setText":
+            guard let ws = ws, let f = ws.activeName else { return nil }
+            ws.binding(for: f).wrappedValue = s(0)
+        case "insertText":
+            let t = s(0)
+            let ed = editor
+            MainActor.assumeIsolated { ed?.textView?.insertText(t) }
+        case "replaceSelection":
+            let t = s(0)
+            let ed = editor
             MainActor.assumeIsolated {
                 guard let tv = ed?.textView, let r = tv.selectedTextRange else { return }
-                tv.replace(r, withText: text)
+                tv.replace(r, withText: t)
             }
-        }
-        set(editorObj, "replaceSelection", replaceSel)
-        let goLine: @convention(block) (Int) -> Void = { [weak self] line in
-            guard let self = self, let f = self.ws?.activeName else { return }
-            self.openFile?(f, max(1, line))
-        }
-        set(editorObj, "goToLine", goLine)
-        // [{line, text, color: "#F14C4C"}] next to the lines of a file (Error Lens…); [] removes them
-        let decorations: @convention(block) (String, JSValue) -> Void = { [weak self] file, list in
-            guard let self = self else { return }
-            var map: [Int: InlineNote] = [:]
-            for item in list.toArray() ?? [] {
-                guard let d = item as? [String: Any], let line = (d["line"] as? NSNumber)?.intValue else { continue }
-                let color = (d["color"] as? String).flatMap { Hex.parse($0) } ?? 0xF14C4C
-                map[line] = InlineNote(text: d["text"] as? String ?? "", color: color)
+        case "goToLine":
+            guard let f = ws?.activeName else { return nil }
+            openFile?(f, max(1, n(0)))
+        case "setDecorations":
+            setDecorations(ext, s(0), a.count > 1 ? a[1] as? [Any] ?? [] : [])
+        case "open":
+            guard let p = ExtensionHost.insideFolder(s(0)), !p.isEmpty else {
+                addError(ext, "idle.editor.open: \(s(0)) is outside the open folder.", line: 0)
+                return nil
             }
-            var mine = self.decorations[extID] ?? [:]
-            if mine[file] == map || (mine[file] == nil && map.isEmpty) { return }
-            mine[file] = map.isEmpty ? nil : map
-            self.decorations[extID] = mine
-            self.mergeNotes()
-        }
-        set(editorObj, "setDecorations", decorations)
-        let open: @convention(block) (String, Int) -> Void = { [weak self] path, line in
-            self?.openFile?(path, line > 0 ? line : nil)
-        }
-        set(editorObj, "open", open)
-        idle.setObject(editorObj, forKeyedSubscript: "editor" as NSString)
+            openFile?(p, n(1) > 0 ? n(1) : nil)
 
-        // workspace
-        let wsObj = obj()
-        let files: @convention(block) () -> [String] = { [weak self] in self?.ws?.names ?? [] }
-        set(wsObj, "files", files)
-        let read: @convention(block) (String) -> String = { [weak self] p in self?.ws?.readText(p) ?? "" }
-        set(wsObj, "read", read)
-        let folder: @convention(block) () -> String = { [weak self] in self?.ws?.folderTitle ?? "" }
-        set(wsObj, "name", folder)
-        idle.setObject(wsObj, forKeyedSubscript: "workspace" as NSString)
+        // workspace (only inside the open folder)
+        case "files": return ws?.names ?? []
+        case "read":
+            guard let p = ExtensionHost.insideFolder(s(0)), !p.isEmpty else {
+                addError(ext, "idle.workspace.read: \(s(0)) is outside the open folder.", line: 0)
+                return ""
+            }
+            return await readFile(p)
+        case "hasFile":
+            return mediaURL(s(0), ext: name(ext)) != nil
+        case "misspelled":
+            return misspelled(s(0), s(1))
 
-        // sounds, voice, haptics
-        let audio = obj()
-        let play: @convention(block) (String) -> Void = { [weak self] s in self?.playSound(s) }
-        set(audio, "play", play)
-        let playFile: @convention(block) (String) -> Void = { [weak self] p in self?.playFile(p, ext: extName) }
-        set(audio, "playFile", playFile)
-        // hasFile("bruh.mp3"): the file is in the folder or in Files › Idle › Extensions (any kind of file:
-        // idle.workspace.files() lists only text files, so an .mp3 was never found there)
-        let hasFile: @convention(block) (String) -> Bool = { [weak self] p in self?.mediaURL(p, ext: extName) != nil }
-        set(audio, "hasFile", hasFile)
-        // speak(text, "it-IT"): the language is optional (English by default)
-        let speak: @convention(block) (String, String) -> Void = { [weak self] s, lang in
-            let u = AVSpeechUtterance(string: s)
-            u.voice = AVSpeechSynthesisVoice(language: lang == "undefined" || lang.isEmpty ? "en-US" : lang)
-            self?.speech.speak(u)
-        }
-        set(audio, "speak", speak)
-        idle.setObject(audio, forKeyedSubscript: "audio" as NSString)
-        let haptic: @convention(block) (String) -> Void = { kind in
+        // sounds, voice, haptics, storage
+        case "play": playSound(s(0))
+        case "playFile": playFile(s(0), ext: name(ext))
+        case "speak":
+            let u = AVSpeechUtterance(string: String(s(0).prefix(2000)))
+            u.voice = AVSpeechSynthesisVoice(language: s(1).isEmpty || s(1) == "undefined" ? "en-US" : s(1))
+            speech.speak(u)
+        case "haptic":
+            let kind = s(0)
             MainActor.assumeIsolated {
                 let g = UINotificationFeedbackGenerator()
                 g.notificationOccurred(kind == "error" ? .error : kind == "warning" ? .warning : .success)
             }
+        case "storageSet":
+            let key = s(0)
+            guard !key.isEmpty, key.count < 200 else { return nil }
+            UserDefaults.standard.set(String(s(1).prefix(1_000_000)), forKey: "ext.store.\(ext).\(key)")
+        default:
+            addError(ext, "Unknown call idle.\(m).", line: 0)
         }
-        set(idle, "haptic", haptic)
+        return nil
+    }
 
-        // timers
-        let addTimer: @convention(block) (JSValue, Double, Bool) -> Int = { [weak self] fn, ms, repeats in
-            guard let self = self else { return 0 }
-            let id = self.nextTimer
-            self.nextTimer += 1
-            let t = Timer.scheduledTimer(withTimeInterval: max(0.01, ms / 1000), repeats: repeats) { [weak self] _ in
-                fn.call(withArguments: [])
-                if !repeats {
-                    self?.timers[id] = nil
-                    self?.timerOwner[id] = nil
-                }
+    // a file of the folder: the editor's text if it's open, otherwise read away from the interface
+    // (a file in iCloud is downloaded without blocking the app)
+    @MainActor private func readFile(_ p: String) async -> String {
+        guard let ws = ws else { return "" }
+        if let t = ws.cachedText(p) { return t }
+        let u = ws.absoluteURL(p)
+        return await withCheckedContinuation { c in
+            DispatchQueue.global(qos: .userInitiated).async {
+                c.resume(returning: Workspace.coordRead(u) ?? "")
             }
-            self.timers[id] = t
-            self.timerOwner[id] = extID
-            return id
         }
-        set(idle, "_timer", addTimer)
-        let clear: @convention(block) (Int) -> Void = { [weak self] id in
-            self?.timers[id]?.invalidate()
-            self?.timers[id] = nil
-            self?.timerOwner[id] = nil
-        }
-        set(idle, "clearTimer", clear)
+    }
 
-        // storage (per extension, kept between launches)
-        let storage = obj()
-        let get: @convention(block) (String) -> String = { key in
-            UserDefaults.standard.string(forKey: "ext.store.\(extID).\(key)") ?? ""
+    private func selectionText() -> String {
+        let ed = editor
+        return MainActor.assumeIsolated { () -> String in
+            guard let tv = ed?.textView, let r = tv.selectedTextRange else { return "" }
+            return tv.text(in: r) ?? ""
         }
-        let put: @convention(block) (String, String) -> Void = { key, value in
-            UserDefaults.standard.set(value, forKey: "ext.store.\(extID).\(key)")
-        }
-        set(storage, "get", get)
-        set(storage, "set", put)
-        idle.setObject(storage, forKeyedSubscript: "storage" as NSString)
+    }
 
-        ctx.setObject(idle, forKeyedSubscript: "idle" as NSString)
-        // setTimeout / setInterval like in the browser
-        ctx.evaluateScript("""
-        idle.setTimeout = function (f, ms) { return idle._timer(f, ms || 0, false); };
-        idle.setInterval = function (f, ms) { return idle._timer(f, ms || 0, true); };
-        var setTimeout = idle.setTimeout, setInterval = idle.setInterval;
-        var clearTimeout = idle.clearTimer, clearInterval = idle.clearTimer;
-        """)
+    // [{line, text, color: "#F14C4C"}] next to the lines of a file (Error Lens…); [] removes them
+    private func setDecorations(_ ext: String, _ file: String, _ list: [Any]) {
+        var map: [Int: InlineNote] = [:]
+        for item in list.prefix(5000) {
+            guard let d = item as? [String: Any], let line = (d["line"] as? NSNumber)?.intValue, line > 0 else { continue }
+            let color = (d["color"] as? String).flatMap { Hex.parse($0) } ?? 0xF14C4C
+            map[line] = InlineNote(text: String((d["text"] as? String ?? "").prefix(500)), color: color)
+        }
+        var mine = decorations[ext] ?? [:]
+        if mine[file] == map || (mine[file] == nil && map.isEmpty) { return }
+        mine[file] = map.isEmpty ? nil : map
+        decorations[ext] = mine
+        mergeNotes()
+    }
+
+    // words to check: the misspelled ones (iOS spell checker); lang "en", "it" or "auto"
+    private func misspelled(_ text: String, _ lang: String) -> [String] {
+        MainActor.assumeIsolated {
+            let checker = UITextChecker()
+            let available = UITextChecker.availableLanguages
+            func code(_ l: String) -> String? {
+                if available.contains(l) { return l }
+                return available.first { $0.hasPrefix(l + "_") || $0.hasPrefix(l + "-") }
+            }
+            func wrong(_ text: String, _ language: String) -> [String] {
+                let ns = text as NSString
+                var out: [String] = []
+                var start = 0
+                while start < ns.length && out.count < 200 {
+                    let r = checker.rangeOfMisspelledWord(in: text, range: NSRange(location: 0, length: ns.length),
+                                                          startingAt: start, wrap: false, language: language)
+                    if r.location == NSNotFound { break }
+                    out.append(ns.substring(with: r))
+                    start = NSMaxRange(r)
+                }
+                return out
+            }
+            let asked = lang == "undefined" || lang.isEmpty ? "auto" : lang
+            // "auto": English and the languages of the iPad; a word is a mistake only if it's wrong in all of them
+            var langs: [String] = []
+            if asked == "auto" {
+                for l in ["en"] + Locale.preferredLanguages.map({ String($0.prefix(2)) }) {
+                    if let c = code(l), !langs.contains(c) { langs.append(c) }
+                }
+            } else if let c = code(asked) {
+                langs = [c]
+            }
+            guard let first = langs.first else { return [] }
+            var bad = wrong(text, first)
+            for l in langs.dropFirst() where !bad.isEmpty {
+                bad = bad.filter { !wrong($0, l).isEmpty }
+            }
+            return bad
+        }
     }
 
     // MARK: Events → the extensions
 
-    private func emit(_ event: String, _ arg: Any) {
-        for (_, fn) in listeners[event] ?? [] { fn.call(withArguments: [arg]) }
+    // what the extensions read without asking (the old synchronous API): sent with the events
+    private func state(full: Bool, text: Bool) -> [String: Any] {
+        var out: [String: Any] = [:]
+        let f = ws?.activeName
+        out["file"] = f ?? ""
+        out["lang"] = f.map { SyntaxLanguage.of($0).rawValue } ?? ""
+        out["folder"] = ws?.folderTitle ?? ""
+        out["focus"] = FocusStore.shared.active?.displayName ?? ""
+        out["cursorLine"] = editor?.cursor.line ?? 1
+        if full { out["files"] = ws?.names ?? [] }
+        if text {
+            out["text"] = f.flatMap { ws?.content(of: $0) } ?? ""
+            out["selection"] = selectionText()
+        }
+        return out
+    }
+
+    private func emit(_ event: String, _ arg: Any, full: Bool = false) {
+        let ids = (subscribers[event] ?? []).filter { running[$0] != nil }
+        guard !ids.isEmpty else { return }
+        // the text goes only to the extensions without the synchronous channel (they couldn't ask for it)
+        let withSync = ids.filter { running[$0]?.sync == true }
+        let without = ids.filter { running[$0]?.sync != true }
+        if !withSync.isEmpty {
+            engine.send(Array(withSync), ["t": "event", "name": event, "arg": arg, "state": state(full: full, text: false)])
+        }
+        if !without.isEmpty {
+            engine.send(Array(without), ["t": "event", "name": event, "arg": arg, "state": state(full: full, text: true)])
+        }
     }
 
     @objc private func programFinished(_ n: Notification) {
@@ -739,30 +834,33 @@ final class ExtensionHost: ObservableObject {
     @objc private func saved(_ n: Notification) {
         let files = n.userInfo?["files"] as? [String] ?? []
         DispatchQueue.main.async { [weak self] in
-            for f in files { self?.emit("save", f) }
+            for f in files { self?.emit("save", f, full: true) }
         }
     }
 
     @objc private func textChanged(_ n: Notification) {
         let file = n.object as? String ?? ""
         lastActivity = Date()
-        if !(listeners["type"] ?? []).isEmpty { emit("type", file) }
-        changeWork?.cancel()
-        let w = DispatchWorkItem { [weak self] in self?.emit("change", file) }
-        changeWork = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: w)
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            if !(self.subscribers["type"] ?? []).isEmpty { self.emit("type", file) }
+            self.changeWork?.cancel()
+            let w = DispatchWorkItem { [weak self] in self?.emit("change", file) }
+            self.changeWork = w
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: w)
+        }
     }
 
     // the open file changed (ContentView calls it)
     func activeChanged(_ file: String?) {
         guard file != lastActive else { return }
         lastActive = file
-        emit("active", file ?? "")
+        emit("active", file ?? "", full: true)
     }
 
     func run(command id: String) {
-        guard let fn = commandFns[id] else { return }
-        fn.call(withArguments: [])
+        guard let owner = commandOwner[id], running[owner] != nil else { return }
+        engine.send(owner, ["t": "command", "id": id])
     }
 
     func notes(for file: String) -> [Int: InlineNote] { notes[file] ?? [:] }
@@ -783,6 +881,21 @@ final class ExtensionHost: ObservableObject {
             }
         }
         if out != notes { notes = out }
+    }
+
+    // MARK: For the AI and the diagnosis
+
+    func engineReport() -> String {
+        var out = ["Engine: hidden WKWebView, one Web Worker per extension (restarts of the page: \(engine.restarts))."]
+        if running.isEmpty { out.append("No extension is running.") }
+        for (id, r) in running.sorted(by: { $0.key < $1.key }) {
+            let sync = r.sync == nil ? "starting" : (r.sync! ? "sync channel ok" : "no sync channel (state copies)")
+            out.append("• \(r.name) (\(id)): " + (r.ready ? "running" : "starting") + ", " + sync
+                       + ", \(Int(Date().timeIntervalSince(r.started))) s")
+        }
+        if let t = trustPrompt { out.append("Waiting for the user's trust: " + t.map(\.name).joined(separator: ", ")) }
+        else if !local.isEmpty && !folderTrusted { out.append("The folder isn't trusted: its extensions don't run.") }
+        return out.joined(separator: "\n")
     }
 
     // MARK: Effects and the pet
@@ -841,7 +954,11 @@ final class ExtensionHost: ObservableObject {
         if let id = ids[s] { AudioServicesPlaySystemSound(id) }
     }
 
-    private func playFile(_ path: String, ext: String) {
+    private func playFile(_ raw: String, ext: String) {
+        guard let path = ExtensionHost.insideFolder(raw), !path.isEmpty else {
+            notify("Sound not found: \(raw) (only files of the folder or of Files › Idle › Extensions).")
+            return
+        }
         if let d = ws?.previewData(path) {
             player = try? AVAudioPlayer(data: d)
         } else if let u = mediaURL(path, ext: ext) {
@@ -871,7 +988,9 @@ final class ExtensionHost: ObservableObject {
     // Where a file asked by an extension is: 1) the open folder, 2) the extension's own folder,
     // 3) the top of Files › Idle › Extensions (the name alone is also tried, so "sounds/error.mp3" is found
     // even if error.mp3 was put directly in the folder)
-    func mediaURL(_ path: String, ext: String) -> URL? {
+    func mediaURL(_ raw: String, ext: String) -> URL? {
+        // never outside the folder or Files › Idle › Extensions
+        guard let path = ExtensionHost.insideFolder(raw), !path.isEmpty else { return nil }
         let fm = FileManager.default
         var isDir: ObjCBool = false
         func file(_ u: URL) -> URL? {
@@ -931,13 +1050,16 @@ enum ExtensionGallery {
     // @version 0.0.1
     // @icon sparkles
     // @color #C586C0
+    // (to use fetch, add for example: // @permission network api.github.com)
 
-    // activate runs when the extension starts: "idle" is the API of the app
-    function activate(idle) {
-        // a command in the Command Palette (⇧⌘P)
-        idle.commands.registerCommand("myExtension.hello", "My Extension: Say Hello", function () {
-            idle.window.showInformationMessage("Hello from " + idle.editor.getFileName());
-        });
+    // activate runs when the extension starts: "idle" is the API of the app.
+    // Every extension runs in its own Web Worker: a loop that never ends stops only it, and it sees only the open folder.
+    function activate(idle, context) {
+        // a command in the Command Palette (⇧⌘P); it returns a Disposable
+        context.subscriptions.push(idle.commands.registerCommand("myExtension.hello", "My Extension: Say Hello", async function () {
+            const name = await idle.window.showInputBox({ prompt: "Your name?" });
+            if (name) idle.window.showInformationMessage("Hello " + name + " from " + idle.editor.getFileName());
+        }));
 
         // something happens when a program finishes
         idle.onDidRunFinish(function (run) {
@@ -951,21 +1073,21 @@ enum ExtensionGallery {
         idle.window.setStatusBarItem("hello", "✨ Hi", "My Extension", "myExtension.hello");
     }
 
-    // Other APIs: idle.onDidSave(f), idle.onDidChangeText(f), idle.onDidChangeActiveEditor(f),
-    // idle.editor.getText() / setText(t) / insertText(t) / getSelection() / getCursorLine() / open(path, line),
-    // idle.editor.setDecorations(file, [{line, text, color}]), idle.workspace.files() / read(path),
-    // idle.window.showQuickPick(items, placeholder, f), idle.window.confetti(), idle.audio.speak(text),
-    // idle.audio.playFile("bruh.mp3") (the folder, then Files › Idle › Extensions › <this extension>), idle.audio.hasFile(name),
-    // idle.haptic("success"), idle.storage.get(k) / set(k, v),
-    // idle.window.effect("confetti" | "fireworks" | "shake" | "sparks"), idle.window.showInputBox(prompt, value, f),
-    // idle.window.showPet("dog" | "cat" | "fox" | "duck" | an emoji, "Name") / petSay(text) / petJump() / hidePet(),
-    // idle.window.petReact("happy" | "sad" | "sleep" | "wake" | "treat") / petThrowBall(), idle.onDidTapPet(f), idle.onDidType(f),
-    // idle.editor.replaceSelection(t) / goToLine(n), idle.text.misspelled(text, "en"),
-    // idle.commands.executeCommand("idle.run" | "idle.save" | "idle.stop" | "idle.debug"),
-    // idle.focus.name() / onDidChange(f): the Focus that is on ("" = none),
-    // idle.config.get(key) / onDidChange(f) for your settings:
-    //     // @setting key bool | number | text | choice:a,b,c = default | Description
-    // setTimeout, setInterval. Save, then run "Developer: Reload Extensions".
+    // Events (each returns a Disposable): idle.onDidSave(f), idle.onDidChangeText(f), idle.onDidChangeActiveEditor(f),
+    // idle.onDidRunFinish(f), idle.onDidType(f), idle.onDidTapPet(f), idle.config.onDidChange(f), idle.focus.onDidChange(f).
+    // Editor: getText() / setText(t) / insertText(t) / getSelection() / getCursorLine() / getFileName() / getLanguage(),
+    //   replaceSelection(t), goToLine(n), open(path, line), setDecorations(file, [{line, text, color}]);
+    //   with Promises: await idle.editor.text(), selection(), cursorLine().
+    // Workspace (only the open folder): files(), read(path), name(); await idle.workspace.readFile(path), listFiles().
+    // Window: showInformationMessage(m), await showQuickPick(items, {placeHolder}), await showInputBox({prompt, value}),
+    //   setStatusBarItem(id, text, tooltip, command) / removeStatusBarItem(id), confetti(), effect("confetti" | "fireworks" | "shake" | "sparks"),
+    //   showPet("dog" | "cat" | "fox" | "duck" | an emoji, "Name") / petSay(text) / petJump() / petReact(mood) / hidePet().
+    // Other: idle.commands.executeCommand("idle.run" | "idle.save" | "idle.stop" | "idle.debug" | your command),
+    //   idle.audio.play(name) / playFile("bruh.mp3") / hasFile(name) / speak(text, "it-IT"), idle.haptic("success"),
+    //   idle.storage.get(k) / set(k, v), idle.text.misspelled(text, "en"), idle.focus.name(),
+    //   idle.config.get(key) for your settings:  // @setting key bool | number | text | choice:a,b,c = default | Description
+    //   fetch(url) only for the domains of your // @permission network lines; setTimeout, setInterval.
+    // deactivate() (optional) runs when it stops. Save, then run "Developer: Reload Extensions".
     """
     // the sources are in ExtensionLibrary.swift
 }
