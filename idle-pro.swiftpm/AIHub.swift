@@ -24,6 +24,11 @@ final class AIHub: ObservableObject {
     @Published var way: Way {
         didSet { UserDefaults.standard.set(way.rawValue, forKey: "ai.way") }
     }
+    // the AI of the chat with an API key (the chat icon, the Chat panel): chosen with "API key" in the panel.
+    // Kept apart from selected: when another AI connects through the connector (detect), the chat stays.
+    @Published var apiAgent: AIAgent? {
+        didSet { UserDefaults.standard.set(apiAgent?.rawValue, forKey: "ai.apiAgent") }
+    }
 
     init() {
         let d = UserDefaults.standard
@@ -34,6 +39,13 @@ final class AIHub: ObservableObject {
         } else {
             selected = d.string(forKey: "ai.selected").flatMap(AIAgent.init(rawValue:))
             way = d.string(forKey: "ai.way").flatMap(Way.init(rawValue:)) ?? .app
+        }
+        if let a = d.string(forKey: "ai.apiAgent").flatMap(AIAgent.init(rawValue:)) {
+            apiAgent = a
+        } else {
+            // before build-60: the chosen AI if it was used with a key, else the first AI that has a key
+            let withKey = AIHub.choices.filter { Keychain.read($0.keyAccount) != nil }
+            if let s = selected, way == .api { apiAgent = s } else { apiAgent = withKey.first }
         }
     }
 
@@ -153,7 +165,7 @@ struct AIChatTitleButton: View {
     @State private var hover = false
 
     var body: some View {
-        if let a = hub.selected, a.hasAPIChat, chat.hasKey(for: a) {
+        if let a = hub.apiAgent, a.hasAPIChat, chat.hasKey(for: a) {
             Button(action: action) {
                 Codicon(.chatSparkle, size: 16, color: a == .chatGPT ? VS.fg : Color(hex: a.color))
                     .frame(width: 22, height: 22)
@@ -242,6 +254,7 @@ struct AIHubMenu: View {
     private func choose(_ a: AIAgent, _ w: AIHub.Way) {
         hub.selected = a
         hub.way = w
+        if w == .api { hub.apiAgent = a }
         // the same panel for every AI, with its name, logo and colors: the connector (its app), or the settings
         // of the API key (the chat itself opens from the chat icon next to the logo)
         chat.source = w == .app ? .app : .api

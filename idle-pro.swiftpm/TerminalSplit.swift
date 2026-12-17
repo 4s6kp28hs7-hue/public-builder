@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import Combine
 
 // MARK: - Split terminal like VS Code (phase 3, 17 Dec)
 // The TERMINAL panel has more terminals: the list on the right (when there are two or more), New Terminal (+, ⌃⇧`),
@@ -17,7 +18,10 @@ final class TerminalSession: ObservableObject, Identifiable {
     let primary: Bool
     let log: TerminalLog
     @Published private(set) var runner: PythonRunner?
-    @Published var title = "zsh"
+    @Published private(set) var title = "zsh"
+    // what was started last (Python, node, sqlite3): the name while it runs, like the tabs of VS Code
+    var runTitle = "Python"
+    private var watch: [AnyCancellable] = []
 
     init(number: Int, primary: Bool, log: TerminalLog, runner: PythonRunner?) {
         self.number = number
@@ -26,7 +30,17 @@ final class TerminalSession: ObservableObject, Identifiable {
         self.runner = runner
     }
 
-    func setRunner(_ r: PythonRunner) { runner = r }
+    func setRunner(_ r: PythonRunner) {
+        runner = r
+        // the name follows what runs: python3 (interactive), the program, or zsh
+        let update: () -> Void = { [weak self, weak r] in
+            guard let self = self, let r = r else { return }
+            let t = r.replActive ? "python3" : (r.running ? self.runTitle : "zsh")
+            if self.title != t { self.title = t }
+        }
+        watch = [r.$replActive.sink { _ in DispatchQueue.main.async { MainActor.assumeIsolated { update() } } },
+                 r.$running.sink { _ in DispatchQueue.main.async { MainActor.assumeIsolated { update() } } }]
+    }
 
     // a line in this terminal (through its Python, so the order stays right, or straight in the log)
     func write(_ text: String, _ kind: OutLine.Kind) {
@@ -525,11 +539,18 @@ extension ContentView {
     func shellPythonExtra(_ args: [String], _ s: TerminalSession) {
         let r = terms.runner(for: s)
         guard let first = args.first else {
-            guard r.ready else {
-                s.write("Python is still starting in this terminal: try again in a moment.", .out)
-                return
+            let w = ws
+            let open = { w.loadTextFiles(forFile: w.activeName) { files in r.startREPL(files: files) } }
+            if r.ready { open(); return }
+            // its Python is still starting: python3 opens by itself as soon as it's ready
+            s.write("Python is starting in this terminal: python3 opens as soon as it's ready…", .info)
+            Task { @MainActor in
+                for _ in 0..<480 {
+                    if r.ready { open(); return }
+                    if r.loadFailed { s.write("Python couldn't start in this terminal.", .err); return }
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                }
             }
-            ws.loadTextFiles(forFile: ws.activeName) { files in r.startREPL(files: files) }
             return
         }
         if first == "--version" || first == "-V" {
@@ -548,11 +569,11 @@ extension ContentView {
         let code = ws.content(of: rel)
         CodingStats.shared.addRun()
         if lang == .javascript || lang == .sql {
-            s.title = lang == .sql ? "sqlite3" : "node"
+            s.runTitle = lang == .sql ? "sqlite3" : "node"
             ws.loadTextFiles(forFile: rel) { files in r.runScript(code, name: rel, language: lang, files: files) }
             return
         }
-        s.title = "Python"
+        s.runTitle = "Python"
         // if its Python is still starting, the run waits and starts by itself
         ws.loadTextFiles(forFile: rel) { files in r.run(code, name: rel, files: files) }
     }

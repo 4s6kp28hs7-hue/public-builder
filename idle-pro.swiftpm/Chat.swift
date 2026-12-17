@@ -124,7 +124,7 @@ final class ChatStore: ObservableObject {
         LaunchGuard.mark("Chat")
         let d = UserDefaults.standard
         mode = ChatMode(rawValue: d.string(forKey: "chat.mode") ?? "") ?? .agent
-        let p = ChatStore.providerOf(AIHub.shared.selected)
+        let p = ChatStore.providerOf(AIHub.shared.apiAgent)
         provider = p
         let list = ChatModel.saved(p)
         models = list
@@ -139,8 +139,8 @@ final class ChatStore: ObservableObject {
         } else {
             source = d.bool(forKey: "bridge.enabled") || !k.contains(.claude) ? .app : .api
         }
-        // the AI chosen in the AI panel changes: the chat talks to it (a new conversation)
-        hubWatch = AIHub.shared.$selected.sink { [weak self] a in
+        // the AI chosen for the API key in the AI panel changes: the chat talks to it (a new conversation)
+        hubWatch = AIHub.shared.$apiAgent.sink { [weak self] a in
             let p = ChatStore.providerOf(a)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { self?.switchProvider(p) }
