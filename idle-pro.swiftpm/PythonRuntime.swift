@@ -1,0 +1,2354 @@
+import SwiftUI
+import WebKit
+import UIKit
+
+// MARK: - Terminal / debugger data
+
+struct OutLine: Identifiable {
+    // out / err: what the program prints · info: messages of the app · cmd: a command typed at the prompt
+    enum Kind { case out, err, info, cmd }
+    let id = UUID()
+    let text: String
+    let kind: Kind
+    // true = the OUTPUT panel (the log of Python itself), false = the TERMINAL
+    var output: Bool = false
+    // written while Claude was using a tool (it typed the command, or its run printed it): drawn in orange
+    var claude: Bool = ClaudeTerminal.active
+    let date = Date()
+    var color: Color {
+        switch kind {
+        case .out, .cmd: return Color(hex: 0xCCCCCC)
+        case .err: return Color(hex: 0xF14C4C)
+        case .info: return Color(hex: 0x8B8B8B)
+        }
+    }
+}
+
+// Output lives in a separate object: when Python prints, only the terminal updates
+final class TerminalLog: ObservableObject {
+    @Published var lines: [OutLine] = []
+    // Set while the program waits for input(): the terminal shows the prompt with a text field
+    @Published var inputPrompt: String?
+    var submit: ((String) -> Void)?
+}
+
+// The DEBUG CONSOLE: expressions evaluated while the debugger is paused
+struct ConsoleLine: Identifiable {
+    enum Kind { case input, result, error }
+    let id = UUID()
+    let text: String
+    let kind: Kind
+}
+
+final class DebugConsoleLog: ObservableObject {
+    @Published var lines: [ConsoleLine] = []
+}
+
+struct DebugVar: Identifiable {
+    let id = UUID()
+    let name: String
+    let type: String
+    let value: String
+}
+
+struct DebugFrame: Identifiable {
+    let id = UUID()
+    let name: String
+    let line: Int
+}
+
+struct DebugState {
+    var line: Int
+    var function: String
+    var locals: [DebugVar]
+    var globals: [DebugVar]
+    var stack: [DebugFrame]
+    var replay = false          // showing a step of the past (Step Back / Reverse Continue)
+    var canStepBack = false
+    var watch: [WatchValue] = []
+}
+
+// a line of WATCH: the expression and its value (or the error)
+struct WatchValue: Identifiable {
+    var id: String { expr }
+    let expr: String
+    let value: String
+    let failed: Bool
+}
+
+// Weak bridge: WKUserContentController retains its handlers, this avoids a retain cycle
+final class WeakHandler: NSObject, WKScriptMessageHandler {
+    weak var target: WKScriptMessageHandler?
+    func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.userContentController(c, didReceive: message)
+    }
+}
+
+// MARK: - Python versions and libraries (stored on the iPad)
+
+struct PyVersion: Identifiable, Equatable {
+    let id: String          // Pyodide release: also the folder name and the download path
+    let python: String
+    let note: String
+    var cdn: String { "https://cdn.jsdelivr.net/pyodide/v\(id)/full/" }
+    var title: String { "Python \(python)" }
+}
+
+struct PyPackage {
+    let name: String
+    let version: String
+    let file: String
+    let depends: [String]
+}
+
+struct FetchItem {
+    let label: String
+    let file: String
+    let url: String
+    let required: Bool
+}
+
+// A library installed from PyPI: its wheel files, plus the Pyodide libraries it needed
+struct PipEntry: Codable, Identifiable, Equatable {
+    var name: String
+    var version: String
+    var wheels: [String]
+    var lock: [String]
+    var id: String { name }
+}
+
+final class PythonStore: ObservableObject {
+    static let shared = PythonStore()
+    
+    static let catalog: [PyVersion] = [
+        PyVersion(id: "0.26.4", python: "3.12", note: "Default, tested with this app"),
+        PyVersion(id: "0.27.7", python: "3.12", note: "Newer Pyodide, not tested yet"),
+        PyVersion(id: "0.29.4", python: "3.13", note: "Not tested yet"),
+        PyVersion(id: "314.0.0", python: "3.14", note: "Not tested yet")
+    ]
+    
+    static let coreFiles = ["pyodide.js", "pyodide.mjs", "pyodide.asm.js", "pyodide.asm.mjs",
+                            "pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json"]
+    static let requiredFiles = ["pyodide.js", "pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json"]
+    
+    static let popular = ["numpy", "pandas", "matplotlib", "scipy", "sympy", "scikit-learn", "pillow",
+                          "networkx", "statsmodels", "beautifulsoup4", "lxml", "requests", "regex",
+                          "pyyaml", "pytz", "python-dateutil", "jinja2", "openpyxl", "pytest", "rich"]
+    
+    @Published var busy: Set<String> = []
+    @Published var message: String?
+    @Published private(set) var tick = 0
+    
+    // Libraries installed from PyPI
+    @Published private(set) var pip: [PipEntry] = []
+    @Published var pipBusy: String?
+    @Published var pipMessage: String?
+    let pipDir: URL
+    
+    private let base: URL
+    private var lockCache: [String: [String: PyPackage]] = [:]
+    private let pipKey = "py.pip.v1"
+    
+    private init() {
+        base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        pipDir = base.appendingPathComponent("pypi-wheels", isDirectory: true)
+        try? FileManager.default.createDirectory(at: pipDir, withIntermediateDirectories: true)
+        if let d = UserDefaults.standard.data(forKey: pipKey),
+           let e = try? JSONDecoder().decode([PipEntry].self, from: d) {
+            pip = e
+        }
+    }
+    
+    static func fmt(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+    
+    var active: PyVersion {
+        PythonStore.catalog.first { $0.id == SettingsStore.shared.pythonVersion } ?? PythonStore.catalog[0]
+    }
+    
+    func dir(_ v: PyVersion) -> URL {
+        var d = base.appendingPathComponent("pyodide-\(v.id)", isDirectory: true)
+        if !FileManager.default.fileExists(atPath: d.path) {
+            try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+            var rv = URLResourceValues()
+            rv.isExcludedFromBackup = true
+            try? d.setResourceValues(rv)
+        }
+        return d
+    }
+    
+    func isInstalled(_ v: PyVersion) -> Bool {
+        let d = dir(v)
+        return PythonStore.requiredFiles.allSatisfy {
+            FileManager.default.fileExists(atPath: d.appendingPathComponent($0).path)
+        }
+    }
+    
+    private func fileSize(_ u: URL) -> Int64 {
+        Int64((try? u.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+    }
+    
+    func bytes(in d: URL, skipCore: Bool = false) -> Int64 {
+        let files = (try? FileManager.default.contentsOfDirectory(at: d, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        var total: Int64 = 0
+        for f in files {
+            if skipCore && PythonStore.coreFiles.contains(f.lastPathComponent) { continue }
+            total += fileSize(f)
+        }
+        return total
+    }
+    
+    // Downloads the files that aren't on the iPad yet. Returns an error message, or nil if all went well.
+    private static func fetch(_ items: [FetchItem], to d: URL) async -> String? {
+        for it in items {
+            let local = d.appendingPathComponent(it.file)
+            if FileManager.default.fileExists(atPath: local.path) { continue }
+            guard let url = URL(string: it.url) else { continue }
+            do {
+                let (data, resp) = try await URLSession.shared.data(from: url)
+                let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                if status == 200 {
+                    try data.write(to: local, options: .atomic)
+                } else if it.required {
+                    return "Couldn't download \(it.label) (server answered \(status))."
+                }
+            } catch {
+                return "Couldn't download \(it.label). Check your internet connection."
+            }
+        }
+        return nil
+    }
+    
+    // MARK: Versions
+    
+    func downloadVersion(_ v: PyVersion) {
+        let key = "v:" + v.id
+        guard !busy.contains(key) else { return }
+        busy.insert(key)
+        message = nil
+        let d = dir(v)
+        let items = PythonStore.coreFiles.map {
+            FetchItem(label: $0, file: $0, url: v.cdn + $0, required: PythonStore.requiredFiles.contains($0))
+        }
+        Task {
+            let failure = await PythonStore.fetch(items, to: d)
+            await MainActor.run {
+                self.busy.remove(key)
+                self.message = failure
+                self.lockCache[v.id] = nil
+                self.tick += 1
+            }
+        }
+    }
+    
+    func deleteVersion(_ v: PyVersion) {
+        guard v.id != active.id else { return }
+        try? FileManager.default.removeItem(at: dir(v))
+        lockCache[v.id] = nil
+        tick += 1
+    }
+    
+    // MARK: Libraries (the ones Pyodide already includes)
+    
+    func packages(for v: PyVersion) -> [String: PyPackage] {
+        if let c = lockCache[v.id] { return c }
+        let url = dir(v).appendingPathComponent("pyodide-lock.json")
+        guard let data = try? Data(contentsOf: url),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let pk = root["packages"] as? [String: Any] else { return [:] }
+        var out: [String: PyPackage] = [:]
+        for (k, any) in pk {
+            guard let o = any as? [String: Any], let file = o["file_name"] as? String else { continue }
+            out[k] = PyPackage(name: (o["name"] as? String) ?? k,
+                               version: (o["version"] as? String) ?? "",
+                               file: file,
+                               depends: (o["depends"] as? [String]) ?? [])
+        }
+        if !out.isEmpty { lockCache[v.id] = out }
+        return out
+    }
+    
+    func closure(of name: String, in pk: [String: PyPackage]) -> [String] {
+        var seen = Set<String>()
+        var stack = [name]
+        var out: [String] = []
+        while let n = stack.popLast() {
+            if seen.contains(n) { continue }
+            seen.insert(n)
+            out.append(n)
+            for d in pk[n]?.depends ?? [] { stack.append(d) }
+        }
+        return out
+    }
+    
+    func isDownloaded(_ name: String, _ pk: [String: PyPackage], _ d: URL) -> Bool {
+        for n in closure(of: name, in: pk) {
+            guard let p = pk[n] else { continue }
+            if !FileManager.default.fileExists(atPath: d.appendingPathComponent(p.file).path) { return false }
+        }
+        return true
+    }
+    
+    func closureBytes(_ name: String, _ pk: [String: PyPackage], _ d: URL) -> Int64 {
+        var total: Int64 = 0
+        for n in closure(of: name, in: pk) {
+            guard let p = pk[n] else { continue }
+            total += fileSize(d.appendingPathComponent(p.file))
+        }
+        return total
+    }
+    
+    private func tops(_ v: PyVersion) -> Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey: "py.tops.\(v.id)") ?? [])
+    }
+    
+    private func saveTops(_ t: Set<String>, _ v: PyVersion) {
+        UserDefaults.standard.set(Array(t), forKey: "py.tops.\(v.id)")
+    }
+    
+    // done: nil = downloaded, otherwise the error (used by pip install for the libraries Python already includes)
+    func downloadPackage(_ name: String, done: ((String?) -> Void)? = nil) {
+        let v = active
+        let key = "p:" + name
+        let pk = packages(for: v)
+        guard !busy.contains(key), pk[name] != nil else { done?(pk[name] == nil ? "Unknown library" : nil); return }
+        busy.insert(key)
+        message = nil
+        let d = dir(v)
+        let items: [FetchItem] = closure(of: name, in: pk).compactMap { n in
+            guard let p = pk[n] else { return nil }
+            return FetchItem(label: p.name, file: p.file, url: v.cdn + p.file, required: true)
+        }
+        Task {
+            let failure = await PythonStore.fetch(items, to: d)
+            await MainActor.run {
+                if failure == nil {
+                    var t = self.tops(v)
+                    t.insert(name)
+                    self.saveTops(t, v)
+                }
+                self.busy.remove(key)
+                self.message = failure
+                self.tick += 1
+                done?(failure)
+            }
+        }
+    }
+    
+    // Deletes the library and the libraries it needed, unless another downloaded library still uses them
+    func deletePackage(_ name: String) {
+        let v = active
+        let pk = packages(for: v)
+        let d = dir(v)
+        var t = tops(v)
+        t.remove(name)
+        saveTops(t, v)
+        var needed = Set<String>()
+        for x in t { needed.formUnion(closure(of: x, in: pk)) }
+        for n in closure(of: name, in: pk) where !needed.contains(n) {
+            if let p = pk[n] { try? FileManager.default.removeItem(at: d.appendingPathComponent(p.file)) }
+        }
+        tick += 1
+    }
+    
+    // MARK: Libraries installed from PyPI
+    
+    private func savePip() {
+        if let d = try? JSONEncoder().encode(pip) { UserDefaults.standard.set(d, forKey: pipKey) }
+    }
+    
+    func finishPip(name: String, version: String, wheels: [String], lock: [String]) {
+        var unique: [String] = []
+        for w in wheels where !unique.contains(w) { unique.append(w) }
+        let entry = PipEntry(name: name, version: version, wheels: unique, lock: lock)
+        if let i = pip.firstIndex(where: { $0.name == name }) {
+            pip[i] = entry
+        } else {
+            pip.append(entry)
+        }
+        savePip()
+        tick += 1
+    }
+    
+    // Deletes wheel files that no installed library uses
+    func removeUnreferenced(_ files: [String]) {
+        let keep = Set(pip.flatMap { $0.wheels })
+        for f in files where !keep.contains(f) {
+            try? FileManager.default.removeItem(at: pipDir.appendingPathComponent(f))
+        }
+    }
+    
+    func deletePip(_ name: String) {
+        guard let e = pip.first(where: { $0.name == name }) else { return }
+        pip.removeAll { $0.name == name }
+        savePip()
+        removeUnreferenced(e.wheels)
+        tick += 1
+    }
+    
+    // Size on disk: the wheels from PyPI plus the Pyodide libraries it needed
+    func pipBytes(_ e: PipEntry) -> Int64 {
+        var total = e.wheels.reduce(Int64(0)) { $0 + fileSize(pipDir.appendingPathComponent($1)) }
+        let v = active
+        let pk = packages(for: v)
+        let d = dir(v)
+        for n in e.lock {
+            if let p = pk[n] { total += fileSize(d.appendingPathComponent(p.file)) }
+        }
+        return total
+    }
+    
+    func pipFileCount(_ e: PipEntry) -> Int { e.wheels.count + e.lock.count }
+    
+    // What Python has to reinstall at every start (from the iPad, without internet)
+    func pipSpecJSON() -> String {
+        var wheels: [String] = []
+        var lock: [String] = []
+        for e in pip {
+            for w in e.wheels where !wheels.contains(w) {
+                if FileManager.default.fileExists(atPath: pipDir.appendingPathComponent(w).path) { wheels.append(w) }
+            }
+            for l in e.lock where !lock.contains(l) { lock.append(l) }
+        }
+        let urls = wheels.map { "pyapp://localhost/pypi/" + ($0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? $0) }
+        let obj: [String: Any] = ["lock": lock, "wheels": urls]
+        guard let d = try? JSONSerialization.data(withJSONObject: obj),
+              let s = String(data: d, encoding: .utf8) else { return "{\"lock\":[],\"wheels\":[]}" }
+        return s
+    }
+}
+
+// MARK: - Serves the Python engine to the web view from the iPad (pyapp://localhost/...)
+// - /pyodide/...  Python itself and its libraries: from the iPad, downloaded once if missing
+// - /pypi/...     libraries installed from PyPI: from the iPad only
+// - /net/<url>    requests to pypi.org: made here by the app (no web view restrictions) and passed on to Python
+
+final class PyodideScheme: NSObject, WKURLSchemeHandler {
+    static let scheme = "pyapp"
+    static let indexURL = URL(string: "pyapp://localhost/index.html")!
+    
+    private var active = Set<ObjectIdentifier>()
+    private var announced = false
+    var indexHTML = ""
+    var onLog: ((String, OutLine.Kind) -> Void)?
+    private(set) var downloaded = false
+    
+    // While a library is being installed, every .whl file passing through is saved on the iPad
+    var captureWheels = false
+    var captured: [String] = []
+    
+    static func mime(_ name: String) -> String {
+        let n = name.lowercased()
+        if n.hasSuffix(".js") || n.hasSuffix(".mjs") { return "text/javascript" }
+        if n.hasSuffix(".wasm") { return "application/wasm" }
+        if n.hasSuffix(".json") { return "application/json" }
+        if n.hasSuffix(".zip") || n.hasSuffix(".whl") { return "application/zip" }
+        return "application/octet-stream"
+    }
+    
+    func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
+        let task = urlSchemeTask
+        active.insert(ObjectIdentifier(task as AnyObject))
+        guard let url = task.request.url else { fail(task, URLError(.badURL)); return }
+        let path = url.path
+        
+        if path == "/index.html" || path == "/" {
+            let page = indexHTML.replacingOccurrences(of: "__PIPSPEC__", with: PythonStore.shared.pipSpecJSON())
+            respond(task, url, Data(page.utf8), "text/html; charset=utf-8")
+            return
+        }
+        
+        // Requests to PyPI, made by the app
+        if path.hasPrefix("/net/") {
+            let prefix = "pyapp://localhost/net/"
+            let abs = url.absoluteString
+            guard abs.hasPrefix(prefix),
+                  let target = String(abs.dropFirst(prefix.count)).removingPercentEncoding,
+                  let remote = URL(string: target),
+                  let host = remote.host,
+                  host == "pypi.org" || host == "files.pythonhosted.org" else {
+                fail(task, URLError(.badURL))
+                return
+            }
+            proxy(task, url, remote)
+            return
+        }
+        
+        // Libraries installed from PyPI: served from the iPad only
+        if path.hasPrefix("/pypi/") {
+            let name = String(path.dropFirst("/pypi/".count))
+            guard !name.isEmpty, !name.contains("..") else { fail(task, URLError(.badURL)); return }
+            let local = PythonStore.shared.pipDir.appendingPathComponent(name)
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                guard let self = self else { return }
+                if let data = try? Data(contentsOf: local) {
+                    DispatchQueue.main.async { self.respond(task, url, data, "application/zip") }
+                } else {
+                    DispatchQueue.main.async { self.fail(task, URLError(.fileDoesNotExist)) }
+                }
+            }
+            return
+        }
+        
+        guard path.hasPrefix("/pyodide/") else { fail(task, URLError(.fileDoesNotExist)); return }
+        let name = String(path.dropFirst("/pyodide/".count))
+        guard !name.isEmpty, !name.contains("..") else { fail(task, URLError(.badURL)); return }
+        
+        let version = PythonStore.shared.active
+        let local = PythonStore.shared.dir(version).appendingPathComponent(name)
+        let cdn = version.cdn
+        
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self = self else { return }
+            if let data = try? Data(contentsOf: local) {
+                DispatchQueue.main.async { self.respond(task, url, data, PyodideScheme.mime(name)) }
+            } else {
+                self.download(name, cdn, url, task, local)
+            }
+        }
+    }
+    
+    func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {
+        active.remove(ObjectIdentifier(urlSchemeTask as AnyObject))
+    }
+    
+    private func proxy(_ task: WKURLSchemeTask, _ url: URL, _ remote: URL) {
+        let name = remote.lastPathComponent
+        let isWheel = name.lowercased().hasSuffix(".whl") && !name.contains("..")
+        let capture = captureWheels && isWheel
+        let local = PythonStore.shared.pipDir.appendingPathComponent(name)
+        var req = URLRequest(url: remote)
+        req.timeoutInterval = 90
+        if let accept = task.request.value(forHTTPHeaderField: "Accept") {
+            req.setValue(accept, forHTTPHeaderField: "Accept")
+        }
+        URLSession.shared.dataTask(with: req) { [weak self] data, resp, err in
+            guard let self = self else { return }
+            let http = resp as? HTTPURLResponse
+            if capture, let data = data, http?.statusCode == 200 {
+                try? data.write(to: local, options: .atomic)
+            }
+            DispatchQueue.main.async {
+                guard let data = data, err == nil, let http = http else {
+                    self.onLog?("Couldn't reach \(remote.host ?? "PyPI"). Check your internet connection.", .err)
+                    self.fail(task, err ?? URLError(.badServerResponse))
+                    return
+                }
+                if capture, http.statusCode == 200, !self.captured.contains(name) {
+                    self.captured.append(name)
+                }
+                if http.statusCode != 200 {
+                    self.onLog?("\(remote.host ?? "PyPI") answered \(http.statusCode) for \(remote.path)", .err)
+                }
+                let type = http.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream"
+                self.respond(task, url, data, type, status: http.statusCode)
+            }
+        }.resume()
+    }
+    
+    private func download(_ name: String, _ cdn: String, _ url: URL, _ task: WKURLSchemeTask, _ local: URL) {
+        guard let remote = URL(string: cdn + name) else {
+            DispatchQueue.main.async { self.fail(task, URLError(.badURL)) }
+            return
+        }
+        DispatchQueue.main.async {
+            if !self.announced {
+                self.announced = true
+                self.onLog?("Downloading Python (first time only)…", .info)
+            }
+        }
+        URLSession.shared.dataTask(with: remote) { [weak self] data, resp, err in
+            guard let self = self else { return }
+            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if let data = data, err == nil, status == 200 {
+                try? data.write(to: local, options: .atomic)
+                DispatchQueue.main.async {
+                    self.downloaded = true
+                    self.respond(task, url, data, PyodideScheme.mime(name))
+                }
+            } else {
+                DispatchQueue.main.async {
+                    self.onLog?("Couldn't get \(name). If it's a library, download it in Settings > Libraries while online. For Python itself, connect to the internet once.", .err)
+                    self.fail(task, err ?? URLError(.badServerResponse))
+                }
+            }
+        }.resume()
+    }
+    
+    private func respond(_ task: WKURLSchemeTask, _ url: URL, _ data: Data, _ mime: String, status: Int = 200) {
+        let id = ObjectIdentifier(task as AnyObject)
+        guard active.contains(id) else { return }
+        active.remove(id)
+        let headers = [
+            "Content-Type": mime,
+            "Content-Length": String(data.count),
+            "Access-Control-Allow-Origin": "*",
+            "Cache-Control": "no-store"
+        ]
+        if let resp = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers) {
+            task.didReceive(resp)
+            task.didReceive(data)
+            task.didFinish()
+        } else {
+            task.didFailWithError(URLError(.cannotParseResponse))
+        }
+    }
+    
+    private func fail(_ task: WKURLSchemeTask, _ error: Error) {
+        let id = ObjectIdentifier(task as AnyObject)
+        guard active.contains(id) else { return }
+        active.remove(id)
+        task.didFailWithError(error)
+    }
+}
+
+// MARK: - Python runner
+
+final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WKUIDelegate, WKNavigationDelegate {
+    // The settings screen talks to the running interpreter through this
+    static weak var current: PythonRunner?
+    
+    @Published var ready = false
+    @Published var running = false
+    var onFilesWritten: (([String: String]) -> Void)?     // the workspace saves what the program wrote
+    // Notebooks: the cell that is running, and who waits for each result
+    @Published private(set) var cellBusy: String?
+    private var cellReplies: [String: (NotebookCellResult) -> Void] = [:]
+    @Published var installing = false
+    @Published var waitingInput = false
+    @Published var loadFailed = false
+    @Published var debug: DebugState?
+    @Published var debugFile: String?
+    @Published private(set) var webView: WKWebView
+    // The last error of a run: file, line and message (red line + banner in the editor)
+    @Published private(set) var errorLine: Int?
+    @Published private(set) var errorFile: String?
+    @Published private(set) var errorMessage: String?
+    private var runName: String?
+    // Step-by-step visualizer: the recorded run, shown by VisualizerOverlay
+    @Published var viz: VizTrace?
+    @Published var vizLoading = false
+    private var runErrored = false                // an error was printed during this run (for the extensions)
+    private var runStarted: Date?                 // for the [perf] line in OUTPUT             // Visualize pressed: the window shows "Recording…" until the steps arrive
+    private var vizParsing = false
+    @Published var vizFile: String?
+    private var vizCode = ""
+    // Interactive mode (python3 at the prompt): >>> or ... while a block is open
+    @Published var replActive = false
+    @Published var replMore = false
+    let term: TerminalLog
+    // false: the Python of an extra terminal (split terminal, phase 3): its own process, not the one of
+    // Run, the debugger, notebooks and Settings (PythonRunner.current)
+    let primary: Bool
+    let console = DebugConsoleLog()
+    let scheme: PyodideScheme
+    private var pendingReply: ((String?) -> Void)?
+    private var inputReply: ((String?) -> Void)?
+    private var buffer: [OutLine] = []
+    private var flushScheduled = false
+    
+    private let html = """
+    <html><head><meta charset="utf-8"></head><body>
+    <script src="pyapp://localhost/pyodide/pyodide.js"></script>
+    <script>
+    let pyodide;
+    const PIPSPEC = __PIPSPEC__;
+    function post(t, s) { window.webkit.messageHandlers.py.postMessage({type: t, text: s}); }
+    
+    // Requests to PyPI go through the app (pyapp://localhost/net/...), which makes them outside the web view
+    const origFetch = window.fetch.bind(window);
+    window.fetch = function(input, init) {
+      try {
+        const url = (typeof input === "string") ? input : ((input && input.url) ? input.url : String(input));
+        if (url.startsWith("https://pypi.org/") || url.startsWith("https://files.pythonhosted.org/")) {
+          const headers = (init && init.headers) ? init.headers : ((input && input.headers) ? input.headers : undefined);
+          return origFetch("pyapp://localhost/net/" + encodeURIComponent(url), {headers: headers});
+        }
+      } catch (e) {}
+      return origFetch(input, init);
+    };
+    
+    function report(e) {
+      const m = String(e.message || e);
+      post('err', m);
+      if (/Couldn't load package|Failed to fetch|Load failed/i.test(m)) {
+        post('err', "Tip: if this is a library, download it first in Settings > Libraries (internet needed once).");
+      }
+    }
+    
+    async function restorePip(spec) {
+      if (!spec) return;
+      const lock = spec.lock || [];
+      const wheels = spec.wheels || [];
+      if (lock.length === 0 && wheels.length === 0) return;
+      try {
+        if (lock.length > 0) await pyodide.loadPackage(lock);
+        if (wheels.length > 0) {
+          await pyodide.loadPackage("micropip");
+          pyodide.globals.set("_pip_urls", pyodide.toPy(wheels));
+          await pyodide.runPythonAsync(`
+    import micropip
+    await micropip.install(list(_pip_urls), deps=False)
+    `);
+        }
+      } catch (e) {
+        post('err', "Couldn't restore the installed libraries: " + String(e.message || e));
+      }
+    }
+    
+    // A library of Pyodide (numpy, pandas, matplotlib…) by its name; true = it's loaded
+    async function loadIfPyodide(n) {
+      const key = n.toLowerCase().split("_").join("-");
+      const has = () => Object.keys(pyodide.loadedPackages).some(k => k.toLowerCase().split("_").join("-") === key);
+      if (has()) return true;
+      try { await pyodide.loadPackage(n, {messageCallback: () => {}, errorCallback: () => {}}); } catch (e) {}
+      return has();
+    }
+
+    // When the normal install fails because a dependency asks for a version of a compiled library
+    // (numpy, pandas…) that isn't on PyPI as pure Python: the library is installed alone, and each
+    // dependency comes from Pyodide's own builds (whatever their version) or from PyPI the same way.
+    async function pipRelaxed(name, depth, seen) {
+      const key = name.toLowerCase().split("_").join("-");
+      if (depth > 8 || seen.has(key)) return;
+      seen.add(key);
+      if (await loadIfPyodide(name)) return;
+      pyodide.globals.set("_pip_one", name);
+      await pyodide.runPythonAsync(`
+    import micropip
+    await micropip.install(_pip_one, deps=False)
+    `);
+      const reqs = JSON.parse(String(pyodide.runPython("_pip_requirements(_pip_one)")));
+      for (const r of reqs) {
+        try { await pipRelaxed(r, depth + 1, seen); } catch (e) {
+          post('err', "Skipped the dependency " + r + ": " + String(e.message || e).split(String.fromCharCode(10))[0]);
+        }
+      }
+    }
+
+    async function pipInstall(name) {
+      try {
+        await pyodide.loadPackage(["micropip", "packaging"]);
+      } catch (e) {
+        post('piperr', String(e.message || e));
+        return;
+      }
+      const before = new Set(Object.keys(pyodide.loadedPackages));
+      pyodide.globals.set("_pip_name", name);
+      let relaxed = false;
+      try {
+        await pyodide.runPythonAsync(`
+    import micropip
+    await micropip.install(_pip_name, keep_going=True)
+    `);
+      } catch (e) {
+        const m = String(e.message || e);
+        if (!/pure Python 3 wheel/i.test(m)) { post('piperr', m); return; }
+        try {
+          relaxed = true;
+          await pipRelaxed(name, 0, new Set());
+        } catch (e2) {
+          post('piperr', String(e2.message || e2));
+          return;
+        }
+      }
+      const lock = Object.keys(pyodide.loadedPackages).filter(k => !before.has(k));
+      let ver = "";
+      try {
+        ver = String(await pyodide.runPythonAsync(`
+    import importlib.metadata as _im
+    _im.version(_pip_name)
+    `));
+      } catch (e) {}
+      post('pipdone', JSON.stringify({name: name, lock: lock, version: ver, relaxed: relaxed}));
+    }
+
+    async function init() {
+      try {
+        pyodide = await loadPyodide({indexURL: "pyapp://localhost/pyodide/"});
+        pyodide.setStdout({batched: s => post('out', s)});
+        pyodide.setStderr({batched: s => post('err', s)});
+        pyodide.runPython(`
+    import builtins, js, sys, json, types
+    
+    def _input(prompt=""):
+        try:
+            sys.stdout.flush()
+        except Exception:
+            pass
+        r = js.prompt(str(prompt))
+        r = "" if r is None else str(r)
+        print(str(prompt) + r)
+        return r
+    builtins.input = _input
+    
+    class _DebugStop(BaseException):
+        pass
+    
+    def _fmt(v):
+        try:
+            r = repr(v)
+        except Exception:
+            r = "<repr unavailable>"
+        return r if len(r) <= 120 else r[:117] + "..."
+    
+    def _vars(d):
+        out = []
+        for k, v in list(d.items()):
+            if k.startswith("_"):
+                continue
+            if isinstance(v, (types.ModuleType, types.FunctionType, types.BuiltinFunctionType, type)):
+                continue
+            out.append([k, type(v).__name__, _fmt(v)])
+        return out
+    
+    # Time travel: every line the debugger sees is recorded (position, variables, call stack), so
+    # Step Back and Reverse Continue can go back through what already happened. Going forward again
+    # replays the recording up to the present, then the program runs for real.
+    _DBG_HISTORY = 5000
+
+    class _Dbg:
+        def __init__(self, bps, first):
+            self.watches = []
+            self.bps = set(bps)
+            self.mode = "into" if first else "continue"
+            self.depth = 0
+            self.target = 0
+            self.hist = []
+
+        def trace(self, frame, event, arg):
+            if frame.f_code.co_filename != "<main>":
+                return None
+            if event == "call":
+                self.depth += 1
+            elif event == "return":
+                self.depth -= 1
+            elif event == "line":
+                self.check(frame)
+            return self.trace
+
+        def snap(self, frame):
+            stack = []
+            f = frame
+            while f is not None:
+                if f.f_code.co_filename == "<main>":
+                    stack.append([f.f_code.co_name, f.f_lineno])
+                f = f.f_back
+            at_module = frame.f_locals is frame.f_globals
+            return {
+                "line": frame.f_lineno,
+                "func": frame.f_code.co_name,
+                "locals": [] if at_module else _vars(frame.f_locals),
+                "globals": _vars(frame.f_globals),
+                "stack": stack,
+                "depth": self.depth,
+            }
+
+        def check(self, frame):
+            self.hist.append(self.snap(frame))
+            if len(self.hist) > _DBG_HISTORY:
+                del self.hist[0:500]
+            ln = frame.f_lineno
+            stop = ln in self.bps
+            if self.mode == "into":
+                stop = True
+            elif self.mode == "over" and self.depth <= self.target:
+                stop = True
+            elif self.mode == "out" and self.depth < self.target:
+                stop = True
+            if stop:
+                self.pause(frame)
+
+        # the next recorded step for a forward command while looking at the past (None = the present)
+        def forward(self, pos, live, mode, d0):
+            for j in range(pos + 1, live + 1):
+                h = self.hist[j]
+                if mode == "into" or h["line"] in self.bps:
+                    return j
+                if mode == "over" and h["depth"] <= d0:
+                    return j
+                if mode == "out" and h["depth"] < d0:
+                    return j
+            return None
+
+        def pause(self, frame):
+            live = len(self.hist) - 1
+            pos = live
+            ev = None
+            while True:
+                payload = dict(self.hist[pos])
+                payload["replay"] = pos < live
+                payload["back"] = pos > 0
+                if ev is not None:
+                    payload["eval"] = ev
+                    ev = None
+                # WATCH: the expressions of the user, worked out in the paused frame (only for the present step)
+                wl = []
+                for w in self.watches:
+                    if pos < live:
+                        wl.append([w, "not available while stepping back", True])
+                        continue
+                    try:
+                        wl.append([w, _fmt(eval(compile(w, "<watch>", "eval"), frame.f_globals, frame.f_locals)), False])
+                    except BaseException as e:
+                        wl.append([w, type(e).__name__ + ": " + str(e), True])
+                payload["watch"] = wl
+                cmd = js.prompt("@@DBG@@" + json.dumps(payload))
+                cmd = "continue" if cmd is None else str(cmd)
+                if cmd.startswith("watches:"):
+                    try:
+                        self.watches = [str(x) for x in json.loads(cmd[8:])]
+                    except Exception:
+                        pass
+                    continue
+                if cmd.startswith("eval:"):
+                    src = cmd[5:]
+                    if pos < live:
+                        ev = [src, "Not available while stepping back: go forward to the present step first.", True]
+                        continue
+                    # Debug Console: an expression (its value is shown) or a statement (it is run)
+                    try:
+                        try:
+                            code = compile(src, "<debug>", "eval")
+                            ev = [src, _fmt(eval(code, frame.f_globals, frame.f_locals)), False]
+                        except SyntaxError:
+                            exec(compile(src, "<debug>", "exec"), frame.f_globals, frame.f_locals)
+                            ev = [src, "", False]
+                            # the variables may have changed: the present step is recorded again
+                            self.hist[live] = self.snap(frame)
+                    except BaseException as e:
+                        ev = [src, type(e).__name__ + ": " + str(e), True]
+                    continue
+                if cmd == "stop":
+                    raise _DebugStop()
+                if cmd == "back":
+                    if pos > 0:
+                        pos -= 1
+                    continue
+                if cmd == "rcontinue":
+                    j = pos - 1
+                    while j > 0 and self.hist[j]["line"] not in self.bps:
+                        j -= 1
+                    pos = max(j, 0)
+                    continue
+                mode = cmd if cmd in ("into", "over", "out") else "continue"
+                d0 = self.hist[pos]["depth"]
+                if pos < live:
+                    j = self.forward(pos, live, mode, d0)
+                    if j is not None:
+                        pos = j
+                        continue
+                self.mode = mode
+                self.target = d0
+                return
+
+    # Every run starts from a clean namespace, like a new python3 process: a program that does
+    # list = [...] can't break the next run (or the helpers of Idle, which live in another namespace)
+    # plt.show() in a file: the figures go to the app (a window with the plot, like matplotlib's)
+    def _idle_show(*a, **k):
+        import io, base64
+        plt = sys.modules.get("matplotlib.pyplot")
+        if plt is None:
+            return
+        for n in plt.get_fignums():
+            buf = io.BytesIO()
+            plt.figure(n).savefig(buf, format="png", dpi=110, bbox_inches="tight")
+            js.post("plot", base64.b64encode(buf.getvalue()).decode())
+        plt.close("all")
+    
+    def _prep_plots(code):
+        if "matplotlib" not in code and "pyplot" not in code:
+            return
+        import os
+        os.environ["MPLBACKEND"] = "AGG"
+        try:
+            import matplotlib
+            matplotlib.use("agg")
+            import matplotlib.pyplot as plt
+            plt.show = _idle_show
+        except Exception:
+            pass
+    
+    def _run_user(code):
+        g = {"__name__": "__main__", "__builtins__": builtins}
+        # the text of the program, so a traceback shows the line of the error (like python3)
+        import linecache
+        linecache.cache["<main>"] = (len(code), None, code.splitlines(True), "<main>")
+        _prep_plots(code)
+        try:
+            exec(compile(code, "<main>", "exec"), g)
+        except SystemExit as e:
+            if e.code not in (None, 0):
+                print(e.code, file=sys.stderr)
+    
+    def _run_debug(code, bps_json, first):
+        d = _Dbg(json.loads(bps_json), first)
+        g = {"__name__": "__main__"}
+        _prep_plots(code)
+        sys.settrace(d.trace)
+        try:
+            exec(compile(code, "<main>", "exec"), g)
+        except _DebugStop:
+            pass
+        finally:
+            sys.settrace(None)
+    
+    # --- Interactive mode (python3 with no file): the >>> prompt of the terminal
+    import codeop, traceback
+    _repl_state = {"ns": None, "buf": []}
+    
+    def _repl_reset():
+        _repl_state["ns"] = {"__name__": "__main__", "__builtins__": builtins}
+        _repl_state["buf"] = []
+        banner = "Python " + sys.version + " on " + sys.platform + chr(10)
+        banner += 'Type "help", "copyright", "credits" or "license" for more information.'
+        return json.dumps({"banner": banner})
+    
+    def _repl_push(line):
+        st = _repl_state
+        if st["ns"] is None:
+            _repl_reset()
+        if not st["buf"] and line.strip() in ("exit", "quit", "exit()", "quit()"):
+            return json.dumps({"exit": True})
+        st["buf"].append(line)
+        src = chr(10).join(st["buf"])
+        try:
+            code = codeop.compile_command(src, "<stdin>", "single")
+        except (SyntaxError, OverflowError, ValueError) as e:
+            st["buf"] = []
+            return json.dumps({"err": "".join(traceback.format_exception_only(type(e), e))})
+        if code is None:
+            return json.dumps({"more": True})
+        st["buf"] = []
+        result = {}
+        try:
+            exec(code, st["ns"])
+        except SystemExit:
+            result = {"exit": True}
+        except BaseException as e:
+            tb = e.__traceback__.tb_next if e.__traceback__ is not None else None
+            result = {"err": "".join(traceback.format_exception(type(e), e, tb))}
+        try:
+            sys.stdout.flush()
+        except Exception:
+            pass
+        return json.dumps(result)
+    
+    # --- Files of the workspace folder: open("data.csv") and "import mymodule" work like on a computer
+    import os, importlib
+    
+    _ws_snapshot = {}
+    
+    # --- SQL files (.sql): run on a new in-memory SQLite database, results as tables like sqlite3 ".mode table"
+    def _sql_table(cols, rows):
+        def cell(v):
+            if v is None:
+                return "NULL"
+            if isinstance(v, bytes):
+                return "x'" + v.hex() + "'"
+            return str(v)
+        data = [[cell(v) for v in r] for r in rows]
+        w = [len(str(c)) for c in cols]
+        for r in data:
+            for i, v in enumerate(r):
+                w[i] = max(w[i], len(v))
+        sep = "+" + "+".join("-" * (x + 2) for x in w) + "+"
+        print(sep)
+        print("| " + " | ".join(str(c).ljust(w[i]) for i, c in enumerate(cols)) + " |")
+        print(sep)
+        for r, raw in zip(data, rows):
+            parts = []
+            for i, v in enumerate(r):
+                num = isinstance(raw[i], (int, float)) and not isinstance(raw[i], bool)
+                parts.append(v.rjust(w[i]) if num else v.ljust(w[i]))
+            print("| " + " | ".join(parts) + " |")
+        print(sep)
+
+    def _run_sql(code):
+        import sqlite3
+        stmts = []
+        cur = ""
+        line = 1
+        start = 1
+        for ch in code:
+            if not cur.strip() and not ch.isspace():
+                start = line
+            cur += ch
+            if ch == chr(10):
+                line += 1
+            if ch == ";" and sqlite3.complete_statement(cur):
+                stmts.append((start, cur))
+                cur = ""
+        if cur.strip():
+            stmts.append((start, cur))
+        con = sqlite3.connect(":memory:")
+        try:
+            for start, sql in stmts:
+                try:
+                    c = con.execute(sql)
+                except sqlite3.OperationalError as e:
+                    print("Parse error near line " + str(start) + ": " + str(e), file=sys.stderr)
+                    return json.dumps([start, str(e)])
+                except sqlite3.Error as e:
+                    print("Runtime error near line " + str(start) + ": " + str(e), file=sys.stderr)
+                    return json.dumps([start, str(e)])
+                if c.description:
+                    rows = c.fetchall()
+                    if rows:
+                        _sql_table([d[0] for d in c.description], rows)
+            con.commit()
+        finally:
+            con.close()
+        return json.dumps([0, ""])
+
+    # The dependencies of an installed library (only those that apply here), for pipRelaxed
+    def _pip_requirements(name):
+        import importlib.metadata as im
+        try:
+            reqs = im.requires(name) or []
+        except Exception:
+            return json.dumps([])
+        try:
+            from packaging.requirements import Requirement
+        except Exception:
+            Requirement = None
+        out = []
+        for r in reqs:
+            if Requirement is None:
+                if "extra" in r:
+                    continue
+                n = r.split(";")[0].strip()
+                for ch in "<>=!~[( ":
+                    n = n.split(ch)[0]
+                if n:
+                    out.append(n)
+                continue
+            try:
+                q = Requirement(r)
+            except Exception:
+                continue
+            if q.marker is not None:
+                try:
+                    if not q.marker.evaluate({"extra": ""}):
+                        continue
+                except Exception:
+                    continue
+            out.append(q.name)
+        return json.dumps(out)
+
+    def _sync_ws(files_json, rel):
+        global _ws_snapshot
+        import shutil
+        base = "/home/pyodide/ws"
+        shutil.rmtree(base, ignore_errors=True)
+        files = json.loads(files_json)
+        _ws_snapshot = dict(files)
+        for p, text in files.items():
+            full = os.path.join(base, p)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "w", encoding="utf-8") as fh:
+                fh.write(text)
+        d = os.path.join(base, rel) if rel else base
+        os.makedirs(d, exist_ok=True)
+        for k in list(sys.modules):
+            f = getattr(sys.modules.get(k), "__file__", None) or ""
+            if f.startswith(base):
+                del sys.modules[k]
+        sys.path[:] = [x for x in sys.path if not x.startswith(base)]
+        sys.path.insert(0, d)
+        os.chdir(d)
+        importlib.invalidate_caches()
+    
+    # Text files the program created or changed (open(..., "w") / "a"): they go back to the folder
+    def _ws_changes():
+        base = "/home/pyodide/ws"
+        out = {}
+        for root, dirs, names in os.walk(base):
+            dirs[:] = [x for x in dirs if x != "__pycache__" and not x.startswith(".")]
+            for f in names:
+                full = os.path.join(root, f)
+                rel = os.path.relpath(full, base)
+                try:
+                    if os.path.getsize(full) > 2000000:
+                        continue
+                    with open(full, encoding="utf-8") as fh:
+                        text = fh.read()
+                except Exception:
+                    continue
+                if _ws_snapshot.get(rel) != text:
+                    out[rel] = text
+                    _ws_snapshot[rel] = text
+        return json.dumps(out)
+    
+    # --- Step-by-step visualizer: records every step (frames, objects, output) like Python Tutor
+    import inspect
+    
+    class _VizStop(BaseException):
+        pass
+    
+    class _VizTee:
+        def __init__(self, viz, real):
+            self.viz = viz
+            self.real = real
+        def write(self, s):
+            self.viz.out.append(s)
+            self.viz.outlen += len(s)
+            return self.real.write(s)
+        def flush(self):
+            try:
+                self.real.flush()
+            except Exception:
+                pass
+        def __getattr__(self, n):
+            return getattr(self.real, n)
+    
+    def _short(r, n=60):
+        return r if len(r) <= n else r[:n - 3] + "..."
+    
+    class _Viz:
+        def __init__(self, limit):
+            self.limit = limit
+            self.steps = []
+            self.ids = {}
+            self.keep = []
+            self.out = []
+            self.outlen = 0
+            self.truncated = False
+            self.sigs = {}
+    
+        def ref(self, o):
+            k = id(o)
+            if k not in self.ids:
+                self.ids[k] = len(self.ids) + 1
+                self.keep.append(o)
+            return self.ids[k]
+    
+        def val(self, v, heap, depth):
+            if v is None or isinstance(v, (bool, int, float, complex)):
+                return ["p", _short(repr(v)), type(v).__name__]
+            if isinstance(v, str):
+                return ["p", _short(repr(v)), "str"]
+            i = self.ref(v)
+            key = str(i)
+            if key not in heap and depth < 6 and len(heap) < 80:
+                heap[key] = {"t": "other", "name": type(v).__name__, "repr": "..."}
+                heap[key] = self.obj(v, heap, depth + 1)
+            return ["r", i]
+    
+        def obj(self, v, heap, depth):
+            if isinstance(v, (list, tuple)):
+                t = "list" if isinstance(v, list) else "tuple"
+                return {"t": t, "items": [self.val(x, heap, depth) for x in v[:30]], "more": max(0, len(v) - 30)}
+            if isinstance(v, (set, frozenset)):
+                items = list(v)
+                try:
+                    items.sort()
+                except Exception:
+                    pass
+                return {"t": "set", "items": [self.val(x, heap, depth) for x in items[:30]], "more": max(0, len(items) - 30)}
+            if isinstance(v, dict):
+                pairs = list(v.items())
+                return {"t": "dict", "pairs": [[self.val(k, heap, depth), self.val(x, heap, depth)] for k, x in pairs[:30]], "more": max(0, len(pairs) - 30)}
+            if inspect.isfunction(v) or inspect.ismethod(v):
+                # inspect.signature is slow and functions appear at every step: computed once each
+                k = id(v)
+                sig = self.sigs.get(k)
+                if sig is None:
+                    try:
+                        sig = str(inspect.signature(v))
+                    except Exception:
+                        sig = "(...)"
+                    self.sigs[k] = sig
+                return {"t": "func", "name": v.__name__ + sig}
+            if isinstance(v, type):
+                return {"t": "class", "name": v.__name__}
+            d = getattr(v, "__dict__", None)
+            if isinstance(d, dict) and not callable(v):
+                fields = [[k, self.val(x, heap, depth)] for k, x in list(d.items())[:30] if not k.startswith("__")]
+                return {"t": "instance", "name": type(v).__name__, "fields": fields}
+            try:
+                r = repr(v)
+            except Exception:
+                r = "?"
+            return {"t": "other", "name": type(v).__name__, "repr": _short(r, 80)}
+    
+        def record(self, frame, event, arg):
+            if len(self.steps) >= self.limit:
+                self.truncated = True
+                raise _VizStop()
+            chain = []
+            f = frame
+            while f is not None:
+                if f.f_code.co_filename == "<viz>":
+                    chain.append(f)
+                f = f.f_back
+            chain.reverse()
+            heap = {}
+            frames = []
+            for fr in chain:
+                at_module = fr.f_code.co_name == "<module>"
+                items = list(fr.f_globals.items()) if at_module else list(fr.f_locals.items())
+                vs = []
+                for k, x in items:
+                    if k.startswith("__") or isinstance(x, types.ModuleType):
+                        continue
+                    vs.append([k, self.val(x, heap, 0)])
+                entry = {"name": "Global frame" if at_module else fr.f_code.co_name, "vars": vs}
+                if fr is frame and event == "return" and not at_module:
+                    entry["ret"] = self.val(arg, heap, 0)
+                frames.append(entry)
+            step = {"line": frame.f_lineno, "event": event, "frames": frames, "heap": heap, "out": self.outlen}
+            if event == "exception":
+                step["exc"] = arg[0].__name__ + ": " + str(arg[1])
+            self.steps.append(step)
+    
+        def trace(self, frame, event, arg):
+            if frame.f_code.co_filename != "<viz>":
+                return None
+            if event in ("line", "return", "exception"):
+                self.record(frame, event, arg)
+            elif event == "call" and frame.f_code.co_name != "<module>":
+                self.record(frame, event, arg)
+            return self.trace
+    
+    def _run_viz(code, limit):
+        v = _Viz(limit)
+        try:
+            c = compile(code, "<viz>", "exec")
+        except SyntaxError as e:
+            line = e.lineno or 0
+            return json.dumps({"steps": [], "output": "", "error": "SyntaxError: " + str(e.msg) + " (line " + str(line) + ")", "errline": line, "truncated": False})
+        g = {"__name__": "__main__"}
+        real = sys.stdout
+        sys.stdout = _VizTee(v, real)
+        err = None
+        sys.settrace(v.trace)
+        try:
+            exec(c, g)
+        except _VizStop:
+            pass
+        except BaseException as e:
+            err = type(e).__name__ + ": " + str(e)
+        finally:
+            sys.settrace(None)
+            sys.stdout = real
+        return json.dumps({"steps": v.steps, "output": "".join(v.out), "error": err, "errline": 0, "truncated": v.truncated}, default=str)
+
+    # --- Notebooks (.ipynb): every notebook keeps its variables from one cell to the next (its "kernel")
+    _NB = {}
+
+    def _nb_reset(key):
+        _NB.pop(key, None)
+        return "{}"
+
+    # async: a cell can use await at the top (like Jupyter), e.g. await micropip.install("art")
+    async def _nb_run(key, code):
+        import io, ast, base64, traceback, warnings, os, inspect
+        os.environ.setdefault("MPLBACKEND", "AGG")
+        ns = _NB.get(key)
+        if ns is None:
+            ns = {"__name__": "__main__", "__builtins__": builtins}
+            _NB[key] = ns
+        out = io.StringIO()
+        old = (sys.stdout, sys.stderr)
+        sys.stdout = out
+        sys.stderr = out
+        res = {"text": "", "result": None, "images": [], "error": None, "ename": "", "line": 0}
+        if "matplotlib.pyplot" in sys.modules:
+            try:
+                sys.modules["matplotlib.pyplot"].switch_backend("agg")
+            except Exception:
+                pass
+        src = code.split(chr(10))
+        try:
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", message=".*non-interactive.*")
+                tree = ast.parse(code, "<cell>", "exec")
+                last = None
+                if tree.body and isinstance(tree.body[-1], ast.Expr):
+                    last = ast.Expression(tree.body.pop().value)
+                aw = ast.PyCF_ALLOW_TOP_LEVEL_AWAIT
+                r0 = eval(compile(tree, "<cell>", "exec", flags=aw), ns)
+                if inspect.iscoroutine(r0):
+                    await r0
+                if last is not None:
+                    v = eval(compile(last, "<cell>", "eval", flags=aw), ns)
+                    if inspect.iscoroutine(v):
+                        v = await v
+                    if v is not None:
+                        ns["_"] = v
+                        r = repr(v)
+                        res["result"] = r if len(r) < 20000 else r[:20000] + " ..."
+        except SystemExit:
+            pass
+        except BaseException as e:
+            tb = [f for f in traceback.extract_tb(e.__traceback__) if f.filename == "<cell>"]
+            line = tb[-1].lineno if tb else (getattr(e, "lineno", 0) or 0)
+            lines = []
+            for f in tb:
+                where = "" if f.name == "<module>" else ", in " + f.name
+                lines.append("  Line " + str(f.lineno) + where)
+                if 0 < f.lineno <= len(src):
+                    lines.append("    " + src[f.lineno - 1].strip())
+            msg = "".join(traceback.format_exception_only(type(e), e)).strip()
+            res["error"] = chr(10).join(lines + [msg])
+            res["ename"] = type(e).__name__
+            res["line"] = line or 0
+        finally:
+            sys.stdout, sys.stderr = old
+        if "matplotlib.pyplot" in sys.modules:
+            plt = sys.modules["matplotlib.pyplot"]
+            try:
+                for n in plt.get_fignums():
+                    buf = io.BytesIO()
+                    plt.figure(n).savefig(buf, format="png", dpi=100, bbox_inches="tight")
+                    res["images"].append(base64.b64encode(buf.getvalue()).decode())
+                plt.close("all")
+            except Exception as e:
+                out.write("(the figure couldn't be drawn: " + str(e) + ")")
+        res["text"] = out.getvalue()
+        return json.dumps(res)
+    `);
+        await restorePip(PIPSPEC);
+        post('ready', '');
+      } catch (e) { post('err', 'Loading error: ' + String(e)); }
+    }
+    function syncFiles(files, dir) {
+      try {
+        pyodide.globals.set("_ws_files", files);
+        pyodide.globals.set("_ws_dir", dir);
+        pyodide.runPython("_sync_ws(_ws_files, _ws_dir)");
+      } catch (e) { post('err', "Couldn't copy the folder's files for Python: " + String(e.message || e)); }
+    }
+    function collectFiles() {
+      try {
+        const j = String(pyodide.runPython("_ws_changes()"));
+        if (j !== "{}") post('files', j);
+      } catch (e) {}
+    }
+    async function run(code, files, dir) {
+      try {
+        syncFiles(files, dir);
+        await pyodide.loadPackagesFromImports(code);
+        pyodide.globals.set("_user_code", code);
+        pyodide.runPython("_run_user(_user_code)");
+      } catch (e) { report(e); }
+      collectFiles();
+      post('done', '');
+    }
+    // --- JavaScript files (.js): run in a fresh frame each time, console.log in the terminal (like node)
+    let jsFrame = null;
+    function runJS(code, files, dir, name) {
+      if (jsFrame) { jsFrame.remove(); jsFrame = null; }
+      const f = document.createElement('iframe');
+      f.style.display = 'none';
+      document.body.appendChild(f);
+      jsFrame = f;
+      const w = f.contentWindow;
+      const NL = String.fromCharCode(10);
+      const srcLines = code.split(NL);
+      let finished = false;
+      const timeouts = new Set();
+      const intervals = new Set();
+      function inspect(v, depth, top) {
+        if (typeof v === 'string') return top ? v : "'" + v + "'";
+        if (v === null) return 'null';
+        if (v === undefined) return 'undefined';
+        if (typeof v === 'function') return '[Function: ' + (v.name || '(anonymous)') + ']';
+        if (typeof v === 'bigint') return String(v) + 'n';
+        if (typeof v === 'symbol') return v.toString();
+        if (typeof v !== 'object') return String(v);
+        if (v instanceof w.Error || v instanceof Error) return v.name + ': ' + v.message;
+        if (depth > 2) return Array.isArray(v) ? '[Array]' : '[Object]';
+        if (Array.isArray(v)) {
+          if (v.length === 0) return '[]';
+          return '[ ' + v.map(function (x) { return inspect(x, depth + 1, false); }).join(', ') + ' ]';
+        }
+        if (v instanceof w.Map) {
+          return 'Map(' + v.size + ') { ' + Array.from(v).map(function (p) {
+            return inspect(p[0], depth + 1, false) + ' => ' + inspect(p[1], depth + 1, false);
+          }).join(', ') + ' }';
+        }
+        if (v instanceof w.Set) {
+          return 'Set(' + v.size + ') { ' + Array.from(v).map(function (x) { return inspect(x, depth + 1, false); }).join(', ') + ' }';
+        }
+        if (v instanceof w.Date) return v.toISOString();
+        const keys = Object.keys(v);
+        if (keys.length === 0) return '{}';
+        return '{ ' + keys.map(function (k) { return k + ': ' + inspect(v[k], depth + 1, false); }).join(', ') + ' }';
+      }
+      function text(args) { return Array.prototype.map.call(args, function (a) { return inspect(a, 0, true); }).join(' '); }
+      function lineOf(e) {
+        if (e && typeof e.line === 'number') return e.line;
+        const st = String((e && e.stack) || '');
+        const i = st.indexOf(name + ':');
+        return i < 0 ? 0 : (parseInt(st.slice(i + name.length + 1), 10) || 0);
+      }
+      function fail(e) {
+        const msg = (e && e.name && e.message !== undefined) ? e.name + ': ' + e.message : 'Uncaught ' + inspect(e, 0, false);
+        const ln = lineOf(e);
+        if (ln > 0 && ln <= srcLines.length) {
+          post('err', name + ':' + ln + NL + srcLines[ln - 1] + NL);
+        }
+        post('err', msg);
+        if (ln > 0) post('errline', JSON.stringify([ln, msg]));
+      }
+      function check() {
+        if (!finished && timeouts.size === 0 && intervals.size === 0) {
+          finished = true;
+          post('done', '');
+        }
+      }
+      const realSet = w.setTimeout.bind(w), realClear = w.clearTimeout.bind(w);
+      const realInterval = w.setInterval.bind(w), realClearInterval = w.clearInterval.bind(w);
+      w.setTimeout = function (fn, ms) {
+        const args = Array.prototype.slice.call(arguments, 2);
+        const id = realSet(function () {
+          timeouts.delete(id);
+          try { if (typeof fn === 'function') fn.apply(null, args); } catch (e) { fail(e); }
+          check();
+        }, ms);
+        timeouts.add(id);
+        return id;
+      };
+      w.clearTimeout = function (id) { timeouts.delete(id); realClear(id); realSet(check, 0); };
+      w.setInterval = function (fn, ms) {
+        const args = Array.prototype.slice.call(arguments, 2);
+        const id = realInterval(function () {
+          try { if (typeof fn === 'function') fn.apply(null, args); } catch (e) { fail(e); }
+        }, ms);
+        intervals.add(id);
+        return id;
+      };
+      w.clearInterval = function (id) { intervals.delete(id); realClearInterval(id); realSet(check, 0); };
+      const out = function () { post('out', text(arguments)); };
+      const err = function () { post('err', text(arguments)); };
+      w.console.log = out; w.console.info = out; w.console.debug = out; w.console.table = out;
+      w.console.warn = err; w.console.error = err;
+      w.alert = function (m) { post('out', String(m)); };
+      w.require = function (m) {
+        throw new w.Error("Cannot find module '" + m + "': this is JavaScript without Node.js, only the language and the browser APIs");
+      };
+      w.process = { argv: ['node', name], env: {}, platform: 'ios',
+                    stdout: { write: function (s) { post('out', String(s)); return true; } },
+                    exit: function () { throw new w.Error('process.exit() is not available here'); } };
+      w.addEventListener('unhandledrejection', function (e) { fail(e.reason); });
+      w.addEventListener('error', function (e) { if (e.error) fail(e.error); });
+      try {
+        (0, w.eval)(code + NL + '//# sourceURL=' + name);
+      } catch (e) { fail(e); }
+      // promises (then, await) run before the check
+      realSet(check, 0);
+    }
+
+    // --- SQL files (.sql)
+    async function runSQL(code, files, dir, name) {
+      try {
+        syncFiles(files, dir);
+        await pyodide.loadPackage("sqlite3");
+        pyodide.globals.set("_sql_code", code);
+        const r = JSON.parse(String(pyodide.runPython("_run_sql(_sql_code)")));
+        if (r[0] > 0) post('errline', JSON.stringify(r));
+      } catch (e) { report(e); }
+      post('done', '');
+    }
+
+    async function runDebug(code, bps, first, files, dir) {
+      try {
+        syncFiles(files, dir);
+        await pyodide.loadPackagesFromImports(code);
+        pyodide.globals.set("_dbg_code", code);
+        pyodide.globals.set("_dbg_bps", JSON.stringify(bps));
+        pyodide.globals.set("_dbg_first", first);
+        await pyodide.runPythonAsync("_run_debug(_dbg_code, _dbg_bps, _dbg_first)");
+      } catch (e) { report(e); }
+      collectFiles();
+      post('done', '');
+    }
+    function replStart(files, dir) {
+      try {
+        syncFiles(files, dir);
+        post('repl', String(pyodide.runPython("_repl_reset()")));
+      } catch (e) { report(e); post('repl', '{}'); }
+    }
+    async function replPush(line) {
+      try {
+        try { await pyodide.loadPackagesFromImports(line); } catch (e) {}
+        pyodide.globals.set("_repl_line", line);
+        post('repl', String(pyodide.runPython("_repl_push(_repl_line)")));
+        collectFiles();
+      } catch (e) { report(e); post('repl', '{}'); }
+    }
+    async function runViz(code, files, dir) {
+      try {
+        syncFiles(files, dir);
+        await pyodide.loadPackagesFromImports(code);
+        pyodide.globals.set("_viz_code", code);
+        const r = await pyodide.runPythonAsync("_run_viz(_viz_code, 500)");
+        post('viz', String(r));
+      } catch (e) { report(e); }
+      post('done', '');
+    }
+    // --- Notebook cells: run in the notebook's own variables; the result goes back as JSON
+    async function runCell(id, key, code, files, dir) {
+      let r = '';
+      try {
+        syncFiles(files, dir);
+        try { await pyodide.loadPackagesFromImports(code); } catch (e) {}
+        pyodide.globals.set("_nb_key", key);
+        pyodide.globals.set("_nb_code", code);
+        r = String(await pyodide.runPythonAsync("await _nb_run(_nb_key, _nb_code)"));
+      } catch (e) {
+        r = JSON.stringify({text: '', result: null, images: [], error: String(e.message || e), ename: 'Error', line: 0});
+      }
+      collectFiles();
+      post('cell', JSON.stringify({id: id, r: r}));
+    }
+    function resetCells(key) {
+      try { pyodide.globals.set("_nb_key", key); pyodide.runPython("_nb_reset(_nb_key)"); } catch (e) {}
+    }
+    init();
+    </script></body></html>
+    """
+    
+    private static func build(_ handler: WeakHandler, _ scheme: PyodideScheme) -> WKWebView {
+        let cfg = WKWebViewConfiguration()
+        let uc = WKUserContentController()
+        uc.add(handler, name: "py")
+        cfg.userContentController = uc
+        cfg.setURLSchemeHandler(scheme, forURLScheme: PyodideScheme.scheme)
+        return WKWebView(frame: .zero, configuration: cfg)
+    }
+    
+    init(term t: TerminalLog = TerminalLog(), primary p: Bool = true) {
+        LaunchGuard.mark("Python")
+        term = t
+        primary = p
+        let h = WeakHandler()
+        let sch = PyodideScheme()
+        scheme = sch
+        webView = PythonRunner.build(h, sch)
+        super.init()
+        if p { PythonRunner.current = self }
+        h.target = self
+        sch.indexHTML = html
+        sch.onLog = { [weak self] s, k in self?.log(s, k, output: true) }
+        term.submit = { [weak self] text in self?.submitInput(text) }
+        webView.uiDelegate = self
+        webView.navigationDelegate = self
+        log("Loading Python \(PythonStore.shared.active.python) (Pyodide \(PythonStore.shared.active.id))…", .info, output: true)
+        // Python starts loading right after the first screen is drawn, not before it
+        DispatchQueue.main.async { [weak self] in
+            self?.webView.load(URLRequest(url: PyodideScheme.indexURL))
+        }
+    }
+    
+    // Output lines are grouped every 50 ms
+    func log(_ s: String, _ k: OutLine.Kind, output: Bool = false) {
+        buffer.append(OutLine(text: s, kind: k, output: output))
+        if !flushScheduled {
+            flushScheduled = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.flushLog() }
+        }
+    }
+    
+    private func flushLog() {
+        flushScheduled = false
+        guard !buffer.isEmpty else { return }
+        term.lines.append(contentsOf: buffer)
+        buffer.removeAll()
+        if term.lines.count > 3000 { term.lines.removeFirst(term.lines.count - 3000) }
+    }
+    
+    // Clears the TERMINAL (the OUTPUT log stays, like in VS Code)
+    func clear() {
+        buffer.removeAll { !$0.output }
+        term.lines.removeAll { !$0.output }
+    }
+    
+    func clearOutput() {
+        buffer.removeAll { $0.output }
+        term.lines.removeAll { $0.output }
+    }
+    
+    // Code, files of the folder (JSON) and folder of the file, ready for JavaScript
+    private func payload(_ code: String, _ name: String, _ files: [String: String]) -> String? {
+        let filesJSON = (try? JSONSerialization.data(withJSONObject: files))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        guard let data = try? JSONSerialization.data(withJSONObject: [code, filesJSON, Workspace.parent(name)]),
+              let json = String(data: data, encoding: .utf8) else { return nil }
+        return json
+    }
+    
+    // A Run pressed while Python is still loading isn't lost any more: it waits here and starts by itself
+    // as soon as Python is ready (before, the first tap after opening the app did nothing).
+    private var pendingRun: (() -> Void)?
+    @Published private(set) var waitingToRun = false
+    
+    private func queueUntilReady(_ name: String, _ start: @escaping () -> Void) {
+        pendingRun = start
+        waitingToRun = true
+        log("Python is still loading: \(Workspace.displayName(name)) will start by itself as soon as it's ready.", .info)
+    }
+    
+    func cancelPendingRun() {
+        guard pendingRun != nil else { return }
+        pendingRun = nil
+        waitingToRun = false
+        log("Run cancelled.", .info)
+    }
+    
+    func run(_ code: String, name: String, debugBreakpoints: [Int]? = nil, files: [String: String] = [:]) {
+        guard !running else { return }
+        guard ready else {
+            if !loadFailed {
+                queueUntilReady(name) { [weak self] in
+                    self?.run(code, name: name, debugBreakpoints: debugBreakpoints, files: files)
+                }
+            }
+            return
+        }
+        if installing {
+            log("A library is being installed: wait until it finishes, then run again.", .info, output: true)
+            return
+        }
+        runName = name
+        clearError()
+        guard let json = payload(code, name, files) else { return }
+        replActive = false
+        replMore = false
+        running = true
+        runStarted = debugBreakpoints == nil ? Date() : nil     // the debugger waits for you: not timed
+        if let bps = debugBreakpoints {
+            debugFile = name
+            let sorted = bps.sorted()
+            let list = "[" + sorted.map { String($0) }.joined(separator: ",") + "]"
+            let first = sorted.isEmpty ? "true" : "false"
+            console.lines.append(ConsoleLine(text: "Debugging \(name)", kind: .result))
+            webView.evaluateJavaScript("(function(a){ runDebug(a[0], \(list), \(first), a[1], a[2]); })(\(json))",
+                                       completionHandler: nil)
+        } else {
+            webView.evaluateJavaScript("(function(a){ run(a[0], a[1], a[2]); })(\(json))", completionHandler: nil)
+        }
+    }
+    
+    // A cell of a notebook: it runs in the notebook's own variables (kept until the kernel restarts)
+    func runCell(id: String, notebook: String, code: String, files: [String: String],
+                 done: @escaping (NotebookCellResult) -> Void) {
+        guard ready else {
+            done(NotebookCellResult(text: "", result: nil, images: [], error: "Python is still loading: try again in a moment.", ename: "NotReady", line: 0))
+            return
+        }
+        guard !running, cellBusy == nil else {
+            let why = debug != nil
+                ? "Python is paused in the debugger on \(debugFile.map(Workspace.displayName) ?? "another file"): stop debugging (⇧F5) or press Restart."
+                : "Python is busy with another program: wait for it, stop it (⌘.) or press Restart."
+            done(NotebookCellResult(text: "", result: nil, images: [], error: why, ename: "Busy", line: 0))
+            return
+        }
+        guard let json = payload(code, notebook, files),
+              let kd = try? JSONSerialization.data(withJSONObject: [id, notebook]),
+              let ids = String(data: kd, encoding: .utf8) else { return }
+        runName = notebook
+        cellBusy = id
+        cellReplies[id] = done
+        webView.evaluateJavaScript("(function(a, k){ runCell(k[0], k[1], a[0], a[1], a[2]); })(\(json), \(ids))",
+                                   completionHandler: nil)
+    }
+
+    // A bit of Python run at once, outside the user's programs (the linter, Format Document):
+    // the value of its last line as text, nil when Python is busy or not ready
+    func evalPython(_ code: String, done: @escaping (String?) -> Void) {
+        guard ready, !running, cellBusy == nil, debug == nil,
+              let d = try? JSONSerialization.data(withJSONObject: [code]),
+              let a = String(data: d, encoding: .utf8) else { done(nil); return }
+        let js = "(function(a){ try { return String(pyodide.runPython(a[0])); } catch (e) { return 'ERR:' + String(e && e.message ? e.message : e); } })(" + a + ")"
+        webView.evaluateJavaScript(js) { r, _ in done(r as? String) }
+    }
+
+    // Restart Kernel: the variables of the notebook are forgotten
+    func resetNotebook(_ key: String) {
+        guard ready, let kd = try? JSONSerialization.data(withJSONObject: [key]),
+              let k = String(data: kd, encoding: .utf8) else { return }
+        webView.evaluateJavaScript("(function(k){ resetCells(k[0]); })(\(k))", completionHandler: nil)
+    }
+
+    // Other languages: JavaScript (like node) and SQL (an in-memory SQLite database), in the same engine
+    func runScript(_ code: String, name: String, language: SyntaxLanguage, files: [String: String] = [:]) {
+        guard !running else { return }
+        guard ready else {
+            if !loadFailed {
+                queueUntilReady(name) { [weak self] in
+                    self?.runScript(code, name: name, language: language, files: files)
+                }
+            }
+            return
+        }
+        if installing {
+            log("A library is being installed: wait until it finishes, then run again.", .info, output: true)
+            return
+        }
+        runName = name
+        clearError()
+        guard let json = payload(code, name, files),
+              let nd = try? JSONSerialization.data(withJSONObject: Workspace.displayName(name), options: .fragmentsAllowed),
+              let nameJSON = String(data: nd, encoding: .utf8) else { return }
+        replActive = false
+        replMore = false
+        running = true
+        runStarted = Date()
+        let fn = language == .sql ? "runSQL" : "runJS"
+        webView.evaluateJavaScript("(function(a){ \(fn)(a[0], a[1], a[2], \(nameJSON)); })(\(json))", completionHandler: nil)
+    }
+    
+    // Runs the whole program once recording every step; then the visualizer lets you move through them
+    func visualize(_ code: String, name: String, files: [String: String] = [:]) {
+        guard ready, !running else { return }
+        if installing {
+            log("A library is being installed: wait until it finishes, then try again.", .info, output: true)
+            return
+        }
+        runName = name
+        clearError()
+        replActive = false
+        replMore = false
+        vizCode = code
+        guard let json = payload(code, name, files) else { return }
+        running = true
+        runStarted = Date()
+        vizParsing = false
+        vizLoading = true
+        log("Visualize \(name): recording the steps…", .info, output: true)
+        webView.evaluateJavaScript("(function(a){ runViz(a[0], a[1], a[2]); })(\(json))", completionHandler: nil)
+    }
+    
+    // MARK: Interactive mode
+    
+    func startREPL(files: [String: String]) {
+        guard ready, !running, !replActive else { return }
+        guard let json = payload("", "", files) else { return }
+        replActive = true
+        replMore = false
+        running = true
+        webView.evaluateJavaScript("(function(a){ replStart(a[1], a[2]); })(\(json))", completionHandler: nil)
+    }
+    
+    static func isWarning(_ t: String) -> Bool {
+        guard !t.contains("Traceback (most recent call last)") else { return false }
+        let first = t.split(separator: "\n").first.map(String.init) ?? t
+        return first.range(of: #"\w*Warning:"#, options: .regularExpression) != nil
+            || t.hasPrefix("  warnings.warn(") || t.trimmingCharacters(in: .whitespaces).hasPrefix("warnings.warn(")
+    }
+    
+    // Lines typed while Python is still starting the interactive mode (or running the line before)
+    // wait their turn: before, they were silently lost
+    private var replQueue: [String] = []
+    
+    func replPush(_ line: String) {
+        guard replActive else { return }
+        log((replMore ? "... " : ">>> ") + line, .out)
+        replQueue.append(line)
+        if running || !ready, replQueue.count == 1 {
+            log("Starting Python… (the line runs as soon as it's ready)", .info)
+        }
+        pumpREPL()
+    }
+    
+    private func pumpREPL() {
+        guard replActive, ready, !running, !replQueue.isEmpty else { return }
+        let line = replQueue.removeFirst()
+        guard let d = try? JSONSerialization.data(withJSONObject: [line]),
+              let j = String(data: d, encoding: .utf8) else { return }
+        running = true
+        webView.evaluateJavaScript("replPush(\(j)[0])", completionHandler: nil)
+    }
+    
+    func endREPL() {
+        replActive = false
+        replMore = false
+        replQueue.removeAll()
+    }
+    
+    // Installs a library from PyPI (needs internet). It is saved on the iPad and reinstalled offline at every start.
+    // fromTerminal: pip install typed in the TERMINAL, which answers there like pip on a computer
+    // (before, every message went only to Settings and the terminal seemed to do nothing).
+    private var pipFromTerminal = false
+    
+    func pipInstall(_ raw: String, fromTerminal: Bool = false) {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let store = PythonStore.shared
+        guard !name.isEmpty else { return }
+        func say(_ text: String, error: Bool = false) {
+            store.pipMessage = error ? text : nil
+            if fromTerminal { log(text, error ? .err : .out) }
+        }
+        guard ready else { say("Python is still loading. Try again in a moment.", error: true); return }
+        guard !running, !installing else { say("Wait until the current run or install finishes.", error: true); return }
+        
+        // A library that Python already includes (rich, numpy, pandas…): it is downloaded from the
+        // Libraries list, the same thing the Download button does, and then `import` works
+        let key = name.lowercased().replacingOccurrences(of: "_", with: "-")
+        let pk = store.packages(for: store.active)
+        if let p = pk[key] {
+            if store.isDownloaded(key, pk, store.dir(store.active)) {
+                store.pipMessage = nil
+                if fromTerminal { log("Requirement already satisfied: \(p.name) \(p.version) (included with Python)", .out) }
+                log("\(p.name) \(p.version) is included with Python and already on this iPad", .info, output: true)
+                return
+            }
+            if fromTerminal { log("Downloading \(p.name) \(p.version) (included with Python)…", .out) }
+            log("Downloading \(p.name) \(p.version), included with Python…", .info, output: true)
+            store.pipBusy = p.name
+            store.pipMessage = nil
+            store.downloadPackage(key) { [weak self] failure in
+                store.pipBusy = nil
+                guard let self = self else { return }
+                if let f = failure {
+                    store.pipMessage = "Couldn't download \(p.name): \(f)"
+                    self.log("ERROR: Couldn't download \(p.name): \(f)", .err, output: !fromTerminal)
+                } else {
+                    store.pipMessage = nil
+                    if fromTerminal { self.log("Successfully installed \(p.name)-\(p.version)", .out) }
+                    self.log("\(p.name) \(p.version) downloaded: it works offline, just import it", .info, output: true)
+                }
+            }
+            return
+        }
+        
+        guard let data = try? JSONSerialization.data(withJSONObject: [name]),
+              let json = String(data: data, encoding: .utf8) else { return }
+        installing = true
+        pipFromTerminal = fromTerminal
+        scheme.captured = []
+        scheme.captureWheels = true
+        store.pipBusy = name
+        store.pipMessage = nil
+        log("Installing \(name) with micropip (and its dependencies)…", .info, output: true)
+        webView.evaluateJavaScript("pipInstall(\(json)[0])", completionHandler: nil)
+    }
+    
+    // MARK: input() inside the terminal
+    
+    private func askInput(_ prompt: String, _ reply: @escaping (String?) -> Void) {
+        if let old = inputReply { old("") }
+        inputReply = reply
+        term.inputPrompt = prompt
+        waitingInput = true
+    }
+    
+    func submitInput(_ text: String) {
+        guard let r = inputReply else { return }
+        inputReply = nil
+        term.inputPrompt = nil
+        waitingInput = false
+        r(text)
+    }
+    
+    private func cancelInput() {
+        guard let r = inputReply else { return }
+        inputReply = nil
+        term.inputPrompt = nil
+        waitingInput = false
+        r(nil)
+    }
+    
+    // A paused debugger stops cleanly; otherwise the engine is restarted
+    // (Python runs inside a web view, so a running script can only be interrupted by restarting it)
+    func stop() {
+        if pendingRun != nil { cancelPendingRun(); return }
+        if pendingReply != nil { debugCommand("stop"); return }
+        if cellBusy != nil {
+            restartWebView("Execution stopped: the notebook's kernel restarted")
+            return
+        }
+        guard running else { return }
+        vizLoading = false
+        // like Ctrl+C in a real terminal
+        log("^C", .out)
+        restartWebView("Execution stopped: Python restarted")
+    }
+    
+    // Used after a failed first load, when the Python version changes and after removing a library
+    func reload() {
+        loadFailed = false
+        restartWebView("Reloading Python \(PythonStore.shared.active.python) (Pyodide \(PythonStore.shared.active.id))…")
+    }
+    
+    private func restartWebView(_ message: String) {
+        cancelInput()
+        // the cells waiting for a result: the kernel is gone
+        let waiting = cellReplies
+        cellReplies = [:]
+        cellBusy = nil
+        for (_, r) in waiting {
+            r(NotebookCellResult(text: "", result: nil, images: [], error: "The kernel restarted", ename: "KernelRestart", line: 0))
+        }
+        NotificationCenter.default.post(name: .notebookKernelRestarted, object: nil)
+        if let r = pendingReply { pendingReply = nil; r("stop") }
+        let old = webView
+        old.configuration.userContentController.removeScriptMessageHandler(forName: "py")
+        old.uiDelegate = nil
+        old.navigationDelegate = nil
+        old.stopLoading()
+        ready = false
+        running = false
+        if installing {
+            installing = false
+            scheme.captureWheels = false
+            PythonStore.shared.pipBusy = nil
+            PythonStore.shared.removeUnreferenced(scheme.captured)
+            scheme.captured = []
+        }
+        debug = nil
+        debugFile = nil
+        if replActive {
+            log("KeyboardInterrupt", .err)
+            replActive = false
+            replMore = false
+        }
+        log(message, .info, output: true)
+        let h = WeakHandler()
+        h.target = self
+        let wv = PythonRunner.build(h, scheme)
+        wv.uiDelegate = self
+        wv.navigationDelegate = self
+        webView = wv
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak wv] in
+            wv?.load(URLRequest(url: PyodideScheme.indexURL))
+        }
+    }
+    
+    func webViewWebContentProcessDidTerminate(_ wv: WKWebView) {
+        guard wv === webView else { return }
+        restartWebView("Python process ended unexpectedly")
+    }
+    
+    func debugCommand(_ c: String) {
+        guard let r = pendingReply else { return }
+        pendingReply = nil
+        debug = nil
+        r(c)
+    }
+    
+    // DEBUG CONSOLE: evaluates an expression in the paused frame (the debugger stays paused)
+    func debugEval(_ expr: String) {
+        let e = expr.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !e.isEmpty else { return }
+        console.lines.append(ConsoleLine(text: e, kind: .input))
+        guard let r = pendingReply else {
+            console.lines.append(ConsoleLine(text: "Expressions can be evaluated only while the debugger is paused.",
+                                             kind: .error))
+            return
+        }
+        pendingReply = nil
+        r("eval:" + e)
+    }
+    
+    // MARK: Errors on the line
+    
+    // Traceback lines of the user's code: File "<exec>", line 3 (Run) or File "<main>", line 3 (Debug)
+    // Only "<main>" is the user's code ("<exec>" is Pyodide / Idle)
+    private static let tracebackRx = try! NSRegularExpression(pattern: #"File "<main>", line (\d+)"#)
+    
+    // The line of the error in the user's code (the last one in the traceback is where it happened)
+    static func tracebackLine(in s: String) -> Int? {
+        let ns = s as NSString
+        guard let m = tracebackRx.matches(in: s, range: NSRange(location: 0, length: ns.length)).last else { return nil }
+        return Int(ns.substring(with: m.range(at: 1)))
+    }
+    
+    func clearError() {
+        if errorLine != nil { errorLine = nil }
+        if errorFile != nil { errorFile = nil }
+        if errorMessage != nil { errorMessage = nil }
+    }
+    
+    private func captureError(_ text: String) {
+        guard let line = PythonRunner.tracebackLine(in: text) else { return }
+        let msg = text.split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .last(where: { !$0.isEmpty && !$0.hasPrefix("Tip:") && !$0.hasPrefix("^") })
+        errorLine = line
+        errorFile = runName
+        errorMessage = msg ?? "Error"
+    }
+    
+    // The useful line of an error message (the full text stays in the terminal)
+    private func shortError(_ s: String) -> String {
+        let lines = s.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        if let l = lines.first(where: { $0.contains("find a pure Python 3 wheel") }) {
+            let cleaned = l.replacingOccurrences(of: "ValueError: ", with: "")
+            return cleaned + " — these libraries need compiled code and aren't available for this Python."
+        }
+        let useful = lines.filter { !$0.isEmpty && !$0.hasPrefix("See:") && !$0.hasPrefix("You can use") }
+        return useful.last ?? lines.last ?? s
+    }
+    
+    func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let b = message.body as? [String: String], let t = b["type"] else { return }
+        let text = b["text"] ?? ""
+        switch t {
+        case "ready":
+            ready = true
+            loadFailed = false
+            log("Python \(PythonStore.shared.active.python) ready", .info, output: true)
+            Perf.note("Python ready \(Perf.sinceLaunch())")
+            if let start = pendingRun {
+                pendingRun = nil
+                waitingToRun = false
+                DispatchQueue.main.async(execute: start)
+            }
+            if scheme.downloaded {
+                log("Python saved on this iPad: it now works offline", .info, output: true)
+                PythonStore.shared.objectWillChange.send()
+            }
+        case "out": log(text, .out)
+        case "cell":
+            // {id, r}: r is the JSON of the result of the cell
+            guard let o = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
+                  let id = o["id"] as? String, let r = o["r"] as? String else { break }
+            let result = (try? JSONDecoder().decode(NotebookCellResult.self, from: Data(r.utf8)))
+                ?? NotebookCellResult(text: "", result: nil, images: [], error: "The result couldn't be read", ename: "Error", line: 0)
+            cellBusy = nil
+            if let reply = cellReplies.removeValue(forKey: id) { reply(result) }
+            if result.error != nil, result.ename != "KernelRestart" {
+                NotificationCenter.default.post(name: .programFinished, object: nil, userInfo: [
+                    "file": runName ?? "", "success": false, "error": result.error ?? "", "line": result.line])
+            } else {
+                NotificationCenter.default.post(name: .programFinished, object: nil, userInfo: [
+                    "file": runName ?? "", "success": true, "error": "", "line": 0])
+            }
+        case "errline":
+            // the line of an error of JavaScript or SQL: [line, message]
+            if let a = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [Any], a.count == 2,
+               let line = a[0] as? Int, line > 0 {
+                errorLine = line
+                errorFile = runName
+                errorMessage = a[1] as? String ?? "Error"
+            }
+        case "err":
+            // a warning (DeprecationWarning, UserWarning…) isn't an error: not red, the run didn't fail.
+            // pandas' note about pyarrow can't be fixed in Pyodide: it's left out.
+            if PythonRunner.isWarning(text) {
+                if !text.contains("pyarrow") { log(text.trimmingCharacters(in: .newlines), .info, output: !running) }
+                break
+            }
+            // errors of a program go to the terminal; errors of Python itself to OUTPUT
+            log(text, .err, output: !running)
+            if running {
+                captureError(text)
+                runErrored = true
+            }
+            if text.hasPrefix("Loading error") {
+                loadFailed = true
+                // often the network or a slow first start: one more try by itself, a few seconds later
+                if !autoRetried {
+                    autoRetried = true
+                    log("Python didn't load (\(text.dropFirst(15).prefix(120))): trying again…", .info, output: true)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                        if self?.loadFailed == true { self?.reload() }
+                    }
+                }
+            }
+        case "plot":
+            if let d = Data(base64Encoded: text), let img = UIImage(data: d) {
+                plots.append(img)
+                if plots.count > 12 { plots.removeFirst(plots.count - 12) }
+                plotIndex = plots.count - 1
+            }
+        case "repl":
+            running = false
+            let o = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] ?? [:]
+            if let b = o["banner"] as? String {
+                for l in b.components(separatedBy: "\n") { log(l, .out) }
+            }
+            if let e = o["err"] as? String {
+                log(e.trimmingCharacters(in: .newlines), .err)
+            }
+            replMore = o["more"] as? Bool ?? false
+            if o["exit"] as? Bool == true { endREPL() } else { pumpREPL() }
+        case "pipdone":
+            let obj = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
+            let name = obj?["name"] as? String ?? ""
+            let lock = obj?["lock"] as? [String] ?? []
+            let version = obj?["version"] as? String ?? ""
+            scheme.captureWheels = false
+            PythonStore.shared.finishPip(name: name, version: version, wheels: scheme.captured, lock: lock)
+            scheme.captured = []
+            PythonStore.shared.pipBusy = nil
+            installing = false
+            log("\(name) \(version) installed and saved on this iPad", .info, output: true)
+            if pipFromTerminal { log("Successfully installed \(name)-\(version)", .out) }
+            pipFromTerminal = false
+            if obj?["relaxed"] as? Bool == true {
+                log("Some dependencies of \(name) use the versions included in this Python (numpy, pandas…), not the exact ones it asks for: if something doesn't work, that's the reason.", .info, output: true)
+            }
+        case "piperr":
+            scheme.captureWheels = false
+            PythonStore.shared.pipMessage = shortError(text)
+            PythonStore.shared.pipBusy = nil
+            PythonStore.shared.removeUnreferenced(scheme.captured)
+            scheme.captured = []
+            installing = false
+            log("Couldn't install the library:\n\(text)", .err, output: true)
+            if pipFromTerminal { log("ERROR: " + shortError(text), .err) }
+            pipFromTerminal = false
+        case "viz":
+            // reading the steps (a few MB of JSON) and coloring the code happen in the background:
+            // the window is already open with its "Recording…" state and the interface doesn't freeze
+            vizParsing = true
+            let code = vizCode
+            let file = runName
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = VizTrace.parse(text).map { parsed -> VizTrace in
+                    var t = parsed
+                    t.lines = code.components(separatedBy: "\n")
+                    t.colored = VizColoring.lines(t.lines)
+                    return t
+                }
+                DispatchQueue.main.async { [weak self] in self?.finishViz(result, file: file) }
+            }
+        case "files":
+            // files written by the program are saved in the folder (and appear in the Explorer)
+            guard let d = text.data(using: .utf8),
+                  let files = try? JSONSerialization.jsonObject(with: d) as? [String: String] else { break }
+            for name in files.keys.sorted() {
+                log("[file] \(name) saved in the folder", .info, output: true)
+            }
+            onFilesWritten?(files)
+        case "done":
+            if let s = runStarted {
+                let ms = Int(Date().timeIntervalSince(s) * 1000)
+                if ms > 1000 { Perf.note("Python ran \(runName ?? "the program") in \(ms) ms") }
+                runStarted = nil
+            }
+            Perf.phase = "Python finished"
+            if vizLoading && !vizParsing { vizLoading = false }   // the recording failed: no steps are coming
+            if running {
+                // the extensions hear it (Error Lens, sounds, confetti…)
+                NotificationCenter.default.post(name: .programFinished, object: nil, userInfo: [
+                    "file": runName ?? "", "success": !runErrored,
+                    "error": errorMessage ?? (runErrored ? "Error" : ""), "line": errorLine ?? 0])
+            }
+            runErrored = false
+            running = false
+            debug = nil
+            debugFile = nil
+            pendingReply = nil
+        default: break
+        }
+    }
+    
+    private func finishViz(_ trace: VizTrace?, file: String?) {
+        vizParsing = false
+        vizLoading = false
+        guard let t = trace else {
+            log("The visualizer couldn't read the recorded steps.", .err, output: true)
+            return
+        }
+        if let e = t.error {
+            log("Visualize: " + e, .err, output: true)
+            if t.errorLine > 0 {
+                errorLine = t.errorLine
+                errorFile = file
+                errorMessage = e
+            }
+        }
+        log("Visualize: \(t.steps.count) steps recorded", .info, output: true)
+        if t.truncated { log("The visualizer recorded only the first 500 steps.", .info, output: true) }
+        if !t.steps.isEmpty {
+            vizFile = file
+            viz = t
+        }
+    }
+    
+    private func handlePause(_ json: String, _ reply: @escaping (String?) -> Void) {
+        guard let d = json.data(using: .utf8),
+              let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else {
+            reply("continue"); return
+        }
+        func vars(_ k: String) -> [DebugVar] {
+            (o[k] as? [[String]] ?? []).compactMap {
+                $0.count == 3 ? DebugVar(name: $0[0], type: $0[1], value: $0[2]) : nil
+            }
+        }
+        let stack: [DebugFrame] = (o["stack"] as? [[Any]] ?? []).compactMap { a in
+            guard a.count == 2, let n = a[0] as? String, let l = a[1] as? Int else { return nil }
+            return DebugFrame(name: n, line: l)
+        }
+        if let ev = o["eval"] as? [Any], ev.count == 3 {
+            let value = ev[1] as? String ?? ""
+            let failed = ev[2] as? Bool ?? false
+            if failed || !value.isEmpty {
+                console.lines.append(ConsoleLine(text: value, kind: failed ? .error : .result))
+            }
+        }
+        let watch: [WatchValue] = (o["watch"] as? [[Any]] ?? []).compactMap { a in
+            guard a.count == 3, let e = a[0] as? String else { return nil }
+            return WatchValue(expr: e, value: a[1] as? String ?? "", failed: a[2] as? Bool ?? false)
+        }
+        // the debugger doesn't know the watch expressions yet (a new session, or they changed): it's told, and pauses again
+        if watch.map(\.expr) != watches {
+            pendingReply = nil
+            if let d = try? JSONSerialization.data(withJSONObject: watches), let j = String(data: d, encoding: .utf8) {
+                reply("watches:" + j)
+                return
+            }
+        }
+        pendingReply = reply
+        debug = DebugState(line: o["line"] as? Int ?? 0,
+                           function: o["func"] as? String ?? "",
+                           locals: vars("locals"), globals: vars("globals"), stack: stack,
+                           replay: o["replay"] as? Bool ?? false, canStepBack: o["back"] as? Bool ?? false,
+                           watch: watch)
+    }
+    
+    private var autoRetried = false
+    
+    // MARK: Plots (plt.show() of a file)
+    @Published var plots: [UIImage] = []
+    @Published var plotIndex = 0
+    
+    // MARK: WATCH (Run and Debug)
+    
+    @Published private(set) var watches: [String] = UserDefaults.standard.stringArray(forKey: "debug.watches") ?? []
+    
+    func setWatches(_ list: [String]) {
+        watches = list
+        UserDefaults.standard.set(list, forKey: "debug.watches")
+        // paused: the values are worked out again at once
+        if let r = pendingReply, let d = try? JSONSerialization.data(withJSONObject: list),
+           let j = String(data: d, encoding: .utf8) {
+            pendingReply = nil
+            r("watches:" + j)
+        }
+    }
+    func addWatch(_ e: String) {
+        let t = e.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, !watches.contains(t) else { return }
+        setWatches(watches + [t])
+    }
+    func removeWatch(_ e: String) { setWatches(watches.filter { $0 != e }) }
+    
+    // input() -> the terminal shows the prompt with a text field; special prefix -> debugger pause
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String,
+                 defaultText: String?, initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping (String?) -> Void) {
+        if prompt.hasPrefix("@@DBG@@") {
+            handlePause(String(prompt.dropFirst(7)), completionHandler)
+            return
+        }
+        askInput(prompt, completionHandler)
+    }
+}
+
+struct WebHost: UIViewRepresentable {
+    let webView: WKWebView
+    func makeUIView(context: Context) -> WKWebView {
+        webView.isUserInteractionEnabled = false
+        webView.isAccessibilityElement = false
+        return webView
+    }
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
+}

@@ -1,0 +1,11 @@
+{
+  // The bridge between the Claude app (MCP connector) and Idle Pro on your iPad.
+  "name": "idle-bridge",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  "durable_objects": {
+    "bindings": [{ "name": "BRIDGE", "class_name": "Bridge" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Bridge"] }],
+  "observability": { "enabled": true }
+}

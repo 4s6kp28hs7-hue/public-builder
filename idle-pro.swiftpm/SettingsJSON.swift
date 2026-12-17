@@ -1,0 +1,164 @@
+import SwiftUI
+
+// MARK: - settings.json (Preferences: Open User Settings (JSON))
+// The settings as text, with VS Code's names where they exist. Saving applies them.
+
+enum SettingsJSON {
+
+    private static func themeName(_ id: String) -> String { AppBackground.all.first { $0.id == id }?.name ?? id }
+    private static func themeID(_ name: String) -> String? {
+        AppBackground.all.first { $0.name.lowercased() == name.lowercased() || $0.id == name }?.id
+    }
+    private static func syntaxName(_ id: String) -> String { SyntaxTheme.all.first { $0.id == id }?.name ?? id }
+    private static func syntaxID(_ name: String) -> String? {
+        SyntaxTheme.all.first { $0.name.lowercased() == name.lowercased() || $0.id == name }?.id
+    }
+
+    static func export() -> String {
+        let s = SettingsStore.shared
+        func q(_ v: String) -> String { "\"\(v.replacingOccurrences(of: "\"", with: "\\\""))\"" }
+        func b(_ v: Bool) -> String { v ? "true" : "false" }
+        let rows: [(String, String)] = [
+            ("workbench.colorTheme", q(themeName(s.backgroundID))),
+            ("workbench.syntaxColors", q(syntaxName(s.syntaxThemeID))),
+            ("workbench.accentColor", q(Hex.string(s.accentHex))),
+            ("workbench.layout.modern", b(s.modernLayout)),
+            ("editor.fontSize", String(Int(s.editorFontSize))),
+            ("editor.minimap.enabled", b(s.minimap)),
+            ("editor.stickyScroll.enabled", b(s.stickyScroll)),
+            ("editor.bracketPairColorization.enabled", b(s.bracketColors)),
+            ("idle.inlineProblems.enabled", b(s.inlineProblems)),
+            ("window.menuBarVisibility", s.showMenuBar ? "\"classic\"" : "\"compact\""),
+            ("workbench.activityBar.visible", b(s.showActivityBar)),
+            ("workbench.statusBar.visible", b(s.showStatusBar)),
+            ("editor.guides.indentation", b(s.indentGuides)),
+            ("editor.quickSuggestions", b(s.autocompleteEnabled)),
+            ("terminal.hideWhileTyping", b(s.hideTerminalWhileTyping)),
+            ("python.version", q(s.pythonVersion)),
+            ("idle.visualize.enabled", b(s.vizEnabled)),
+            ("idle.cheatSheet.enabled", b(s.cheatEnabled)),
+            ("idle.pdfPanel.enabled", b(s.pdfEnabled))
+        ]
+        var out = "// Your settings: change a value and save (⌘S or the Save button) to apply it.\n"
+        out += "// workbench.colorTheme and workbench.syntaxColors take the name shown in Settings.\n{\n"
+        out += rows.enumerated().map { pair in
+            "    \"\(pair.element.0)\": \(pair.element.1)" + (pair.offset < rows.count - 1 ? "," : "")
+        }.joined(separator: "\n")
+        out += "\n}\n"
+        return out
+    }
+
+    // nil = all applied; otherwise what wasn't
+    static func apply(_ text: String) -> String? {
+        guard let data = JSONText.clean(text).data(using: .utf8),
+              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return "settings.json isn't valid JSON: check commas, quotes and braces."
+        }
+        let s = SettingsStore.shared
+        var problems: [String] = []
+        func bool(_ k: String, _ set: (Bool) -> Void) {
+            guard let v = obj[k] else { return }
+            if let b = v as? Bool { set(b) } else { problems.append("\(k) must be true or false") }
+        }
+        if let v = obj["workbench.colorTheme"] {
+            if let n = v as? String, let id = themeID(n) { s.backgroundID = id } else { problems.append("unknown workbench.colorTheme") }
+        }
+        if let v = obj["workbench.syntaxColors"] {
+            if let n = v as? String, let id = syntaxID(n) { s.syntaxThemeID = id } else { problems.append("unknown workbench.syntaxColors") }
+        }
+        if let v = obj["workbench.accentColor"] {
+            if let h = v as? String, let c = Hex.parse(h) { s.accentHex = c } else { problems.append("workbench.accentColor must be like \"#0078D4\"") }
+        }
+        if let v = obj["editor.fontSize"] {
+            if let n = v as? NSNumber, (8...40).contains(n.doubleValue) { s.editorFontSize = n.doubleValue.rounded() }
+            else { problems.append("editor.fontSize must be a number from 8 to 40") }
+        }
+        if let v = obj["python.version"] {
+            if let p = v as? String { s.pythonVersion = p } else { problems.append("python.version must be text") }
+        }
+        bool("workbench.layout.modern") { s.modernLayout = $0 }
+        bool("editor.minimap.enabled") { s.minimap = $0 }
+        bool("editor.stickyScroll.enabled") { s.stickyScroll = $0 }
+        bool("editor.bracketPairColorization.enabled") { s.bracketColors = $0 }
+        bool("idle.inlineProblems.enabled") { s.inlineProblems = $0 }
+        bool("workbench.activityBar.visible") { s.showActivityBar = $0 }
+        if let v = obj["window.menuBarVisibility"] {
+            if let m = v as? String, ["classic", "compact"].contains(m) { s.showMenuBar = m == "classic" }
+            else { problems.append("window.menuBarVisibility must be \"classic\" or \"compact\"") }
+        }
+        bool("workbench.statusBar.visible") { s.showStatusBar = $0 }
+        bool("editor.guides.indentation") { s.indentGuides = $0 }
+        bool("editor.quickSuggestions") { s.autocompleteEnabled = $0 }
+        bool("terminal.hideWhileTyping") { s.hideTerminalWhileTyping = $0 }
+        bool("idle.visualize.enabled") { s.vizEnabled = $0 }
+        bool("idle.cheatSheet.enabled") { s.cheatEnabled = $0 }
+        bool("idle.pdfPanel.enabled") { s.pdfEnabled = $0 }
+        let known: Set<String> = ["workbench.colorTheme", "workbench.syntaxColors", "workbench.accentColor",
+                                  "workbench.layout.modern", "editor.fontSize", "editor.minimap.enabled",
+                                  "editor.stickyScroll.enabled", "editor.bracketPairColorization.enabled",
+                                  "idle.inlineProblems.enabled", "window.menuBarVisibility",
+                                  "workbench.activityBar.visible", "workbench.statusBar.visible",
+                                  "editor.guides.indentation", "editor.quickSuggestions", "terminal.hideWhileTyping",
+                                  "python.version", "idle.visualize.enabled", "idle.cheatSheet.enabled", "idle.pdfPanel.enabled"]
+        let unknown = obj.keys.filter { !known.contains($0) }.sorted()
+        if !unknown.isEmpty { problems.append("unknown setting \(unknown.joined(separator: ", "))") }
+        return problems.isEmpty ? nil : "Saved, but: " + problems.joined(separator: "; ")
+    }
+}
+
+// MARK: - A JSON tab (settings.json, keybindings.json): text, Save, and what went wrong
+
+struct JSONFileTab: View {
+    let fileName: String
+    let load: () -> String
+    let save: (String) -> String?            // nil = OK, otherwise the problem
+    @State private var text = ""
+    @State private var saved = ""
+    @State private var message: String?
+    @State private var ok = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Codicon(.json, size: 16, color: Color(hex: 0xCBCB41))
+                Text(fileName + (text != saved ? " ●" : "")).font(.system(size: 13)).foregroundStyle(VS.fg)
+                Spacer(minLength: 8)
+                if let m = message {
+                    Text(m).font(.system(size: 12)).foregroundStyle(ok ? VS.descFg : VS.errorFg).lineLimit(2)
+                }
+                VSButton(title: "Revert", secondary: true, enabled: text != saved) { text = saved; message = nil }
+                VSButton(title: "Save", enabled: text != saved) { doSave() }
+                    .keyboardShortcut("s", modifiers: .command)
+            }
+            .padding(.horizontal, 16).frame(height: 40)
+            .background(VS.tabsBar)
+            VS.border.frame(height: 1)
+            TextEditor(text: $text)
+                .agentField("jsonFile:" + fileName, "Text of \(fileName) (Save with ⌘S or the Save button)", text: $text)
+                .font(MonoFont.font(CGFloat(SettingsStore.shared.editorFontSize)))
+                .foregroundStyle(Color(hex: SyntaxTheme.current.text))
+                .scrollContentBackground(.hidden)
+                .background(VS.editor)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .padding(.leading, 12)
+        }
+        .background(VS.editor)
+        .onAppear {
+            text = load()
+            saved = text
+        }
+    }
+
+    private func doSave() {
+        if let problem = save(text) {
+            ok = problem.hasPrefix("Saved")
+            message = problem
+            if ok { saved = text }
+        } else {
+            ok = true
+            message = "Saved and applied."
+            saved = text
+        }
+    }
+}

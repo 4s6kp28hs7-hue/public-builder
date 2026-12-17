@@ -1,0 +1,641 @@
+import SwiftUI
+import UIKit
+
+// MARK: - Split terminal like VS Code (phase 3, 17 Dec)
+// The TERMINAL panel has more terminals: the list on the right (when there are two or more), New Terminal (+, ⌃⇧`),
+// Split Terminal (the split icon, ⇧⌘5: a terminal next to the active one, in the same group), Kill Terminal
+// (trash). The terminals of a group are side by side with a sash between them; a tap (or ⌥⌘← / ⌥⌘→) moves the focus.
+// Terminal 1 is the one of Run, the debugger, notebooks and Remote - SSH (the main Python of the window).
+// Every other terminal has its own process: its own Python (a PythonRunner with primary false), started the first
+// time a Python command needs it, with its own variables, python3 interactive mode and running program — so two
+// programs can run at the same time. Killing the terminal ends its Python.
+
+@MainActor
+final class TerminalSession: ObservableObject, Identifiable {
+    let id = UUID()
+    let number: Int
+    let primary: Bool
+    let log: TerminalLog
+    @Published private(set) var runner: PythonRunner?
+    @Published var title = "zsh"
+
+    init(number: Int, primary: Bool, log: TerminalLog, runner: PythonRunner?) {
+        self.number = number
+        self.primary = primary
+        self.log = log
+        self.runner = runner
+    }
+
+    func setRunner(_ r: PythonRunner) { runner = r }
+
+    // a line in this terminal (through its Python, so the order stays right, or straight in the log)
+    func write(_ text: String, _ kind: OutLine.Kind) {
+        if let r = runner {
+            r.log(text, kind)
+        } else {
+            log.lines.append(OutLine(text: text, kind: kind))
+            if log.lines.count > 3000 { log.lines.removeFirst(log.lines.count - 3000) }
+        }
+    }
+
+    func clear() {
+        if let r = runner { r.clear() } else { log.lines.removeAll { !$0.output } }
+    }
+}
+
+@MainActor
+final class TerminalManager: ObservableObject {
+    @Published private(set) var sessions: [TerminalSession] = []
+    @Published private(set) var groups: [[UUID]] = []          // the terminals side by side, group by group
+    @Published var activeID: UUID?
+    @Published var weights: [UUID: CGFloat] = [:]              // the width of each terminal in its group
+    @Published var listWidth: CGFloat {
+        didSet { UserDefaults.standard.set(Double(listWidth), forKey: "terminal.listWidth") }
+    }
+    var onFilesWritten: (([String: String]) -> Void)?
+    private var nextNumber = 2
+
+    // every terminal after the first has its own Python: a limit keeps the memory of the iPad safe
+    static let maxTerminals = 6
+
+    init() {
+        let w = UserDefaults.standard.double(forKey: "terminal.listWidth")
+        listWidth = w > 0 ? CGFloat(w) : 150
+    }
+
+    // terminal 1: the Python of the window
+    func attach(_ py: PythonRunner) {
+        guard sessions.isEmpty else { return }
+        let s = TerminalSession(number: 1, primary: true, log: py.term, runner: py)
+        sessions = [s]
+        groups = [[s.id]]
+        activeID = s.id
+    }
+
+    func session(_ id: UUID) -> TerminalSession? { sessions.first { $0.id == id } }
+    var primary: TerminalSession? { sessions.first { $0.primary } }
+    var active: TerminalSession? { activeID.flatMap { session($0) } ?? sessions.first }
+    var activeGroupIndex: Int {
+        guard let a = activeID else { return 0 }
+        return groups.firstIndex { $0.contains(a) } ?? 0
+    }
+    var activeGroup: [TerminalSession] {
+        let i = activeGroupIndex
+        return groups.indices.contains(i) ? groups[i].compactMap { session($0) } : []
+    }
+    // the Pythons of the extra terminals (their web views are kept in the window, hidden)
+    var extraRunners: [PythonRunner] { sessions.filter { !$0.primary }.compactMap { $0.runner } }
+
+    private func make() -> TerminalSession? {
+        guard sessions.count < TerminalManager.maxTerminals else {
+            AppNotifications.shared.post("At most \(TerminalManager.maxTerminals) terminals: each one has its own Python. Kill one first.")
+            return nil
+        }
+        let s = TerminalSession(number: nextNumber, primary: false, log: TerminalLog(), runner: nil)
+        nextNumber += 1
+        sessions.append(s)
+        return s
+    }
+
+    @discardableResult func newTerminal() -> TerminalSession? {
+        guard let s = make() else { return nil }
+        groups.append([s.id])
+        activeID = s.id
+        return s
+    }
+
+    // a new terminal next to the active one, in its group
+    @discardableResult func split() -> TerminalSession? {
+        guard let s = make() else { return nil }
+        let gi = activeGroupIndex
+        if groups.indices.contains(gi), let a = activeID, let pos = groups[gi].firstIndex(of: a) {
+            groups[gi].insert(s.id, at: pos + 1)
+        } else {
+            groups.append([s.id])
+        }
+        activeID = s.id
+        return s
+    }
+
+    // terminal 1 stays (Run and the debugger write there): its program stops and it is cleared
+    func kill(_ id: UUID) {
+        guard let s = session(id) else { return }
+        if s.primary {
+            if s.runner?.running == true { s.runner?.stop() }
+            s.clear()
+            return
+        }
+        if s.runner?.running == true { s.runner?.stop() }
+        let gi = groups.firstIndex { $0.contains(id) }
+        var next: UUID?
+        if let gi = gi, let pos = groups[gi].firstIndex(of: id) {
+            let g = groups[gi]
+            if g.count > 1 { next = g[pos > 0 ? pos - 1 : 1] }
+        }
+        sessions.removeAll { $0.id == id }
+        for i in groups.indices { groups[i].removeAll { $0 == id } }
+        groups.removeAll { $0.isEmpty }
+        weights[id] = nil
+        if activeID == id { activeID = next ?? groups.last?.last ?? primary?.id }
+    }
+
+    func focus(_ id: UUID) { if activeID != id { activeID = id } }
+    func focusPrimary() { if let p = primary { focus(p.id) } }
+
+    // ⌥⌘← / ⌥⌘→: the previous / next terminal of the group (then of the other groups)
+    func focusNext(_ delta: Int) {
+        let all = groups.flatMap { $0 }
+        guard all.count > 1, let a = activeID, let i = all.firstIndex(of: a) else { return }
+        activeID = all[(i + delta + all.count) % all.count]
+    }
+
+    // the Python of a terminal (made the first time it's needed)
+    func runner(for s: TerminalSession) -> PythonRunner {
+        if let r = s.runner { return r }
+        let r = PythonRunner(term: s.log, primary: false)
+        r.onFilesWritten = onFilesWritten
+        s.setRunner(r)
+        r.log("Starting Python for this terminal (its own process)…", .info)
+        return r
+    }
+
+    func weight(_ id: UUID) -> CGFloat { weights[id] ?? 1 }
+
+    // a short description (for the AI)
+    func describe(primaryTitle: String) -> String {
+        var out: [String] = []
+        for (gi, g) in groups.enumerated() {
+            for id in g {
+                guard let s = session(id) else { continue }
+                var line = "Terminal \(s.number): \(s.primary ? primaryTitle : s.title)"
+                if s.primary { line += " (Run, debugger and Remote write here)" }
+                if s.runner?.running == true { line += " — running" }
+                if s.runner?.replActive == true { line += " — python3 interactive" }
+                if !s.primary && s.runner == nil { line += " — Python not started yet" }
+                if g.count > 1 { line += " — split group \(gi + 1)" }
+                if id == activeID { line += " (active)" }
+                out.append(line)
+            }
+        }
+        return out.joined(separator: "\n")
+    }
+}
+
+// MARK: - The area of the terminals: the active group side by side, the list on the right
+
+struct TerminalArea: View {
+    @ObservedObject var terms: TerminalManager
+    let primaryTitle: String
+    let pane: (TerminalSession, Bool) -> AnyView          // the terminal, and whether it's the active one
+    @State private var listStart: CGFloat?
+    @State private var sashStart: (CGFloat, CGFloat)?
+
+    var body: some View {
+        GeometryReader { geo in
+            let showList = terms.sessions.count > 1
+            let listW = showList ? min(max(110, terms.listWidth), max(110, geo.size.width * 0.45)) : 0
+            HStack(spacing: 0) {
+                panes(width: geo.size.width - listW - (showList ? 1 : 0))
+                if showList {
+                    Rectangle().fill(VS.border).frame(width: 1)
+                        .overlay {
+                            Sash(axis: .vertical, onChange: { d in
+                                if listStart == nil { listStart = terms.listWidth }
+                                terms.listWidth = min(max(110, (listStart ?? 150) - d), max(110, geo.size.width * 0.45))
+                            }, onEnd: { listStart = nil },
+                            onDoubleTap: { terms.listWidth = 150 },
+                            agentID: "sash.terminalList", agentLabel: "Width of the list of terminals")
+                        }
+                        .zIndex(1)
+                    TerminalTabsList(terms: terms, primaryTitle: primaryTitle)
+                        .frame(width: listW)
+                }
+            }
+        }
+    }
+
+    private func panes(width: CGFloat) -> some View {
+        let group = terms.activeGroup
+        let total = max(0.001, group.reduce(CGFloat(0)) { $0 + terms.weight($1.id) })
+        let usable = max(1, width - CGFloat(max(0, group.count - 1)))
+        return HStack(spacing: 0) {
+            ForEach(Array(group.enumerated()), id: \.element.id) { i, s in
+                if i > 0 {
+                    divider(group[i - 1].id, s.id, total: total, usable: usable, index: i)
+                }
+                paneView(s, split: group.count > 1)
+                    .frame(width: max(60, usable * terms.weight(s.id) / total))
+            }
+        }
+        .frame(width: max(1, width))
+    }
+
+    private func paneView(_ s: TerminalSession, split: Bool) -> some View {
+        let active = s.id == terms.activeID
+        return pane(s, active)
+            .frame(maxHeight: .infinity)
+            .overlay {
+                if split && active {
+                    Rectangle().stroke(VS.accent.opacity(0.7), lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
+            }
+            .contentShape(Rectangle())
+            .simultaneousGesture(TapGesture().onEnded { terms.focus(s.id) })
+    }
+
+    // the line between two terminals of a group: drag to share the width
+    private func divider(_ left: UUID, _ right: UUID, total: CGFloat, usable: CGFloat, index: Int) -> some View {
+        Rectangle().fill(VS.border).frame(width: 1)
+            .overlay {
+                Sash(axis: .vertical, onChange: { d in
+                    if sashStart == nil { sashStart = (terms.weight(left), terms.weight(right)) }
+                    guard let st = sashStart else { return }
+                    let l = st.0, r = st.1
+                    let delta = d * total / usable
+                    let minW = total * 0.12
+                    let nl = min(max(minW, l + delta), l + r - minW)
+                    terms.weights[left] = nl
+                    terms.weights[right] = l + r - nl
+                }, onEnd: { sashStart = nil },
+                onDoubleTap: {
+                    let sum = terms.weight(left) + terms.weight(right)
+                    terms.weights[left] = sum / 2
+                    terms.weights[right] = sum / 2
+                },
+                agentID: "sash.terminal.\(index)", agentLabel: "Line between split terminals \(index) and \(index + 1)")
+            }
+            .zIndex(1)
+    }
+}
+
+// The list of the terminals (right of the panel), like the tabs of VS Code: split groups joined by a line
+struct TerminalTabsList: View {
+    @ObservedObject var terms: TerminalManager
+    let primaryTitle: String
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(rows) { row in
+                    let s = row.session
+                    TerminalTabRow(session: s, primaryTitle: primaryTitle, tree: row.tree,
+                                   active: s.id == terms.activeID,
+                                   onSelect: { terms.focus(s.id) },
+                                   onSplit: { terms.focus(s.id); terms.split() },
+                                   onKill: { terms.kill(s.id) })
+                }
+            }
+            .padding(.vertical, 4)
+        }
+        .background(VS.panel)
+    }
+
+    struct Row: Identifiable {
+        let session: TerminalSession
+        let tree: String?
+        var id: UUID { session.id }
+    }
+
+    // every terminal with its mark of the split group: ┌ ├ └ (nothing when it's alone)
+    private var rows: [Row] {
+        var out: [Row] = []
+        for g in terms.groups {
+            for (j, id) in g.enumerated() {
+                guard let s = terms.session(id) else { continue }
+                let tree: String? = g.count < 2 ? nil : (j == 0 ? "┌" : (j == g.count - 1 ? "└" : "├"))
+                out.append(Row(session: s, tree: tree))
+            }
+        }
+        return out
+    }
+}
+
+struct TerminalTabRow: View {
+    @ObservedObject var session: TerminalSession
+    let primaryTitle: String
+    let tree: String?
+    let active: Bool
+    let onSelect: () -> Void
+    let onSplit: () -> Void
+    let onKill: () -> Void
+    @State private var hover = false
+
+    private var title: String { session.primary ? primaryTitle : session.title }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(tree ?? " ")
+                .font(MonoFont.font(12)).foregroundStyle(VS.descFg)
+                .frame(width: 10)
+            Codicon(.terminal, size: 13, color: active ? VS.fg : VS.descFg)
+            Text(title)
+                .font(.system(size: 12)).foregroundStyle(active ? VS.fg : VS.descFg)
+                .lineLimit(1)
+            Spacer(minLength: 2)
+            if hover || active {
+                ActionButton(icon: .splitHorizontal, help: "Split Terminal", size: 20, iconSize: 13,
+                             agentID: "terminal.tab:\(session.number)/split", action: onSplit)
+                ActionButton(icon: .trash, help: "Kill Terminal", size: 20, iconSize: 13,
+                             agentID: "terminal.tab:\(session.number)/kill", action: onKill)
+            }
+        }
+        .padding(.leading, 6).padding(.trailing, 4)
+        .frame(height: 24)
+        .background(active ? VS.listActiveSel : (hover ? Color.white.opacity(0.05) : Color.clear))
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
+        .onTapGesture(perform: onSelect)
+        .agentControl("terminal.tab:\(session.number)", "Terminal \(session.number): \(title)", role: "tab",
+                      selected: active, action: onSelect)
+    }
+}
+
+// MARK: - An extra terminal (its own Python)
+
+struct ExtraTerminalPane: View {
+    @ObservedObject var session: TerminalSession
+    let fontSize: CGFloat
+    let basePrompt: String
+    let active: Bool
+    let sourceLine: (String, Int) -> String?
+    let onGoToLine: (String, Int) -> Void
+    let onCommand: (String) -> Void
+
+    var body: some View {
+        if let r = session.runner {
+            ExtraRunnerPane(session: session, runner: r, fontSize: fontSize, basePrompt: basePrompt, active: active,
+                            sourceLine: sourceLine, onGoToLine: onGoToLine, onCommand: onCommand)
+        } else {
+            TerminalOutputView(term: session.log, fontSize: fontSize, prompt: basePrompt,
+                               onCommand: onCommand,
+                               agentSuffix: active ? "" : "@\(session.number)", focusKey: session.id.uuidString)
+        }
+    }
+}
+
+struct ExtraRunnerPane: View {
+    @ObservedObject var session: TerminalSession
+    @ObservedObject var runner: PythonRunner
+    let fontSize: CGFloat
+    let basePrompt: String
+    let active: Bool
+    let sourceLine: (String, Int) -> String?
+    let onGoToLine: (String, Int) -> Void
+    let onCommand: (String) -> Void
+
+    var body: some View {
+        let file = runner.errorFile ?? "main.py"
+        TerminalOutputView(term: session.log, fontSize: fontSize,
+                           fileName: Workspace.displayName(file),
+                           sourceLine: { n in sourceLine(file, n) },
+                           onGoToLine: { n in onGoToLine(file, n) },
+                           prompt: runner.replActive ? (runner.replMore ? "... " : ">>> ") : basePrompt,
+                           running: runner.running,
+                           sessionOpen: runner.replActive,
+                           onCommand: onCommand,
+                           agentSuffix: active ? "" : "@\(session.number)", focusKey: session.id.uuidString)
+    }
+}
+
+// MARK: - The header of the TERMINAL panel: the active terminal, its state, and the buttons
+
+struct TerminalPanelActions: View {
+    @ObservedObject var terms: TerminalManager
+    @ObservedObject var py: PythonRunner
+    let primaryTitle: String
+    let onNew: () -> Void
+    let onSplit: () -> Void
+    let onKill: () -> Void
+    let onClear: () -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if let s = terms.active, !s.primary {
+                ExtraTerminalStatus(session: s)
+            } else {
+                status(title: primaryTitle, ready: py.ready, running: py.running) { py.stop() }
+            }
+            ActionButton(icon: .add, help: "New Terminal (⌃⇧`)", agentID: "panel.newTerminal", action: onNew)
+            ActionButton(icon: .splitHorizontal, help: "Split Terminal (⇧⌘5)", agentID: "panel.splitTerminal", action: onSplit)
+            ActionButton(icon: .trash, help: "Kill Terminal", agentID: "panel.killTerminal", action: onKill)
+            ActionButton(icon: .clearAll, help: "Clear Terminal (⌘K)", agentID: "panel.clearTerminal", action: onClear)
+        }
+    }
+
+    @ViewBuilder fileprivate func status(title: String, ready: Bool, running: Bool, stop: @escaping () -> Void) -> some View {
+        TerminalStatusLabel(title: title, ready: ready)
+        if running {
+            ActionButton(icon: .debugStop, help: "Kill Terminal Process (⌘.)", color: VS.debugRed, agentID: "panel.kill", action: stop)
+        }
+    }
+}
+
+struct TerminalStatusLabel: View {
+    let title: String
+    let ready: Bool
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Codicon(.terminal, size: 14, color: VS.fg)
+            Text(title).font(.system(size: 12)).foregroundStyle(VS.fg).lineLimit(1)
+            Circle().fill(ready ? Color(hex: 0x89D185) : Color(hex: 0xCCA700)).frame(width: 6, height: 6)
+        }
+        .padding(.horizontal, 6)
+        .help(ready ? "Python \(PythonStore.shared.active.python) ready" : "Loading Python…")
+    }
+}
+
+struct ExtraTerminalStatus: View {
+    @ObservedObject var session: TerminalSession
+
+    var body: some View {
+        if let r = session.runner {
+            ExtraRunnerStatus(session: session, runner: r)
+        } else {
+            TerminalStatusLabel(title: session.title, ready: true)
+        }
+    }
+}
+
+struct ExtraRunnerStatus: View {
+    @ObservedObject var session: TerminalSession
+    @ObservedObject var runner: PythonRunner
+
+    var body: some View {
+        TerminalStatusLabel(title: session.title, ready: runner.ready)
+        if runner.running {
+            ActionButton(icon: .debugStop, help: "Kill Terminal Process (⌘.)", color: VS.debugRed, agentID: "panel.kill") { runner.stop() }
+        }
+    }
+}
+
+// MARK: - The window: terminals, their commands, the shortcuts
+
+extension ContentView {
+    // the zsh prompt of this iPad (the extra terminals are never on the remote computer)
+    var localTerminalPrompt: String { "pyodide@\(ContentView.hostName) \(ws.folderTitle) % " }
+
+    private func showTerminals() {
+        panelTab = .terminal
+        if !showPanel { withAnimation(.easeInOut(duration: 0.15)) { showPanel = true } }
+    }
+
+    func newTerminal() {
+        if terms.sessions.isEmpty { terms.attach(py) }
+        showTerminals()
+        terms.newTerminal()
+    }
+
+    func splitTerminal() {
+        if terms.sessions.isEmpty { terms.attach(py) }
+        showTerminals()
+        terms.split()
+    }
+
+    func killActiveTerminal() {
+        guard let s = terms.active else { return }
+        terms.kill(s.id)
+    }
+
+    func clearActiveTerminal() {
+        if let s = terms.active, !s.primary { s.clear() } else { py.clear() }
+    }
+
+    func focusTerminal(_ delta: Int) {
+        showTerminals()
+        terms.focusNext(delta)
+    }
+
+    // a line typed in a terminal: terminal 1 as before (Python, Remote, the shell), the others in their own Python
+    func terminalCommand(_ line: String, in s: TerminalSession) {
+        terms.focus(s.id)
+        if s.primary {
+            terminalCommand(line)
+            return
+        }
+        if let r = s.runner, r.replActive {
+            r.replPush(line)
+            return
+        }
+        runShell(line, in: s)
+    }
+
+    // python3 [file] in an extra terminal: its own Python
+    func shellPythonExtra(_ args: [String], _ s: TerminalSession) {
+        let r = terms.runner(for: s)
+        guard let first = args.first else {
+            guard r.ready else {
+                s.write("Python is still starting in this terminal: try again in a moment.", .out)
+                return
+            }
+            ws.loadTextFiles(forFile: ws.activeName) { files in r.startREPL(files: files) }
+            return
+        }
+        if first == "--version" || first == "-V" {
+            s.write("Python \(PythonStore.shared.active.python)", .out)
+            return
+        }
+        var rel = first
+        if rel.hasPrefix(shellCwd + "/") { rel = String(rel.dropFirst(shellCwd.count + 1)) }
+        if rel.hasPrefix("./") { rel = String(rel.dropFirst(2)) }
+        guard ws.names.contains(rel) else {
+            s.write("\(ContentView.pythonPath): can't open file '\(shellCwd)/\(rel)': [Errno 2] No such file or directory", .out)
+            return
+        }
+        ws.flush()
+        let lang = SyntaxLanguage.of(rel)
+        let code = ws.content(of: rel)
+        CodingStats.shared.addRun()
+        if lang == .javascript || lang == .sql {
+            s.title = lang == .sql ? "sqlite3" : "node"
+            ws.loadTextFiles(forFile: rel) { files in r.runScript(code, name: rel, language: lang, files: files) }
+            return
+        }
+        s.title = "Python"
+        // if its Python is still starting, the run waits and starts by itself
+        ws.loadTextFiles(forFile: rel) { files in r.run(code, name: rel, files: files) }
+    }
+
+    // MARK: For the AI: the tool "terminals"
+
+    func terminalsTool(_ action: String, _ input: [String: Any]) async -> AgentResult {
+        if terms.sessions.isEmpty { terms.attach(py) }
+        let n = input["terminal"] as? Int
+        let target = n.flatMap { k in terms.sessions.first { $0.number == k } } ?? terms.active
+        switch action {
+        case "list":
+            return AgentTools.ok(terms.describe(primaryTitle: terminalTitle))
+        case "new":
+            newTerminal()
+            return AgentTools.ok("New terminal \(terms.active?.number ?? 0).\n" + terms.describe(primaryTitle: terminalTitle))
+        case "split":
+            if let t = target { terms.focus(t.id) }
+            splitTerminal()
+            return AgentTools.ok("Split: terminal \(terms.active?.number ?? 0) is next to it.\n" + terms.describe(primaryTitle: terminalTitle))
+        case "focus":
+            guard let t = target, n != nil else { return AgentTools.fail("Give terminal (its number, from list).") }
+            showTerminals()
+            terms.focus(t.id)
+            return AgentTools.ok("Terminal \(t.number) is active.")
+        case "kill":
+            guard let t = target else { return AgentTools.fail("There is no such terminal.") }
+            terms.kill(t.id)
+            return AgentTools.ok(t.primary ? "Terminal 1 stays (Run writes there): its program was stopped and it was cleared." : "Terminal \(t.number) killed (its Python ended).")
+        case "clear":
+            guard let t = target else { return AgentTools.fail("There is no such terminal.") }
+            if t.primary { py.clear() } else { t.clear() }
+            return AgentTools.ok("Terminal \(t.number) cleared.")
+        case "read":
+            guard let t = target else { return AgentTools.fail("There is no such terminal.") }
+            let lines = t.log.lines.filter { !$0.output }.suffix(input["lines"] as? Int ?? 80).map { $0.text }
+            return AgentTools.ok(lines.isEmpty ? "(empty)" : lines.joined(separator: "\n"))
+        case "run":
+            guard let t = target else { return AgentTools.fail("There is no such terminal.") }
+            let cmd = input["command"] as? String ?? ""
+            guard !cmd.isEmpty else { return AgentTools.fail("Give command.") }
+            showTerminals()
+            let startID = t.log.lines.last?.id
+            if let r = t.runner, t.log.inputPrompt != nil {
+                r.submitInput(cmd)
+            } else {
+                terminalCommand(cmd, in: t)
+            }
+            // until the command is done and nothing new is printed for a moment (up to 60 seconds)
+            var last = -1
+            var still = 0
+            for _ in 0..<240 {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                let c = t.log.lines.count
+                let running = t.runner?.running ?? false
+                if c == last && !running { still += 1 } else { still = 0 }
+                last = c
+                if still >= 3 || t.log.inputPrompt != nil { break }
+            }
+            let all = t.log.lines
+            let from = startID.flatMap { id in all.firstIndex { $0.id == id } }.map { $0 + 1 } ?? 0
+            var text = all[min(from, all.count)...].filter { !$0.output }.map { $0.text }.joined(separator: "\n")
+            if t.log.inputPrompt != nil { text += "\n(the program is waiting for input: send the answer with run)" }
+            if t.runner?.running == true && t.log.inputPrompt == nil { text += "\n(still running after 60 seconds)" }
+            let out = String(text.suffix(12_000))
+            return AgentResult(text: out.isEmpty ? "(no output)" : out, detail: "terminal \(t.number)")
+        default:
+            return AgentTools.fail("action must be list, new, split, focus, kill, clear, read or run.")
+        }
+    }
+}
+
+// Where the small shell writes: terminal 1 (the Python of the window) or an extra terminal
+@MainActor
+struct ShellOut {
+    let py: PythonRunner
+    let extra: TerminalSession?
+
+    func log(_ text: String, _ kind: OutLine.Kind) {
+        if let e = extra { e.write(text, kind) } else { py.log(text, kind) }
+    }
+
+    func clear() {
+        if let e = extra { e.clear() } else { py.clear() }
+    }
+}

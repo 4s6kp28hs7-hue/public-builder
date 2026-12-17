@@ -1,0 +1,169 @@
+import SwiftUI
+
+// MARK: - Customize Layout (the button with the two squares in the title bar, like VS Code)
+// A panel at the top of the window, in the style of the Quick Input of VS Code: what to show of the window
+// (menu bar, activity bar, side bars, panel, status bar) and Zen Mode. It stays open while you switch things
+// on and off; ↺ puts everything back as it was at the start, ✕ or a tap outside closes it.
+
+extension ContentView {
+
+    @ViewBuilder var layoutMenuOverlay: some View {
+        if showLayoutMenu {
+            ZStack(alignment: .top) {
+                Color.black.opacity(0.001)
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture { closeLayoutMenu() }
+                layoutMenuCard
+                    .padding(.top, VS.titleBarHeight - 2)
+            }
+            .background {
+                Button("") { closeLayoutMenu() }.keyboardShortcut(.cancelAction).opacity(0).allowsHitTesting(false)
+            }
+            .transition(.opacity)
+            .agentWindow("customizeLayout", "Customize Layout") { closeLayoutMenu() }
+        }
+    }
+
+    private var layoutMenuCard: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                Text("Customize Layout").font(.system(size: 13)).foregroundStyle(VS.fg)
+                HStack(spacing: 2) {
+                    Spacer()
+                    ActionButton(icon: .discard, help: "Reset Layout", agentID: "customizeLayout.reset") { resetLayout() }
+                    ActionButton(icon: .close, help: "Close", agentID: "customizeLayout.close") { closeLayoutMenu() }
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 32)
+            VS.border.frame(height: 1)
+            ScrollView {
+                VStack(spacing: 0) {
+                    layoutVisibilityRows
+                    layoutSeparator
+                    layoutRow(id: "zenMode", icon: .target, title: "Zen Mode", on: zenSaved != nil,
+                              keys: ["⌘", "K", "Z"], section: "Modes") { toggleZen() }
+                }
+                .padding(6)
+            }
+            .frame(maxHeight: 420)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(width: 560)
+        .background(VS.widget, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(VS.widgetBorder, lineWidth: 1))
+        .shadow(color: Color.black.opacity(0.45), radius: 14, y: 6)
+    }
+
+    // split in small pieces: long SwiftUI expressions are too slow for the compiler on the Intel runner
+    @ViewBuilder private var layoutVisibilityRows: some View {
+        layoutRow(id: "menuBar", icon: .layoutMenubar, title: "Menu Bar", on: settings.showMenuBar,
+                  keys: [], section: "Visibility") { settings.showMenuBar.toggle() }
+        layoutRow(id: "activityBar", icon: .layoutActivitybarLeft, title: "Activity Bar", on: settings.showActivityBar,
+                  keys: [], section: nil) { withAnimation(.easeInOut(duration: 0.15)) { settings.showActivityBar.toggle() } }
+        layoutRow(id: "primarySideBar", icon: .layoutSidebarLeft, title: "Primary Side Bar", on: showSidebar,
+                  keys: ["⌘", "B"], section: nil) { toggleSidebar() }
+        layoutRow(id: "secondarySideBar", icon: .layoutSidebarRight, title: "Secondary Side Bar", on: secondaryOpen,
+                  keys: ["⌥", "⌘", "B"], section: nil) { toggleSecondarySideBar() }
+        layoutRow(id: "panel", icon: .layoutPanel, title: "Panel", on: showPanel,
+                  keys: ["⌘", "J"], section: nil) { togglePanel(panelTab) }
+        layoutRow(id: "statusBar", icon: .layoutStatusbar, title: "Status Bar", on: settings.showStatusBar,
+                  keys: [], section: nil) { withAnimation(.easeInOut(duration: 0.15)) { settings.showStatusBar.toggle() } }
+    }
+
+    private var layoutSeparator: some View {
+        VS.border.frame(height: 1).padding(.vertical, 4).padding(.horizontal, 4)
+    }
+
+    private func layoutRow(id: String, icon: CI, title: String, on: Bool, keys: [String], section: String?,
+                           action: @escaping () -> Void) -> some View {
+        LayoutMenuRow(icon: icon, title: title, on: on, keys: keys, section: section, action: action)
+            .agentToggle("customizeLayout.\(id)", title, isOn: Binding(get: { on }, set: { _ in action() }))
+    }
+
+    // the AI panel under the robot / logo of the title bar
+    @ViewBuilder var aiMenuOverlay: some View {
+        if showAIMenu {
+            AIHubMenu(chat: chat, openChat: {
+                if !showChat { toggleChat() }
+            }, onClose: {
+                withAnimation(.easeOut(duration: 0.12)) { showAIMenu = false }
+            })
+            .transition(.opacity)
+            .agentWindow("aiPanel", "AI") { showAIMenu = false }
+        }
+    }
+
+    func closeLayoutMenu() {
+        withAnimation(.easeOut(duration: 0.12)) { showLayoutMenu = false }
+    }
+
+    // the secondary side bar: closes what is open there, or opens the Chat (like VS Code)
+    func toggleSecondarySideBar() {
+        if secondaryOpen {
+            withAnimation(.easeInOut(duration: 0.15)) {
+                showChat = false; showLocalAI = false; showPreview = false; showPDF = false
+            }
+        } else {
+            toggleChat()
+        }
+    }
+
+    // Reset Layout: everything shown, like a new install
+    func resetLayout() {
+        withAnimation(.easeInOut(duration: 0.15)) {
+            settings.showMenuBar = true
+            settings.showActivityBar = true
+            settings.showStatusBar = true
+            if zenSaved != nil { toggleZen() }
+            showSidebar = !narrow
+        }
+    }
+}
+
+// One row: the icon, the title with ✓ when it is shown, the keys, the name of the group on the right
+struct LayoutMenuRow: View {
+    let icon: CI
+    let title: String
+    let on: Bool
+    let keys: [String]
+    let section: String?
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Codicon(icon, size: 16)
+                Text(title).font(.system(size: 13)).foregroundStyle(VS.fg)
+                if on { Codicon(.check, size: 14) }
+                Spacer(minLength: 8)
+                keyChips
+                if let s = section {
+                    Text(s).font(.system(size: 12)).foregroundStyle(VS.descFg)
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 26)
+            .background(hover ? VS.listActiveSel.opacity(0.6) : Color.clear, in: RoundedRectangle(cornerRadius: 4))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+    }
+
+    private var keyChips: some View {
+        HStack(spacing: 3) {
+            ForEach(Array(keys.enumerated()), id: \.offset) { _, k in
+                Text(k)
+                    .font(.system(size: 11))
+                    .foregroundStyle(VS.fg)
+                    .frame(minWidth: 18, minHeight: 18)
+                    .padding(.horizontal, 2)
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 3))
+                    .overlay(RoundedRectangle(cornerRadius: 3).stroke(VS.widgetBorder, lineWidth: 1))
+            }
+        }
+    }
+}

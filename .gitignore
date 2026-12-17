@@ -1,0 +1,8 @@
+.DS_Store
+*.ipa
+idle-pro.swiftpm/build/
+idle-pro.swiftpm/.build/
+idle-pro.swiftpm/Payload/
+idle-pro.swiftpm/build.log
+.swiftpm/
+xcuserdata/
