@@ -570,7 +570,16 @@ enum ExtensionAPI {
           name: function () { return state.folder || ""; },
           // new (Promises)
           readFile: function (p) { return call("read", [String(p)]); },
-          listFiles: function () { return call("files", []); }
+          listFiles: function () { return call("files", []); },
+          exists: function (p) { return call("exists", [String(p)]); },
+          // they need "// @permission files.write"; deleteFile asks the user every time
+          writeFile: function (p, t) { return call("writeFile", [String(p), t == null ? "" : String(t)]); },
+          createFile: function (p, t) { return call("createFile", [String(p), t == null ? "" : String(t)]); },
+          rename: function (from, to) { return call("rename", [String(from), String(to)]); },
+          createFolder: function (p) { return call("createFolder", [String(p)]); },
+          deleteFile: function (p) { return call("deleteFile", [String(p)]); },
+          // f({created: [...], deleted: [...], changed: [...]}) — changed: files saved
+          onDidChangeFiles: on("files")
         },
 
         audio: {

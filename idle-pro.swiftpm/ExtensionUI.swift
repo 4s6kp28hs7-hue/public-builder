@@ -300,6 +300,7 @@ final class ExtWebPanel: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
     var allow: [String] = []
     weak var host: ExtensionHost?
     private var anchors: [String: AgentAnchorView] = [:]
+    private var values: [String: String] = [:]          // the text of the fields, also right after the AI writes
 
     init(id: String, ext: String, location: String, allow: [String], host: ExtensionHost) {
         self.id = id
@@ -427,12 +428,13 @@ final class ExtWebPanel: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
             let wv = webView
             info.action = { wv?.evaluateJavaScript("window.__idleAct && __idleAct(\(i), 'tap')") }
             if role == "field" || role == "menu" {
-                info.setText = { text in
+                values[id] = value ?? ""
+                info.setText = { [weak self] text in
+                    self?.values[id] = text
                     wv?.callAsyncJavaScript("window.__idleAct && __idleAct(i, 'set', text)", arguments: ["i": i, "text": text],
                                             in: nil, in: .page, completionHandler: nil)
                 }
-                let v = value ?? ""
-                info.getText = { v }
+                info.getText = { [weak self] in self?.values[id] ?? "" }
                 info.submit = { wv?.evaluateJavaScript("window.__idleAct && __idleAct(\(i), 'submit')") }
             }
             let frame = CGRect(x: x, y: y, width: w, height: h)
@@ -449,6 +451,7 @@ final class ExtWebPanel: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         for (k, a) in anchors where !seen.contains(k) {
             a.removeFromSuperview()
             anchors[k] = nil
+            values[k] = nil
         }
     }
 

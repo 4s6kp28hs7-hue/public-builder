@@ -147,6 +147,11 @@ final class ExtQuickPick: Identifiable {
     }
 }
 
+// an answer that makes the Promise of the extension fail (with this message)
+struct ExtFail {
+    let message: String
+}
+
 struct ExtError: Identifiable, Equatable {
     let id = UUID()
     let ext: String
@@ -290,6 +295,8 @@ final class ExtensionHost: ObservableObject {
         for m in installedIDs.compactMap({ ExtensionGallery.byID[$0] }) where !disabled.contains(m.id) { activate(m) }
         prepareFilesFolders()
         localKey = currentLocalKey()
+        lastNames = nil
+        filesChanged()
         loadLocal { [weak self] found in
             guard let self = self else { return }
             self.local = found
@@ -297,9 +304,24 @@ final class ExtensionHost: ObservableObject {
         }
     }
 
+    // idle.workspace.onDidChangeFiles: files created and deleted (by the user, the AI, Python or an extension)
+    private var lastNames: Set<String>?
+    private var lastRoot = ""
+
+    private func filesChanged() {
+        guard let ws = ws else { return }
+        let now = Set(ws.names + ws.documents)
+        defer { lastNames = now; lastRoot = ws.rootPath }
+        guard let before = lastNames, lastRoot == ws.rootPath else { return }
+        let created = now.subtracting(before).sorted(), deleted = before.subtracting(now).sorted()
+        guard !created.isEmpty || !deleted.isEmpty else { return }
+        emit("files", ["created": Array(created.prefix(500)), "deleted": Array(deleted.prefix(500)), "changed": [String]()], full: true)
+    }
+
     // another folder, or extensions/*.js added or removed: only the extensions of the folder start again
     private var localKey = ""
     func folderChanged() {
+        filesChanged()
         guard ws != nil, LaunchOptions.current.extensions else { return }
         let key = currentLocalKey()
         guard key != localKey else { return }
@@ -447,6 +469,10 @@ final class ExtensionHost: ObservableObject {
         }
     }
 
+    static func needWrite(_ m: String) -> ExtFail {
+        ExtFail(message: "idle.workspace.\(m) needs “// @permission files.write” in the header of the extension (and the permission on in its page).")
+    }
+
     // ids of views, buttons and menu items: letters, digits, . _ - (they end up in the ids of the computer use)
     static func validID(_ id: String) -> Bool {
         !id.isEmpty && id.count <= 80 && id.allSatisfy { $0.isLetter || $0.isNumber || $0 == "." || $0 == "_" || $0 == "-" }
@@ -569,11 +595,27 @@ final class ExtensionHost: ObservableObject {
     static let later = NSObject()
 
     @MainActor private func receivedLater(_ ext: String, _ kind: String, _ body: [String: Any]) async -> Any? {
-        guard kind == "call", running[ext] != nil, (body["m"] as? String) == "read" else { return nil }
+        guard kind == "call", running[ext] != nil else { return nil }
         let a = body["a"] as? [Any] ?? []
         let raw = a.first as? String ?? ""
         guard let p = ExtensionHost.insideFolder(raw), !p.isEmpty else { return "" }
-        return await readFile(p)
+        switch body["m"] as? String {
+        case "read":
+            return await readFile(p)
+        case "deleteFile":
+            // always the user's yes (an alert in the app, or a notification with Allow / Don't Allow)
+            let ok = await AgentConfirm.ask("\(name(ext)) wants to delete \(p)",
+                                            "The extension \(name(ext)) asks to delete \(Workspace.displayName(p)). It goes to the Trash of Idle Pro.")
+            guard ok else { return ExtFail(message: "The user didn't allow deleting \(p).") }
+            guard running[ext] != nil, let ws = ws, ws.names.contains(p) || ws.folders.contains(p) else {
+                return ExtFail(message: "There is no file \(p).")
+            }
+            if ws.folders.contains(p) { ws.deleteFolder(p) } else { ws.delete(p) }
+            log?("[\(name(ext))] deleted \(p) (the user allowed it)", .out)
+            return true
+        default:
+            return nil
+        }
     }
 
     private func received(_ ext: String, _ kind: String, _ body: [String: Any]) -> Any? {
@@ -812,6 +854,51 @@ final class ExtensionHost: ObservableObject {
             }
             if let t = ws?.cachedText(p) { return t }
             return ExtensionHost.later
+        case "exists":
+            guard let p = ExtensionHost.insideFolder(s(0)), let ws = ws else { return false }
+            return ws.names.contains(p) || ws.folders.contains(p) || ws.documents.contains(p)
+        case "writeFile", "createFile":
+            guard has(ext, "files.write") else { return ExtensionHost.needWrite(m) }
+            guard let p = ExtensionHost.insideFolder(s(0)), !p.isEmpty, let ws = ws else {
+                return ExtFail(message: "\(s(0)) is outside the open folder.")
+            }
+            guard Workspace.isText(p) else { return ExtFail(message: "Only text files can be written (.py, .txt, .md, .json…).") }
+            if m == "createFile" && (ws.names.contains(p) || ws.documents.contains(p)) {
+                return ExtFail(message: "\(p) already exists.")
+            }
+            let text = s(1)
+            guard text.utf8.count <= 10_000_000 else { return ExtFail(message: "The text is too big (more than 10 MB).") }
+            ws.agentWrite(p, text)
+            return true
+        case "rename":
+            guard has(ext, "files.write") else { return ExtensionHost.needWrite(m) }
+            guard let from = ExtensionHost.insideFolder(s(0)), let to = ExtensionHost.insideFolder(s(1)),
+                  !from.isEmpty, !to.isEmpty, let ws = ws else {
+                return ExtFail(message: "Both paths must be inside the open folder.")
+            }
+            guard ws.names.contains(from) || ws.documents.contains(from) else { return ExtFail(message: "There is no file \(from).") }
+            guard !ws.names.contains(to), !ws.documents.contains(to) else { return ExtFail(message: "\(to) already exists.") }
+            let folder = Workspace.parent(to)
+            if !folder.isEmpty && !ws.folders.contains(folder) { return ExtFail(message: "There is no folder \(folder).") }
+            if folder != Workspace.parent(from) { ws.move(from, to: folder) }
+            let moved = Workspace.join(folder, Workspace.displayName(from))
+            if Workspace.displayName(to) != Workspace.displayName(from) { ws.rename(moved, to: Workspace.displayName(to)) }
+            if ws.names.contains(to) || ws.documents.contains(to) { return true }
+            return ExtFail(message: "Couldn't rename \(from).")
+        case "createFolder":
+            guard has(ext, "files.write") else { return ExtensionHost.needWrite(m) }
+            guard let p = ExtensionHost.insideFolder(s(0)), !p.isEmpty, let ws = ws else {
+                return ExtFail(message: "\(s(0)) is outside the open folder.")
+            }
+            if ws.folders.contains(p) { return true }
+            ws.newFolder(named: Workspace.displayName(p), in: Workspace.parent(p))
+            return true
+        case "deleteFile":
+            guard has(ext, "files.write") else { return ExtensionHost.needWrite(m) }
+            guard let p = ExtensionHost.insideFolder(s(0)), !p.isEmpty else {
+                return ExtFail(message: "\(s(0)) is outside the open folder.")
+            }
+            return ExtensionHost.later
         case "hasFile":
             return mediaURL(s(0), ext: name(ext)) != nil
         case "misspelled":
@@ -962,6 +1049,7 @@ final class ExtensionHost: ObservableObject {
         let files = n.userInfo?["files"] as? [String] ?? []
         DispatchQueue.main.async { [weak self] in
             for f in files { self?.emit("save", f, full: true) }
+            if !files.isEmpty { self?.emit("files", ["created": [String](), "deleted": [String](), "changed": files]) }
         }
     }
 
@@ -1294,7 +1382,9 @@ enum ExtensionGallery {
     // Editor: getText() / setText(t) / insertText(t) / getSelection() / getCursorLine() / getFileName() / getLanguage(),
     //   replaceSelection(t), goToLine(n), open(path, line), setDecorations(file, [{line, text, color}]);
     //   with Promises: await idle.editor.text(), selection(), cursorLine().
-    // Workspace (only the open folder): files(), read(path), name(); await idle.workspace.readFile(path), listFiles().
+    // Workspace (only the open folder): files(), read(path), name(); await idle.workspace.readFile(path), listFiles(), exists(path);
+    //   with // @permission files.write: await writeFile(path, text), createFile(path, text), rename(from, to), createFolder(path),
+    //   deleteFile(path) (the user confirms every time); idle.workspace.onDidChangeFiles(f({created, deleted, changed})).
     // Window: showInformationMessage(m), await showQuickPick(items, {placeHolder}), await showInputBox({prompt, value}),
     //   setStatusBarItem(id, text, tooltip, command) / removeStatusBarItem(id), confetti(), effect("confetti" | "fireworks" | "shake" | "sparks"),
     //   showPet("dog" | "cat" | "fox" | "duck" | an emoji, "Name") / petSay(text) / petJump() / petReact(mood) / hidePet().

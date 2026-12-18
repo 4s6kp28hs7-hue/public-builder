@@ -137,6 +137,7 @@ final class ExtensionEngine: NSObject {
         let body: [String: Any] = ["m": m, "a": o["a"] ?? []]
         var v = onMessage?(ext, "call", body)
         if ExtensionEngine.isLater(v) { v = await onMessageLater?(ext, "call", body) }
+        if let f = v as? ExtFail { return answer(["e": f.message]) }
         return answer(["v": ExtensionEngine.json(v)])
     }
 
@@ -232,8 +233,10 @@ private final class ReplyHandler: NSObject, WKScriptMessageHandlerWithReply {
         if ExtensionEngine.isLater(v) {
             Task { @MainActor [weak engine] in
                 let r = await engine?.receivedLater(body)
-                replyHandler(ExtensionEngine.json(r), nil)
+                if let f = r as? ExtFail { replyHandler(nil, f.message) } else { replyHandler(ExtensionEngine.json(r), nil) }
             }
+        } else if let f = v as? ExtFail {
+            replyHandler(nil, f.message)
         } else {
             replyHandler(ExtensionEngine.json(v), nil)
         }
