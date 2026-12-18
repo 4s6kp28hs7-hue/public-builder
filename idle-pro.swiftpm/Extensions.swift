@@ -1367,7 +1367,7 @@ final class ExtensionHost: ObservableObject {
         }
     }
 
-    private func notify(_ s: String) { ws?.notice = s }
+    func notify(_ s: String) { ws?.notice = s }
 }
 
 // MARK: - The Marketplace (extensions included in the app)
