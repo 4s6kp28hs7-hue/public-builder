@@ -15,6 +15,8 @@ enum ExtensionDocs {
         ("window", "idle.window: messages, quick pick, input, status bar, effects", window),
         ("views", "Views, buttons, menus, OUTPUT channels", views),
         ("languages", "idle.languages: problems, Quick Fix, completion, hover, formatter", languages),
+        ("overlays", "Overlays over the app (celebrations, indicators, animations)", overlays),
+        ("secrets", "idle.secrets: API keys and tokens in the Keychain", secrets),
         ("other", "Commands, settings, storage, timers, audio, pet", other),
         ("network", "fetch and the network permission", network),
         ("testing", "Writing, reloading and testing an extension (for the AI)", testing),
@@ -94,6 +96,13 @@ enum ExtensionDocs {
         idle.config.onDidChange(f())            the user changed a // @setting of this extension
         idle.focus.onDidChange(f(name))         the Focus mode changed
         idle.onDidTapPet(f())                   the pet was tapped
+        idle.onDidOpenFile(f(file))             a tab of a file opened
+        idle.onDidCloseFile(f(file))            a tab of a file closed
+        idle.onDidChangeSelection(f({file, line, col, selectedLength}))   cursor or selection moved (at most every 0.15 s)
+        idle.onDidRunStart(f({file}))           a program started (Run, debugger…); onDidRunFinish tells how it ended
+        idle.onDidChangeTheme(f({name, kind: "dark" | "light", colors}))  the theme of the app changed
+        idle.onDidChangeWorkspace(f(folderName))  another folder was opened (extensions of the new folder restart anyway)
+        view.onDidDispose(f())                  a web panel or an overlay was closed (overlays: also when its time ends)
     Example:
         idle.onDidSave(async file => { if (file.endsWith(".py")) check(file, await idle.workspace.readFile(file)); });
     """
@@ -127,6 +136,12 @@ enum ExtensionDocs {
         await idle.workspace.rename(from, to)      also into another existing folder
         await idle.workspace.createFolder(p)
         await idle.workspace.deleteFile(p)         ALWAYS asks the user (alert or notification); goes to Idle Pro's Trash
+                                                   (a folder too; deleteFolder(p) and delete(p) are the same call)
+        await idle.workspace.copy(from, to)        a file (text or binary, max 25 MB); fails if `to` exists
+        await idle.workspace.writeBinary(p, base64)   an image, a zip… (max 10 MB); not for a text file open in the editor
+    For everyone:
+        await idle.workspace.stat(p)     → {type: "file" | "folder", size (bytes), modified (ms), text: bool, open: bool}
+        await idle.workspace.readBinary(p) → base64 of the bytes (max 10 MB): e.g. `data:image/png;base64,` + it in a page
     Watch: idle.workspace.onDidChangeFiles(f({created, deleted, changed})).
     Example:
         const py = (await idle.workspace.listFiles()).filter(f => f.endsWith(".py"));
@@ -140,6 +155,9 @@ enum ExtensionDocs {
         idle.window.setStatusBarItem(id, text, tooltip, command)  → Disposable   (command: tapping it runs that command)
         idle.window.removeStatusBarItem(id)
         idle.window.confetti(); idle.window.effect("confetti" | "fireworks" | "shake" | "sparks")
+        await idle.window.activeTheme()  → {name, kind: "dark" | "light", colors: {editor, foreground, accent, sideBar,
+                                             panel, border, error, warning}}  (as "#RRGGBB")
+        idle.window.createOverlay({…})   an HTML overlay over the app: see the topic overlays
     The quick pick and the input box are shown to the user: the AI answers them with computer use
     (palette.item:<label>, or type_text in the input box).
     """
@@ -173,7 +191,14 @@ enum ExtensionDocs {
         tree.onDidSelect(itemId => { … });        // the id of the tapped item; the item's command also gets it as argument
     Ids: extTree:<view>:<item id>.
 
-    Where to tap a view: activity.ext:<view id> (side bar) or panel.tab:ext:<view id> (panel).
+    In the editor area (a tab, like Settings or the browser: dashboards, generators, previews):
+        const panel = idle.window.createWebviewPanel("myext.dash", { title: "Dashboard", icon: "chart.bar", html: "…" });
+        (= createWebviewView with location: "editor"; createTreeView accepts location "editor" too.)
+        It opens as a tab at once; the user can close the tab: panel.reveal() opens it again, panel.dispose() removes it.
+        Create it inside a command (not in activate), or it opens every time the extension starts.
+
+    Where to tap a view: activity.ext:<view id> (side bar), panel.tab:ext:<view id> (panel), editor.tab:ext:<view id>
+    (editor tab).
 
     Buttons:
         idle.window.addButton({ id: "check", location: "editor" | "view:<view id>", icon: "checkmark", tooltip: "Check",
@@ -186,6 +211,52 @@ enum ExtensionDocs {
         const out = idle.window.createOutputChannel("My Ext");
         out.appendLine("text"); out.append("text"); out.clear(); out.show(); out.dispose();
         The AI reads it with extensions output name "My Ext".
+    """
+
+    static let overlays = """
+    A web page drawn over the whole app (or part of it), for a few seconds: celebrations, "recording" indicators,
+    animations. It never blocks the app: taps go through it, unless it's interactive.
+        const o = idle.window.createOverlay({
+          id: "party",                 // optional; the same id replaces the overlay that's there
+          html: `<style>…</style><div class="disco"></div><script>…</script>`,
+          area: "window" | "editor" | "center" | "top" | "bottom",   // editor = right of the side bar; center: width/height
+          width: 360, height: 240,     // center (and the height of top / bottom); defaults 360×240, 120
+          duration: 4000,              // ms; default 4000; 0 = until o.dispose() (10 minutes at most)
+          opacity: 1,                  // 0…1, of the whole overlay
+          interactive: false           // true: taps reach the page and a close button (×) is added
+        });
+        o.setHtml(h); await o.postMessage(m); o.onDidReceiveMessage(f); o.onDidDispose(f); o.dispose();
+    The page: transparent background (paint only what you need), the theme's CSS variables, the same rules (CSP) as
+    the web panels; CSS animations and requestAnimationFrame work. It fades in and out.
+    Limits: 3 overlays per extension and 6 in all at the same time. The user can close them all with
+    "Extensions: Close All Overlays" in the Command Palette. Respect a // @setting to turn the effect off.
+    Computer use: an interactive overlay has extOverlay:<overlay id>.close and its controls extWeb:<overlay id>:<key>;
+    o.id is "overlay.<extension id>.<id>". app_screenshot shows it.
+    Example (a celebration when a Python program ends well):
+        idle.onDidRunFinish(r => {
+          if (!r.success || idle.config.get("enabled") === "false") return;
+          idle.window.createOverlay({ area: "window", duration: Number(idle.config.get("duration")) || 3000,
+            html: `<style>body{animation:c 0.5s infinite alternate}@keyframes c{from{background:rgba(255,0,180,.25)}
+                   to{background:rgba(0,200,255,.25)}}</style>` });
+        });
+    """
+
+    static let secrets = """
+    For API keys and tokens: kept in the iPad's Keychain, one space per extension (another extension can't read
+    them), never written in the code, in storage or in the logs. Uninstalling the extension deletes them; the user sees
+    their names (not the values) on the extension's page and can delete them.
+        await idle.secrets.get("token")       → the value, or undefined
+        await idle.secrets.set("token", v)    (max 16 KB)
+        await idle.secrets.delete("token")
+        await idle.secrets.keys()             → ["token", …]
+        await idle.secrets.ask("token", "GitHub token for My Ext")   → asks the USER in a secure field (the AI can't
+                                               type in it) and saves it; undefined if dismissed
+    Keys: letters, digits, . _ - (max 100). Typical:
+        let key = await idle.secrets.get("apiKey");
+        if (!key) key = await idle.secrets.ask("apiKey", "API key of example.com");
+        if (key) { const r = await fetch("https://api.example.com/v1/data", { headers: { Authorization: "Bearer " + key } }); }
+    The AI never reads, writes or asks the user to paste a secret in the chat: it adds the ask() call and tells the
+    user to type the key in the field.
     """
 
     static let languages = """
@@ -276,6 +347,12 @@ enum ExtensionDocs {
       onDidChangeActiveEditor(f: (file: string) => void): Disposable;
       onDidRunFinish(f: (run: { file: string; success: boolean; error: string; line: number }) => void): Disposable;
       onDidTapPet(f: () => void): Disposable;
+      onDidOpenFile(f: (file: string) => void): Disposable;
+      onDidCloseFile(f: (file: string) => void): Disposable;
+      onDidChangeSelection(f: (s: { file: string; line: number; col: number; selectedLength: number }) => void): Disposable;
+      onDidRunStart(f: (run: { file: string }) => void): Disposable;
+      onDidChangeTheme(f: (t: Theme) => void): Disposable;
+      onDidChangeWorkspace(f: (folderName: string) => void): Disposable;
       editor: {
         getFileName(): string; getLanguage(): string;
         text(): Promise<string>; selection(): Promise<string>; cursorLine(): Promise<number>;
@@ -292,7 +369,12 @@ enum ExtensionDocs {
         createFile(path: string, text: string): Promise<void>;
         rename(from: string, to: string): Promise<void>;
         createFolder(path: string): Promise<void>;
-        deleteFile(path: string): Promise<void>;                  // the user confirms
+        deleteFile(path: string): Promise<void>;                  // the user confirms (also folders)
+        deleteFolder(path: string): Promise<void>; delete(path: string): Promise<void>;
+        copy(from: string, to: string): Promise<void>;
+        writeBinary(path: string, base64: string): Promise<void>;
+        stat(path: string): Promise<{ type: "file" | "folder"; size: number; modified: number; text: boolean; open: boolean }>;
+        readBinary(path: string): Promise<string>;               // base64
         onDidChangeFiles(f: (e: { created: string[]; deleted: string[]; changed: string[] }) => void): Disposable;
       };
       window: {
@@ -303,8 +385,12 @@ enum ExtensionDocs {
         setStatusBarItem(id: string, text: string, tooltip?: string, command?: string): Disposable;
         removeStatusBarItem(id: string): void;
         confetti(): void; effect(name: "confetti" | "fireworks" | "shake" | "sparks"): void;
-        createWebviewView(id: string, opts: { title?: string; location?: "sidebar" | "panel"; icon?: string; html?: string }): WebviewView;
-        createTreeView(id: string, opts: { title?: string; location?: "sidebar" | "panel"; icon?: string; items?: TreeItem[] }): TreeView;
+        createWebviewView(id: string, opts: { title?: string; location?: "sidebar" | "panel" | "editor"; icon?: string; html?: string }): WebviewView;
+        createWebviewPanel(id: string, opts: { title?: string; icon?: string; html?: string }): WebviewView;   // editor tab
+        createTreeView(id: string, opts: { title?: string; location?: "sidebar" | "panel" | "editor"; icon?: string; items?: TreeItem[] }): TreeView;
+        createOverlay(opts: { id?: string; html?: string; area?: "window" | "editor" | "center" | "top" | "bottom";
+                              width?: number; height?: number; duration?: number; opacity?: number; interactive?: boolean }): Overlay;
+        activeTheme(): Promise<Theme>;
         addButton(b: { id: string; location?: "editor" | string; icon?: string; tooltip?: string; command: string; language?: string }): Disposable;
         createOutputChannel(name: string): OutputChannel;
         showPet(kind: string, name?: string): void; petSay(t: string): void; petJump(): void; petReact(mood: string): void; hidePet(): void;
@@ -326,6 +412,9 @@ enum ExtensionDocs {
       };
       config: { get(key: string): string; onDidChange(f: () => void): Disposable };
       storage: { get(key: string): string; set(key: string, value: string): void };
+      secrets: { get(key: string): Promise<string | undefined>; set(key: string, value: string): Promise<void>;
+                 delete(key: string): Promise<void>; keys(): Promise<string[]>;
+                 ask(key: string, prompt?: string): Promise<string | undefined> };
       focus: { name(): string; onDidChange(f: (name: string) => void): Disposable };
       text: { misspelledAsync(text: string, lang?: string): Promise<string[]> };
       audio: { play(name: string): void; playFile(path: string): void; speak(text: string, lang?: string): void };
@@ -335,7 +424,14 @@ enum ExtensionDocs {
     interface WebviewView extends Disposable {
       id: string; html: string; webview: WebviewView; setHtml(html: string): void;
       postMessage(m: any): Promise<void>; onDidReceiveMessage(f: (m: any) => void): Disposable; reveal(): void;
+      onDidDispose(f: () => void): Disposable;
     }
+    interface Overlay extends Disposable {
+      id: string; setHtml(html: string): void; postMessage(m: any): Promise<void>;
+      onDidReceiveMessage(f: (m: any) => void): Disposable; onDidDispose(f: () => void): Disposable;
+    }
+    interface Theme { name: string; kind: "dark" | "light"; colors: { editor: string; foreground: string; accent: string;
+                      sideBar: string; panel: string; border: string; error: string; warning: string } }
     interface TreeItem { id?: string; label: string; description?: string; icon?: string; tooltip?: string;
                          command?: string; collapsed?: boolean; children?: TreeItem[] }
     interface TreeView extends Disposable { id: string; setItems(items: TreeItem[]): void;

@@ -16,7 +16,7 @@ struct ExtView: Identifiable, Equatable {
     let ext: String
     var kind: String          // "web" or "tree"
     var title: String
-    var location: String      // "sidebar" or "panel"
+    var location: String      // "sidebar", "panel" or "editor" (a tab of the editor area)
     var icon: String          // an SF Symbol
 }
 
@@ -372,7 +372,7 @@ final class ExtWebPanel: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         let net = sources.isEmpty ? "'none'" : sources.joined(separator: " ")
         let csp = "default-src 'none'; style-src 'unsafe-inline' data:; script-src 'unsafe-inline' 'unsafe-eval'; " +
                   "img-src data: blob: \(sources.joined(separator: " ")); font-src data:; media-src data: blob: \(sources.joined(separator: " ")); connect-src \(net)"
-        let bg = location == "panel" ? VS.panel : VS.sideBar
+        let bg = location == "panel" ? VS.panel : location == "editor" ? VS.editor : VS.sideBar
         func hex(_ c: Color) -> String {
             var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
             UIColor(c).getRed(&r, green: &g, blue: &b, alpha: &a)
@@ -399,7 +399,7 @@ final class ExtWebPanel: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         input:focus,textarea:focus,select:focus{outline:1px solid var(--idle-accent);outline-offset:-1px}
         a{color:#3794FF}
         code,pre{font-family:var(--idle-mono)}
-        """
+        """ + (location == "overlay" ? "html,body{background:transparent!important;overflow:hidden}body{padding:0}" : "")
         return """
         <!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="\(csp)">\
         <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">\

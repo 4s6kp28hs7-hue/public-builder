@@ -295,6 +295,7 @@ struct ExtensionDetailsOverlay: View {
                         .padding(.horizontal, 20).padding(.bottom, 10)
                         VS.border.frame(height: 1)
                     }
+                    if !host.secretKeys(m.id).isEmpty { secretsSection(m) }
                     if let errs = host.errors[m.id], !errs.isEmpty {
                         HStack {
                             Text("PROBLEMS (\(errs.count))")
@@ -518,8 +519,7 @@ struct ExtInputOverlay: View {
         ZStack(alignment: .top) {
             Color.black.opacity(0.001).ignoresSafeArea().contentShape(Rectangle()).onTapGesture { finish(nil) }
             VStack(alignment: .leading, spacing: 4) {
-                TextField("", text: $text, prompt: Text(input.prompt).foregroundStyle(Color(hex: 0x989898)))
-                    .agentField("extInput.text", input.prompt, text: $text, submit: { finish(text) }, focus: { focused = true })
+                field
                     .font(.system(size: 13)).foregroundStyle(VS.fg)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .focused($focused)
@@ -527,7 +527,8 @@ struct ExtInputOverlay: View {
                     .background(VS.input)
                     .overlay(RoundedRectangle(cornerRadius: 2).stroke(VS.accent, lineWidth: 1))
                     .onSubmit { finish(text) }
-                Text(input.prompt + " (Press 'Enter' to confirm or 'Escape' to cancel)")
+                Text(input.prompt + (input.secret ? " — kept in the Keychain, only for this extension." : "")
+                     + " (Press 'Enter' to confirm or 'Escape' to cancel)")
                     .font(.system(size: 12)).foregroundStyle(VS.descFg)
             }
             .padding(6)
@@ -543,6 +544,16 @@ struct ExtInputOverlay: View {
         }
         .background {
             Button("") { finish(nil) }.keyboardShortcut(.cancelAction).opacity(0).allowsHitTesting(false)
+        }
+    }
+
+    // a secret (idle.secrets.ask) is typed only by the user: no anchor for the computer use
+    @ViewBuilder private var field: some View {
+        if input.secret {
+            SecureField("", text: $text, prompt: Text(input.prompt).foregroundStyle(Color(hex: 0x989898)))   // agent: skip secret typed only by the user
+        } else {
+            TextField("", text: $text, prompt: Text(input.prompt).foregroundStyle(Color(hex: 0x989898)))
+                .agentField("extInput.text", input.prompt, text: $text, submit: { finish(text) }, focus: { focused = true })
         }
     }
 
@@ -750,5 +761,29 @@ struct ConfettiOverlay: View {
             pieces = []
             fallen = false
         }
+    }
+}
+
+
+// the secrets of an extension (idle.secrets): only their names; the values stay in the Keychain
+extension ExtensionDetailsOverlay {
+    func secretsSection(_ m: ExtensionManifest) -> some View {
+        let keys = host.secretKeys(m.id)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("SECRETS (\(keys.count))")
+                    .font(.system(size: 11)).foregroundStyle(VS.descFg)
+                Spacer()
+                ActionButton(icon: .trash, help: "Delete the secrets of this extension",
+                             agentID: "extension.deleteSecrets", sensitive: true) { host.deleteSecrets(m.id) }
+            }
+            .padding(.top, 8).padding(.bottom, 2)
+            Text(keys.joined(separator: ", ") + " — kept in the Keychain, readable only by this extension.")
+                .font(.system(size: 12)).foregroundStyle(VS.fg)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, 8)
+        }
+        .padding(.horizontal, 20)
+        .overlay(alignment: .bottom) { VS.border.frame(height: 1) }
     }
 }

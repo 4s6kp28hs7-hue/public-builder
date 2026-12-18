@@ -165,7 +165,7 @@ extension ContentView {
         EditorTab(title: s == .browser ? (BrowserStore.shared.active?.displayTitle ?? s.title) : s.title,
                   active: activeSpecial(of: i) == s, hasError: false,
                   groupFocused: focused,
-                  icon: { Codicon(s.icon, size: 16, color: VS.fg) },
+                  icon: { specialIcon(s) },
                   onSelect: {
                       focusGroup(i)
                       activeSpecial = s
@@ -177,6 +177,27 @@ extension ContentView {
             .id(s.rawValue)
             .onDrag { EditorTabDrag.provider(group: i, name: "special:" + s.rawValue) }
             .vsContextMenu(agent: "editor.tab:" + s.rawValue) { specialTabMenu(s, group: i) }
+    }
+
+    // the icon of a special tab: a codicon, or the SF Symbol of an extension's view
+    private func specialIcon(_ s: SpecialTab) -> AnyView {
+        if case .ext(let id) = s {
+            return AnyView(ExtSymbol(name: extensions.views.first { $0.id == id }?.icon ?? "", size: 16))
+        }
+        return AnyView(Codicon(s.icon, size: 16, color: VS.fg))
+    }
+
+    // a view of an extension in the editor area (createWebviewPanel / location "editor")
+    private func extEditorView(_ id: String) -> some View {
+        Group {
+            if let v = extensions.views.first(where: { $0.id == id && $0.location == "editor" }) {
+                ExtViewContent(view: v, host: extensions)
+            } else {
+                Text("The extension of this view isn't running.").font(.system(size: 13)).foregroundStyle(VS.descFg)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .background(VS.editor)
     }
 
     private func specialTabMenu(_ s: SpecialTab, group i: Int) -> [VSMenuItem] {
@@ -468,6 +489,8 @@ extension ContentView {
                     chat.attach("Browser page", text)
                     if !showChat { toggleChat() }
                 })
+            case .ext(let id):
+                AnyView(extEditorView(id))
             }
         } else if let name = name, !Workspace.isText(name) {
             // images, audio, archives, binaries, unknown extensions (FileViewer.swift)

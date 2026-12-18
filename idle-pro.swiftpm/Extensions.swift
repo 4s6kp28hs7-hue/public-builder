@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import AudioToolbox
 import AVFoundation
 
@@ -129,10 +130,12 @@ final class ExtInput: Identifiable {
     let id = UUID()
     let prompt: String
     let value: String
+    let secret: Bool          // idle.secrets.ask: a key or a token, typed only by the user (never by the AI)
     let onDone: (String?) -> Void
-    init(prompt: String, value: String, onDone: @escaping (String?) -> Void) {
+    init(prompt: String, value: String, secret: Bool = false, onDone: @escaping (String?) -> Void) {
         self.prompt = prompt
         self.value = value
+        self.secret = secret
         self.onDone = onDone
     }
 }
@@ -207,7 +210,7 @@ final class ExtensionHost: ObservableObject {
     private(set) var revealTarget = ""             // "sidebar", "panel" or "output"
     @Published private var toggledTree: Set<String> = []
     @Published private(set) var treeSelection: [String: String] = [:]
-    private var webPanels: [String: ExtWebPanel] = [:]
+    var webPanels: [String: ExtWebPanel] = [:]
     // idle.languages (ExtensionLanguages.swift)
     var providerList: [ExtProvider] = []
     var provideCounter = 0
@@ -217,14 +220,23 @@ final class ExtensionHost: ObservableObject {
     private var decorations: [String: [String: [Int: InlineNote]]] = [:]   // extension → file → line → note
     private var petBubbleWork: DispatchWorkItem?
 
-    weak var ws: Workspace?
-    weak var editor: EditorController?
+    weak var ws: Workspace? { didSet { watchWorkspace() } }
+    weak var editor: EditorController? { didSet { watchEditor() } }
+    // phase 5.1 (ExtensionMore.swift): overlays, events of the editor and of the app
+    @Published var overlays: [ExtOverlay] = []
+    var overlayWork: [String: DispatchWorkItem] = [:]
+    var openSnapshot: [String] = []
+    var editorSubs: [AnyCancellable] = []
+    var workspaceSubs: [AnyCancellable] = []
+    var appSubs: [AnyCancellable] = []
+    var selectionWork: DispatchWorkItem?
     var log: ((String, OutLine.Kind) -> Void)?
     var openFile: ((String, Int?) -> Void)?
+    weak var py: PythonRunner? { didSet { watchPython() } }
 
     let engine = ExtensionEngine()
-    private var running: [String: RunInfo] = [:]                       // extension → its worker
-    private var subscribers: [String: Set<String>] = [:]               // event → extensions
+    private(set) var running: [String: RunInfo] = [:]                       // extension → its worker
+    private(set) var subscribers: [String: Set<String>] = [:]               // event → extensions
     private var commandOwner: [String: String] = [:]                   // command → extension
     private var changeWork: DispatchWorkItem?
     private var petOwner = ""
@@ -257,6 +269,7 @@ final class ExtensionHost: ObservableObject {
         engine.onMessage = { [weak self] ext, kind, body in self?.received(ext, kind, body) }
         engine.onMessageLater = { [weak self] ext, kind, body in await self?.receivedLater(ext, kind, body) }
         engine.onRestart = { [weak self] in self?.restartAfterCrash() }
+        watchApp()
     }
 
     // MARK: Install, enable, reload
@@ -289,6 +302,7 @@ final class ExtensionHost: ObservableObject {
 
     func uninstall(_ id: String) {
         deactivate(id)
+        deleteSecrets(id)          // uninstalling removes its data too
         installedIDs.removeAll { $0 == id }
         UserDefaults.standard.set(installedIDs, forKey: installedKey)
     }
@@ -561,7 +575,7 @@ final class ExtensionHost: ObservableObject {
         if isRunning(id), let m = manifest(id) { activate(m) }
     }
 
-    private func allowedDomains(_ m: ExtensionManifest) -> [String] {
+    func allowedDomains(_ m: ExtensionManifest) -> [String] {
         granted(m).compactMap { $0.hasPrefix("network:") ? String($0.dropFirst(8)) : nil }
     }
 
@@ -685,11 +699,12 @@ final class ExtensionHost: ObservableObject {
         if buttons.contains(where: { $0.ext == id }) { buttons.removeAll { $0.ext == id } }
         if menuEntries.contains(where: { $0.ext == id }) { menuEntries.removeAll { $0.ext == id } }
         cleanUpLanguages(id)
+        cleanUpMore(id)
     }
 
-    private func name(_ id: String) -> String { running[id]?.name ?? manifest(id)?.name ?? id }
+    func name(_ id: String) -> String { running[id]?.name ?? manifest(id)?.name ?? id }
 
-    private func addError(_ ext: String, _ text: String, line: Int, stack: String = "") {
+    func addError(_ ext: String, _ text: String, line: Int, stack: String = "") {
         var list = errors[ext] ?? []
         list.append(ExtError(ext: ext, time: Date(), text: text, line: line, stack: stack))
         if list.count > 30 { list.removeFirst(list.count - 30) }
@@ -708,6 +723,7 @@ final class ExtensionHost: ObservableObject {
     @MainActor private func receivedLater(_ ext: String, _ kind: String, _ body: [String: Any]) async -> Any? {
         guard kind == "call", running[ext] != nil else { return nil }
         let a = body["a"] as? [Any] ?? []
+        if let r = await moreLater(ext, body["m"] as? String ?? "", a) { return r }
         let raw = a.first as? String ?? ""
         guard let p = ExtensionHost.insideFolder(raw), !p.isEmpty else { return "" }
         switch body["m"] as? String {
@@ -795,7 +811,7 @@ final class ExtensionHost: ObservableObject {
                 return nil
             }
             let kind = s(1) == "tree" ? "tree" : "web"
-            let location = s(3) == "panel" ? "panel" : "sidebar"
+            let location = s(3) == "panel" ? "panel" : s(3) == "editor" ? "editor" : "sidebar"
             let v = ExtView(id: id, ext: ext, kind: kind, title: String((s(2).isEmpty ? id : s(2)).prefix(60)),
                             location: location, icon: s(4))
             if let i = views.firstIndex(where: { $0.id == id }) {
@@ -806,13 +822,15 @@ final class ExtensionHost: ObservableObject {
             if kind == "web" && webPanels[id] == nil, let m = manifest(ext) {
                 webPanels[id] = ExtWebPanel(id: id, ext: ext, location: location, allow: allowedDomains(m), host: self)
             }
+            // a view in the editor area opens as a tab at once (like VS Code's createWebviewPanel)
+            if location == "editor" { reveal(view: id) }
         case "disposeView":
             if views.contains(where: { $0.id == s(0) && $0.ext == ext }) { removeView(s(0)) }
         case "setHtml":
-            guard views.contains(where: { $0.id == s(0) && $0.ext == ext }), let p = webPanels[s(0)] else { return nil }
+            guard ownsPanel(ext, s(0)), let p = webPanels[s(0)] else { return nil }
             p.setHTML(String(s(1).prefix(4_000_000)))
         case "viewPost":
-            guard views.contains(where: { $0.id == s(0) && $0.ext == ext }), let p = webPanels[s(0)] else { return false }
+            guard ownsPanel(ext, s(0)), let p = webPanels[s(0)] else { return false }
             p.post(ExtensionEngine.json(a.count > 1 ? a[1] : nil))
             return true
         case "revealView":
@@ -1055,6 +1073,8 @@ final class ExtensionHost: ObservableObject {
             guard !key.isEmpty, key.count < 200 else { return nil }
             UserDefaults.standard.set(String(s(1).prefix(1_000_000)), forKey: "ext.store.\(ext).\(key)")
         default:
+            let more = moreCall(ext, m, a)
+            if more.handled { return more.value }
             addError(ext, "Unknown call idle.\(m).", line: 0)
         }
         return nil
@@ -1062,7 +1082,7 @@ final class ExtensionHost: ObservableObject {
 
     // a file of the folder: the editor's text if it's open, otherwise read away from the interface
     // (a file in iCloud is downloaded without blocking the app)
-    @MainActor private func readFile(_ p: String) async -> String {
+    @MainActor func readFile(_ p: String) async -> String {
         guard let ws = ws else { return "" }
         if let t = ws.cachedText(p) { return t }
         let u = ws.absoluteURL(p)
@@ -1156,7 +1176,7 @@ final class ExtensionHost: ObservableObject {
         return out
     }
 
-    private func emit(_ event: String, _ arg: Any, full: Bool = false) {
+    func emit(_ event: String, _ arg: Any, full: Bool = false) {
         let ids = (subscribers[event] ?? []).filter { running[$0] != nil }
         guard !ids.isEmpty else { return }
         // the text goes only to the extensions without the synchronous channel (they couldn't ask for it)
@@ -1233,13 +1253,16 @@ final class ExtensionHost: ObservableObject {
         webPanels.removeValue(forKey: id)?.dispose()
         buttons.removeAll { $0.location == "view:" + id }
         menuEntries.removeAll { $0.location == "view:" + id }
+        // a tab of the editor area closes (ContentView looks at the views that are left)
+        revealTarget = "sweep"
+        revealTick += 1
         // activeSide / activePanel stay: after a reload the view comes back in the same place
     }
 
     func reveal(view id: String) {
         guard let v = views.first(where: { $0.id == id }) else { return }
-        if v.location == "panel" { activePanel = id } else { activeSide = id }
-        revealTarget = v.location
+        if v.location == "panel" { activePanel = id } else if v.location == "sidebar" { activeSide = id }
+        revealTarget = v.location == "editor" ? "editor:" + id : v.location
         revealTick += 1
     }
 
@@ -1262,7 +1285,7 @@ final class ExtensionHost: ObservableObject {
 
     // a message of a web panel → its extension
     func panelMessage(_ view: String, ext: String, _ msg: Any) {
-        guard running[ext] != nil, views.contains(where: { $0.id == view && $0.ext == ext }) else { return }
+        guard running[ext] != nil, ownsPanel(ext, view) else { return }
         let m = ExtensionEngine.json(msg)
         if let d = try? JSONSerialization.data(withJSONObject: ["m": m]), d.count > 2_000_000 {
             addError(ext, "A message of the view \(view) is too big (more than 2 MB): ignored.", line: 0)
@@ -1361,7 +1384,8 @@ final class ExtensionHost: ObservableObject {
         let status = statusItems.filter { $0.id.hasPrefix(m.id + ":") }
         if !status.isEmpty { out.append("Status bar: " + status.map { "“" + $0.text + "”" }.joined(separator: ", ")) }
         for v in views where v.ext == m.id {
-            let tap = v.location == "sidebar" ? "activity.ext:" + v.id : "panel.tab:ext:" + v.id
+            let tap = v.location == "sidebar" ? "activity.ext:" + v.id
+                    : v.location == "editor" ? "editor.tab:ext:" + v.id + " (it opens with view.reveal())" : "panel.tab:ext:" + v.id
             var line = "View \(v.id) (\(v.kind) in the \(v.location), “\(v.title)”): tap \(tap)"
             if v.kind == "web" { line += "; controls inside: get_ui_tree scope extWeb:\(v.id)" }
             else { line += "; \((trees[v.id] ?? []).count) items (extTree:\(v.id):<item>)" }
@@ -1374,6 +1398,11 @@ final class ExtensionHost: ObservableObject {
                     + (b.language.isEmpty ? "" : " (only \(b.language))")
             }.joined(separator: ", "))
         }
+        for o in overlays where o.ext == m.id {
+            out.append("Overlay \(o.id) (\(o.area)" + (o.interactive ? ", interactive: close with extOverlay:\(o.id).close" : ", taps go through") + ")")
+        }
+        let secrets = secretKeys(m.id)
+        if !secrets.isEmpty { out.append("Secrets in the Keychain (values never shown): " + secrets.joined(separator: ", ")) }
         let menus = menuEntries.filter { $0.ext == m.id }
         if !menus.isEmpty { out.append("Menu items: " + menus.map { "“\($0.title)” in \($0.location)" }.joined(separator: ", ")) }
         let provs = providerList.filter { $0.ext == m.id }

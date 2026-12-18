@@ -537,8 +537,34 @@ enum PanelTab: String, CaseIterable {
 }
 
 // Editors that aren't files (they open as tabs, like the Settings editor of VS Code)
-enum SpecialTab: String, Identifiable {
+enum SpecialTab: RawRepresentable, Identifiable, Hashable {
     case settings, cheatSheet, keybindings, settingsJSON, keybindingsJSON, browser
+    case ext(String)              // a view of an extension in the editor area ("ext:<view id>")
+
+    init?(rawValue: String) {
+        switch rawValue {
+        case "settings": self = .settings
+        case "cheatSheet": self = .cheatSheet
+        case "keybindings": self = .keybindings
+        case "settingsJSON": self = .settingsJSON
+        case "keybindingsJSON": self = .keybindingsJSON
+        case "browser": self = .browser
+        default:
+            guard rawValue.hasPrefix("ext:"), rawValue.count > 4 else { return nil }
+            self = .ext(String(rawValue.dropFirst(4)))
+        }
+    }
+    var rawValue: String {
+        switch self {
+        case .settings: return "settings"
+        case .cheatSheet: return "cheatSheet"
+        case .keybindings: return "keybindings"
+        case .settingsJSON: return "settingsJSON"
+        case .keybindingsJSON: return "keybindingsJSON"
+        case .browser: return "browser"
+        case .ext(let id): return "ext:" + id
+        }
+    }
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -548,6 +574,7 @@ enum SpecialTab: String, Identifiable {
         case .settingsJSON: return "settings.json"
         case .keybindingsJSON: return "keybindings.json"
         case .browser: return "Browser"
+        case .ext(let id): return ExtensionHost.shared.views.first { $0.id == id }?.title ?? id
         }
     }
     var icon: CI {
@@ -557,6 +584,7 @@ enum SpecialTab: String, Identifiable {
         case .keybindings: return .keyboard
         case .settingsJSON, .keybindingsJSON: return .json
         case .browser: return .globe
+        case .ext: return .extensions
         }
     }
 }
@@ -1072,7 +1100,21 @@ struct ContentView: View {
 
     // an extension asked to show one of its views or an OUTPUT channel
     func applyExtensionReveal() {
-        switch extensions.revealTarget {
+        // the tabs of views that an extension disposed (or of an extension that stopped) close
+        let alive = Set(extensions.views.filter { $0.location == "editor" }.map(\.id))
+        for t in specials { if case .ext(let id) = t, !alive.contains(id) { closeSpecial(t) } }
+        var stale: [(Int, SpecialTab)] = []
+        for i in groups.indices where i != focusedGroup {
+            for t in groups[i].specials { if case .ext(let id) = t, !alive.contains(id) { stale.append((i, t)) } }
+        }
+        for (i, t) in stale.reversed() where groups.indices.contains(i) { closeSpecial(t, in: i) }
+        let target = extensions.revealTarget
+        if target.hasPrefix("editor:") {
+            let id = String(target.dropFirst(7))
+            if alive.contains(id) { openSpecial(.ext(id)) }
+            return
+        }
+        switch target {
         case "sidebar":
             sideView = .ext
             withAnimation(.easeInOut(duration: 0.15)) { showSidebar = true }
@@ -1689,6 +1731,7 @@ struct ContentView: View {
         let h = extensions
         h.ws = ws
         h.editor = editor
+        h.py = py
         let p = py
         h.log = { [weak p] text, kind in p?.log("[ext] " + text, kind, output: true) }
         let v = self
@@ -1707,6 +1750,8 @@ struct ContentView: View {
         ZStack {
             ConfettiOverlay(tick: extensions.confetti)
             SparksOverlay()
+            ExtOverlayLayer(host: extensions,
+                            leadingInset: VS.activityBarWidth + (showSidebar && !narrow ? CGFloat(sidebarWidth) : 0))
             PetOverlay(host: extensions,
                        leadingInset: VS.activityBarWidth + (showSidebar && !narrow ? CGFloat(sidebarWidth) : 0))
             if let input = extensions.inputBox {

@@ -373,8 +373,9 @@ enum ExtensionAPI {
       function makeView(kind, id, opts) {
         id = String(id);
         opts = opts || {};
-        fire("createView", [id, kind, String(opts.title || id), opts.location === "panel" ? "panel" : "sidebar", String(opts.icon || "")]);
-        views[id] = { message: [], select: [] };
+        var loc = opts.location === "panel" ? "panel" : opts.location === "editor" ? "editor" : "sidebar";
+        fire("createView", [id, kind, String(opts.title || id), loc, String(opts.icon || "")]);
+        views[id] = { message: [], select: [], dispose: [] };
         var api = {
           id: id,
           reveal: function () { fire("revealView", [id]); },
@@ -398,6 +399,7 @@ enum ExtensionAPI {
 
       // MARK: idle.languages (step 4)
 
+      var nextOverlay = 1;
       var providers = {};      // provider id → function(ctx)
       var nextProvider = 1;
       function langs(l) { return (Array.isArray(l) ? l : [l == null ? "*" : l]).map(function (x) { return String(x).toLowerCase(); }); }
@@ -454,6 +456,13 @@ enum ExtensionAPI {
         onDidChangeActiveEditor: on("active"),
         onDidType: on("type"),
         onDidTapPet: on("pet"),
+        // phase 5.1
+        onDidOpenFile: on("open"),                 // f(file): a tab of a file opened
+        onDidCloseFile: on("close"),               // f(file)
+        onDidChangeSelection: on("selection"),     // f({file, line, col, selectedLength})
+        onDidRunStart: on("runStart"),             // f({file})
+        onDidChangeTheme: on("theme"),             // f({name, kind: "dark" | "light", colors})
+        onDidChangeWorkspace: on("workspace"),     // f(folderName)
 
         window: {
           showInformationMessage: function (m) { fire("notify", [String(m)]); return Promise.resolve(); },
@@ -505,11 +514,43 @@ enum ExtensionAPI {
             api.setHtml = function (h) { html = String(h); fire("setHtml", [id, html]); };
             api.postMessage = function (m) { return call("viewPost", [id, json(m)]); };
             api.onDidReceiveMessage = viewListener(id, "message");
+            api.onDidDispose = viewListener(id, "dispose");
             Object.defineProperty(api, "html", { get: function () { return html; }, set: api.setHtml, enumerable: true });
             api.webview = api;                    // like VS Code: view.webview.html = …
             if (opts && opts.html != null) api.setHtml(opts.html);
             return api;
           },
+          // like VS Code: a web panel in the editor area (a tab); createWebviewPanel(id, {title, icon, html})
+          createWebviewPanel: function (id, opts) {
+            var o = {};
+            opts = opts || {};
+            for (var k in opts) if (Object.prototype.hasOwnProperty.call(opts, k)) o[k] = opts[k];
+            o.location = "editor";
+            return idle.window.createWebviewView(id, o);
+          },
+          // an overlay over the app: createOverlay({id, html, area: "window" | "editor" | "center" | "top" | "bottom",
+          //   duration: ms (default 4000, 0 = until dispose, max 10 min), opacity: 0…1, interactive, width, height})
+          createOverlay: function (opts) {
+            opts = opts || {};
+            var raw = String(opts.id || ("overlay" + (nextOverlay++)));
+            var id = "overlay." + me.id + "." + raw;
+            views[id] = { message: [], select: [], dispose: [] };
+            fire("createOverlay", [raw, String(opts.area || "window"), opts.duration == null ? 4000 : Number(opts.duration) || 0,
+                                   opts.opacity == null ? 1 : Number(opts.opacity), !!opts.interactive,
+                                   Number(opts.width) || 0, Number(opts.height) || 0, String(opts.html == null ? "" : opts.html)]);
+            var api = {
+              id: id,
+              setHtml: function (h) { fire("setHtml", [id, String(h)]); },
+              postMessage: function (m) { return call("viewPost", [id, json(m)]); },
+              onDidReceiveMessage: viewListener(id, "message"),
+              onDidDispose: viewListener(id, "dispose"),
+              dispose: function () { if (views[id]) { delete views[id]; fire("disposeOverlay", [id]); } }
+            };
+            subscriptions.push(new Disposable(api.dispose));
+            return api;
+          },
+          // the colors of the theme: {name, kind, colors: {editor, foreground, accent, sideBar, panel, border, error, warning}}
+          activeTheme: function () { return call("theme", []); },
           // a native tree: createTreeView(id, {title, location, icon, items}); items: [{id, label, description, icon,
           // tooltip, command, collapsed, children}]
           createTreeView: function (id, opts) {
@@ -659,6 +700,13 @@ enum ExtensionAPI {
           rename: function (from, to) { return call("rename", [String(from), String(to)]); },
           createFolder: function (p) { return call("createFolder", [String(p)]); },
           deleteFile: function (p) { return call("deleteFile", [String(p)]); },
+          deleteFolder: function (p) { return call("deleteFile", [String(p)]); },        // a folder too (the user confirms)
+          delete: function (p) { return call("deleteFile", [String(p)]); },
+          copy: function (from, to) { return call("copy", [String(from), String(to)]); },
+          // {type: "file" | "folder", size, modified (ms), text, open}
+          stat: function (p) { return call("stat", [String(p)]); },
+          readBinary: function (p) { return call("readBinary", [String(p)]); },          // → base64 (max 10 MB)
+          writeBinary: function (p, b64) { return call("writeBinary", [String(p), String(b64 == null ? "" : b64)]); },
           // f({created: [...], deleted: [...], changed: [...]}) — changed: files saved
           onDidChangeFiles: on("files")
         },
@@ -672,6 +720,18 @@ enum ExtensionAPI {
         },
 
         haptic: function (kind) { fire("haptic", [String(kind || "success")]); },
+
+        // values kept in the Keychain, only for this extension (API keys, tokens): never in the code or in storage
+        secrets: {
+          get: function (k) { return call("secretGet", [String(k)]).then(function (v) { return v == null ? undefined : v; }); },
+          set: function (k, v) { return call("secretSet", [String(k), v == null ? "" : String(v)]).then(function () {}); },
+          delete: function (k) { return call("secretDelete", [String(k)]).then(function () {}); },
+          keys: function () { return call("secretKeys", []); },
+          // a field typed only by the user (the AI can't fill it); the value is saved under k → Promise of it (or undefined)
+          ask: function (k, prompt) {
+            return call("secretAsk", [String(k), prompt == null ? "" : String(prompt)]).then(function (v) { return v == null ? undefined : v; });
+          }
+        },
 
         storage: {
           get: function (k) { k = String(k); return storage[k] == null ? "" : storage[k]; },
@@ -748,6 +808,10 @@ enum ExtensionAPI {
           if (!v) break;
           if (d.kind === "message") v.message.slice().forEach(function (fn) { guarded("onDidReceiveMessage", fn, [d.msg]); });
           if (d.kind === "select") v.select.slice().forEach(function (fn) { guarded("onDidSelect", fn, [d.item]); });
+          if (d.kind === "dispose") {
+            delete views[d.view];
+            (v.dispose || []).slice().forEach(function (fn) { guarded("onDidDispose", fn, []); });
+          }
           break;
         case "cb":
           var f = callbacks[d.cb];

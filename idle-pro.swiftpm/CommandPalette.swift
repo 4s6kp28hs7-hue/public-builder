@@ -692,6 +692,11 @@ struct PaletteHost: ViewModifier {
             ExtensionHost.shared.autoReload = !auto
             v.ws.notice = "Extensions of the folder restart when their file changes: " + (!auto ? "on" : "off") + "."
         })
+        if !ExtensionHost.shared.overlays.isEmpty {
+            out.append(PaletteItem(id: "extoverlays", title: "Extensions: Close All Overlays", shortcut: nil) {
+                ExtensionHost.shared.closeAllOverlays()
+            })
+        }
         for c in ExtensionHost.shared.commands {
             out.append(PaletteItem(id: "ext." + c.id, title: c.title, shortcut: nil) { ExtensionHost.shared.run(command: c.id) })
         }
