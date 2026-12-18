@@ -558,6 +558,8 @@ final class ExtensionHost: ObservableObject {
         if kind(of: m.id) == .workspace && !folderTrusted { return }
         LaunchGuard.mark("extension " + m.name)
         deactivate(m.id)
+        // a new start: the errors of the last time (an old stop, a fixed bug) don't stay on its page
+        if errors[m.id] != nil { errors[m.id] = nil }
         running[m.id] = RunInfo(name: m.name)
         engine.start(id: m.id, name: m.name, source: m.source, state: state(full: true, text: true),
                      config: configValues(m.id), storage: storageValues(m.id), allow: allowedDomains(m))
@@ -1129,8 +1131,7 @@ final class ExtensionHost: ObservableObject {
         webPanels.removeValue(forKey: id)?.dispose()
         buttons.removeAll { $0.location == "view:" + id }
         menuEntries.removeAll { $0.location == "view:" + id }
-        if activeSide == id { activeSide = "" }
-        if activePanel == id { activePanel = "" }
+        // activeSide / activePanel stay: after a reload the view comes back in the same place
     }
 
     func reveal(view id: String) {

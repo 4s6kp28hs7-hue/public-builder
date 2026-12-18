@@ -128,7 +128,7 @@ struct ExtNewOverlay: View {
                 HStack {
                     Text("New Extension").font(.system(size: 16, weight: .semibold)).foregroundStyle(VS.fg)
                     Spacer()
-                    ActionButton(icon: .close, help: "Close", agentID: "newExtension.close") { onClose() }
+                    ActionButton(icon: .close, help: "Close", agentID: "newExtension.dismiss") { onClose() }
                 }
                 field("Name", "My Extension", $name, id: "newExtension.name")
                 field("Description (optional)", "What it does", $desc, id: "newExtension.description")

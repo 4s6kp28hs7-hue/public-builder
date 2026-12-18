@@ -106,9 +106,18 @@ enum ExtensionAPI {
         running: function () { return Object.keys(W); }
       };
 
-      // the watchdog: every second a ping; a worker that didn't answer for 8 s is stopped
+      // the watchdog: every second a ping; a worker that didn't answer for 8 s is stopped.
+      // If the page itself was paused (the app in the background: iOS stops the engine), the time that passed isn't
+      // the workers' fault: the count starts again instead of stopping them all.
+      var lastTick = Date.now();
       setInterval(function () {
         var now = Date.now();
+        var paused = now - lastTick > 3000;
+        lastTick = now;
+        if (paused) {
+          Object.keys(W).forEach(function (id) { W[id].pong = now; W[id].worker.postMessage({ t: "ping" }); });
+          return;
+        }
         Object.keys(W).forEach(function (id) {
           var w = W[id];
           if (now - w.pong > HANG_MS) {

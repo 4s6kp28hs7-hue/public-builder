@@ -250,6 +250,15 @@ struct ExtHoverCard: View {
     let hover: ExtHover
     let onClose: () -> Void
 
+    private var hoverText: some View {
+        Text((try? AttributedString(markdown: hover.text,
+                                    options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(hover.text))
+            .font(.system(size: 13)).foregroundStyle(VS.fg)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
@@ -258,14 +267,13 @@ struct ExtHoverCard: View {
                 Text(hover.source).font(.system(size: 11)).foregroundStyle(VS.descFg).lineLimit(1)
                 ActionButton(icon: .close, help: "Close", agentID: "hover.close") { onClose() }
             }
-            ScrollView {
-                Text((try? AttributedString(markdown: hover.text,
-                                            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(hover.text))
-                    .font(.system(size: 13)).foregroundStyle(VS.fg)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            // as tall as the text, up to 220 pt (then it scrolls)
+            ViewThatFits(in: .vertical) {
+                hoverText
+                ScrollView { hoverText }
             }
             .frame(maxHeight: 220)
+            .fixedSize(horizontal: false, vertical: true)
         }
         .padding(10)
         .frame(width: 460)
