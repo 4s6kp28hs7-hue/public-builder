@@ -7,7 +7,7 @@ import SwiftUI
 // wrote a sample extension, "My Extension", that appeared among the installed ones).
 
 enum ExtStarter: String, CaseIterable, Identifiable {
-    case empty, command, panel, tree, status
+    case empty, command, panel, tree, status, problems, web
     var id: String { rawValue }
 
     var title: String {
@@ -17,6 +17,8 @@ enum ExtStarter: String, CaseIterable, Identifiable {
         case .panel: return "Side Panel"
         case .tree: return "Tree View"
         case .status: return "Status Bar Item"
+        case .problems: return "Problems (Linter)"
+        case .web: return "Web API"
         }
     }
 
@@ -27,6 +29,8 @@ enum ExtStarter: String, CaseIterable, Identifiable {
         case .panel: return "A web page in the side bar, with its icon in the activity bar, that talks to the extension."
         case .tree: return "A list in the bottom panel (like the Explorer): here, the Python files of the folder."
         case .status: return "A text in the status bar that changes while you write (the lines of the file)."
+        case .problems: return "Marks lines in PROBLEMS while you write (here: lines longer than 100 characters), with a Quick Fix."
+        case .web: return "Calls a web API with fetch (here: the latest version of a PyPI package) and shows the answer."
         }
     }
 
@@ -37,6 +41,16 @@ enum ExtStarter: String, CaseIterable, Identifiable {
         case .panel: return "sidebar.left"
         case .tree: return "list.bullet.indent"
         case .status: return "rectangle.bottomthird.inset.filled"
+        case .problems: return "exclamationmark.triangle"
+        case .web: return "globe"
+        }
+    }
+
+    // the // @permission lines the starter needs
+    var permissions: [String] {
+        switch self {
+        case .web: return ["network pypi.org"]
+        default: return []
         }
     }
 
@@ -47,7 +61,8 @@ enum ExtStarter: String, CaseIterable, Identifiable {
             return """
             // activate runs when the extension starts: "idle" is the API of Idle Pro.
             // Ideas: idle.commands.registerCommand, idle.window.createWebviewView, idle.window.setStatusBarItem,
-            // idle.onDidSave, idle.onDidRunFinish… Save, then run "Developer: Reload Extensions" (⇧⌘P).
+            // idle.languages.createDiagnosticCollection, idle.onDidSave, idle.onDidRunFinish…
+            // When you save, Idle Pro starts it again by itself; its errors are on its page (Extensions view).
             function activate(idle, context) {
 
             }
@@ -105,6 +120,48 @@ enum ExtStarter: String, CaseIterable, Identifiable {
                 idle.onDidChangeText(update);
                 idle.onDidChangeActiveEditor(update);
                 update();
+            }
+            """
+        case .problems:
+            return """
+            function activate(idle, context) {
+                const MAX = 100;
+                const diags = idle.languages.createDiagnosticCollection("\(slug)");
+                async function check() {
+                    const file = idle.editor.getFileName();
+                    if (!file.endsWith(".py")) return;
+                    const lines = (await idle.editor.text()).split("\\n");
+                    const problems = [];
+                    lines.forEach(function (text, i) {
+                        if (text.length > MAX) problems.push({
+                            line: i + 1, col: MAX + 1, severity: "warning",
+                            message: "Line too long (" + text.length + " > " + MAX + ")",
+                            fixes: [{ title: "Cut at " + MAX + " characters", line: i + 1, text: text.slice(0, MAX) }]
+                        });
+                    });
+                    diags.set(file, problems);       // [] removes them
+                }
+                idle.onDidChangeText(check);
+                idle.onDidChangeActiveEditor(check);
+                check();
+            }
+            """
+        case .web:
+            return """
+            // fetch works only for the domains of the "// @permission network" line in the header
+            function activate(idle, context) {
+                context.subscriptions.push(idle.commands.registerCommand("\(slug).version", "\(name): Latest Version of a Package", async function () {
+                    const pkg = await idle.window.showInputBox({ prompt: "Package on PyPI", value: "requests" });
+                    if (!pkg) return;
+                    try {
+                        const r = await fetch("https://pypi.org/pypi/" + encodeURIComponent(pkg) + "/json");
+                        if (r.status === 404) { idle.window.showWarningMessage(pkg + " isn't on PyPI."); return; }
+                        const data = await r.json();
+                        idle.window.showInformationMessage(pkg + " " + data.info.version + ": " + data.info.summary);
+                    } catch (e) {
+                        idle.window.showErrorMessage("No connection: " + e.message);
+                    }
+                }));
             }
             """
         }

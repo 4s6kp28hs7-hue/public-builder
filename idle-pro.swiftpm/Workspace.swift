@@ -676,6 +676,7 @@ final class Workspace: ObservableObject {
         }
         refresh()
         if openChanged { reloadToken += 1 }
+        NotificationCenter.default.post(name: .workspaceFilesWritten, object: nil, userInfo: ["files": Array(files.keys)])
     }
     
     // MARK: File access

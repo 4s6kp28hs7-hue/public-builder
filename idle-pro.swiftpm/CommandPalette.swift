@@ -686,6 +686,12 @@ struct PaletteHost: ViewModifier {
         // Extensions: their commands, and managing them
         out.append(PaletteItem(id: "extnew", title: "Extensions: New Extension…", shortcut: nil) { v.newExtension() })
         out.append(PaletteItem(id: "extreload", title: "Developer: Reload Extensions", shortcut: nil) { ExtensionHost.shared.reload() })
+        let auto = ExtensionHost.shared.autoReload
+        out.append(PaletteItem(id: "extautoreload", title: auto ? "Developer: Turn Off Extension Auto Reload" : "Developer: Turn On Extension Auto Reload",
+                               shortcut: nil) {
+            ExtensionHost.shared.autoReload = !auto
+            v.ws.notice = "Extensions of the folder restart when their file changes: " + (!auto ? "on" : "off") + "."
+        })
         for c in ExtensionHost.shared.commands {
             out.append(PaletteItem(id: "ext." + c.id, title: c.title, shortcut: nil) { ExtensionHost.shared.run(command: c.id) })
         }

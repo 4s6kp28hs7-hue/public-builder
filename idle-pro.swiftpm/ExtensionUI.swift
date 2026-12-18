@@ -301,6 +301,9 @@ final class ExtWebPanel: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
     weak var host: ExtensionHost?
     private var anchors: [String: AgentAnchorView] = [:]
     private var values: [String: String] = [:]          // the text of the fields, also right after the AI writes
+    // messages of the extension that arrive before the page has loaded wait here (activate() often posts at once)
+    private var pageReady = false
+    private var queue: [Any] = []
 
     init(id: String, ext: String, location: String, allow: [String], host: ExtensionHost) {
         self.id = id
@@ -334,10 +337,19 @@ final class ExtWebPanel: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
 
     func setHTML(_ h: String) {
         html = h
+        pageReady = false
         webView.loadHTMLString(wrap(h), baseURL: nil)
     }
 
     func post(_ msg: Any) {
+        guard pageReady else {
+            if queue.count < 200 { queue.append(msg) }
+            return
+        }
+        deliver(msg)
+    }
+
+    private func deliver(_ msg: Any) {
         webView.callAsyncJavaScript("window.__idleDeliver && window.__idleDeliver(msg)", arguments: ["msg": msg],
                                     in: nil, in: .page, completionHandler: nil)
     }
@@ -400,6 +412,12 @@ final class ExtWebPanel: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
     func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let d = message.body as? [String: Any], let k = d["k"] as? String else { return }
         switch k {
+        case "ready":
+            // the page and its scripts are there: the messages that waited go now, in order
+            pageReady = true
+            let waiting = queue
+            queue = []
+            for m in waiting { deliver(m) }
         case "msg":
             host?.panelMessage(id, ext: ext, d["msg"] ?? NSNull())
         case "controls":
@@ -474,6 +492,7 @@ final class ExtWebPanel: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        pageReady = false
         webView.loadHTMLString(wrap(html), baseURL: nil)
     }
 
@@ -552,6 +571,7 @@ final class ExtWebPanel: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         setTimeout(function () { waiting = false; scan(); }, 150);
       }
       document.addEventListener("DOMContentLoaded", function () {
+        post({ k: "ready" });
         scan();
         new MutationObserver(later).observe(document.documentElement,
           { subtree: true, childList: true, attributes: true, characterData: true });

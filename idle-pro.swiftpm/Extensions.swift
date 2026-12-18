@@ -15,6 +15,8 @@ extension Notification.Name {
     static let programFinished = Notification.Name("idle.programFinished")
     // userInfo: files ([String])
     static let workspaceSaved = Notification.Name("idle.workspaceSaved")
+    // files written without the editor (Python, the AI's write_file on a closed file, Git): only for the auto reload
+    static let workspaceFilesWritten = Notification.Name("idle.workspaceFilesWritten")
 }
 
 struct InlineNote: Equatable {
@@ -250,6 +252,7 @@ final class ExtensionHost: ObservableObject {
         nc.addObserver(self, selector: #selector(programFinished(_:)), name: .programFinished, object: nil)
         nc.addObserver(self, selector: #selector(saved(_:)), name: .workspaceSaved, object: nil)
         nc.addObserver(self, selector: #selector(textChanged(_:)), name: .workspaceTextChanged, object: nil)
+        nc.addObserver(self, selector: #selector(written(_:)), name: .workspaceFilesWritten, object: nil)
         // in order, on the main thread; only what has to wait (reading a file) answers later
         engine.onMessage = { [weak self] ext, kind, body in self?.received(ext, kind, body) }
         engine.onMessageLater = { [weak self] ext, kind, body in await self?.receivedLater(ext, kind, body) }
@@ -367,12 +370,16 @@ final class ExtensionHost: ObservableObject {
         let urls = paths.map { ($0, ws.absoluteURL($0)) }
         DispatchQueue.global(qos: .userInitiated).async {
             var out: [ExtensionManifest] = []
+            var where_: [String: String] = [:]
             for (p, u) in urls {
                 guard let text = open[p] ?? Workspace.coordRead(u) else { continue }
-                out.append(ExtensionManifest.parse(text, fallbackID: "local." + Workspace.displayName(p)))
+                let m = ExtensionManifest.parse(text, fallbackID: "local." + Workspace.displayName(p))
+                out.append(m)
+                where_[m.id] = p
             }
             DispatchQueue.main.async { [weak self] in
-                guard self?.localGeneration == gen else { return }
+                guard let self = self, self.localGeneration == gen else { return }
+                self.localPaths = where_
                 done(out)
             }
         }
@@ -387,6 +394,100 @@ final class ExtensionHost: ObservableObject {
             if self.trustPrompt != nil { text += " The extensions of this folder wait for your OK." }
             self.notify(text)
         }
+    }
+
+    // MARK: Auto reload: an extension of the folder starts again by itself when its file changes
+    //
+    // The editor saves ~0.6 s after every change, so the restart waits until nothing changed for a moment.
+    // Only that extension restarts (the others and the app go on); a new id or a new file reads the folder again.
+
+    private(set) var localPaths: [String: String] = [:]                 // id of a local extension → extensions/x.js
+    private var hotPending = Set<String>()
+    private var hotWork: DispatchWorkItem?
+    static let autoReloadKey = "ext.autoReload"
+
+    var autoReload: Bool {
+        get { UserDefaults.standard.object(forKey: ExtensionHost.autoReloadKey) as? Bool ?? true }
+        set {
+            objectWillChange.send()
+            UserDefaults.standard.set(newValue, forKey: ExtensionHost.autoReloadKey)
+        }
+    }
+
+    // the path of a local extension (nil for the gallery ones)
+    func path(of id: String) -> String? { localPaths[id] }
+
+    @objc private func written(_ n: Notification) {
+        let files = n.userInfo?["files"] as? [String] ?? []
+        DispatchQueue.main.async { [weak self] in self?.sourcesChanged(files) }
+    }
+
+    private static func isSource(_ p: String) -> Bool {
+        p.hasPrefix("extensions/") && !p.dropFirst(11).contains("/") && Workspace.ext(p) == "js"
+    }
+
+    private func sourcesChanged(_ files: [String]) {
+        let mine = files.filter(ExtensionHost.isSource)
+        guard !mine.isEmpty, autoReload, folderTrusted, LaunchOptions.current.extensions else { return }
+        hotPending.formUnion(mine)
+        hotWork?.cancel()
+        let w = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            let paths = Array(self.hotPending)
+            self.hotPending = []
+            self.hotReload(paths, quiet: true, done: nil)
+        }
+        hotWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: w)
+    }
+
+    // reads the files again away from the interface and restarts the extensions whose code changed
+    // done: the ids that started again
+    func hotReload(_ paths: [String], quiet: Bool, force: Bool = false, done: (([String]) -> Void)?) {
+        guard let ws = ws, !paths.isEmpty else { done?([]); return }
+        var open: [String: String] = [:]
+        for p in paths { if let t = ws.cachedText(p) { open[p] = t } }
+        let urls = paths.map { ($0, ws.absoluteURL($0)) }
+        DispatchQueue.global(qos: .userInitiated).async {
+            var found: [(String, ExtensionManifest)] = []
+            for (p, u) in urls {
+                guard let text = open[p] ?? Workspace.coordRead(u) else { continue }
+                found.append((p, ExtensionManifest.parse(text, fallbackID: "local." + Workspace.displayName(p))))
+            }
+            DispatchQueue.main.async { [weak self] in self?.applyHot(found, quiet: quiet, force: force, done: done) }
+        }
+    }
+
+    private func applyHot(_ found: [(String, ExtensionManifest)], quiet: Bool, force: Bool, done: (([String]) -> Void)?) {
+        var restarted: [String] = []
+        var readAll = false
+        for (p, m) in found {
+            // the id changed (or a file that wasn't known): the whole folder is read again
+            guard let i = local.firstIndex(where: { $0.id == m.id }), localPaths[m.id] == p else { readAll = true; continue }
+            if !force && local[i].source == m.source && running[m.id] != nil { continue }
+            local[i] = m
+            guard !disabled.contains(m.id), folderTrusted else { continue }
+            activate(m)
+            restarted.append(m.id)
+            log?("[\(m.name)] reloaded (its file changed)", .info)
+        }
+        if readAll {
+            localKey = ""
+            folderChanged()
+        }
+        if !quiet && !restarted.isEmpty { notify("Reloaded " + restarted.map { name($0) }.joined(separator: ", ") + ".") }
+        done?(restarted)
+    }
+
+    // only one extension starts again (the AI's extensions reload id, the page of the extension)
+    func reloadOne(_ id: String, done: @escaping (Bool) -> Void) {
+        if let p = localPaths[id] {
+            hotReload([p], quiet: true, force: true) { ids in done(ids.contains(id)) }
+            return
+        }
+        guard let m = manifest(id), isEnabled(id) else { done(false); return }
+        activate(m)
+        done(true)
     }
 
     // the page of the engine closed (WebKit): everything starts again
@@ -1082,6 +1183,7 @@ final class ExtensionHost: ObservableObject {
         DispatchQueue.main.async { [weak self] in
             for f in files { self?.emit("save", f, full: true) }
             if !files.isEmpty { self?.emit("files", ["created": [String](), "deleted": [String](), "changed": files]) }
+            self?.sourcesChanged(files)
         }
     }
 
@@ -1230,6 +1332,75 @@ final class ExtensionHost: ObservableObject {
         if !outputNames.isEmpty { out.append("OUTPUT channels: " + outputNames.joined(separator: ", ") + " (extensions output name)") }
         if let t = trustPrompt { out.append("Waiting for the user's trust: " + t.map(\.name).joined(separator: ", ")) }
         else if !local.isEmpty && !folderTrusted { out.append("The folder isn't trusted: its extensions don't run.") }
+        return out.joined(separator: "\n")
+    }
+
+    // MARK: The report of one extension (extensions test / create, for the AI)
+
+    func testReport(_ id: String) -> String {
+        guard let m = manifest(id) else { return "There is no extension \(id)." }
+        var out = ["\(m.name) (\(m.id)) \(m.version)" + (localPaths[m.id].map { " — " + $0 } ?? " — gallery")]
+        if let r = running[m.id] {
+            let sync = r.sync == nil ? "" : (r.sync! ? ", sync channel ok" : ", no sync channel")
+            out.append("State: " + (r.ready ? "running" : "starting") + sync + ", for \(Int(Date().timeIntervalSince(r.started))) s")
+        } else if isRestricted(m.id) {
+            out.append("State: NOT running — the folder isn't trusted yet: only the user can trust it (a window asks them).")
+        } else if disabled.contains(m.id) {
+            out.append("State: NOT running — disabled (extensions enable id \(m.id)).")
+        } else if !LaunchOptions.current.extensions {
+            out.append("State: NOT running — extensions are off at launch (the user turns them on in the Extensions view).")
+        } else {
+            out.append("State: NOT running (it stopped: see the errors).")
+        }
+        if !m.permissions.isEmpty {
+            let off = revoked(m.id)
+            out.append("Permissions: " + m.permissions.map { $0 + (off.contains($0) ? " (turned off by the user)" : "") }.joined(separator: ", "))
+        }
+        let cmds = commands.filter { $0.ext == m.id }
+        if !cmds.isEmpty { out.append("Commands: " + cmds.map { $0.id + ($0.title == $0.id ? "" : " “" + $0.title + "”") }.joined(separator: ", ")) }
+        let status = statusItems.filter { $0.id.hasPrefix(m.id + ":") }
+        if !status.isEmpty { out.append("Status bar: " + status.map { "“" + $0.text + "”" }.joined(separator: ", ")) }
+        for v in views where v.ext == m.id {
+            let tap = v.location == "sidebar" ? "activity.ext:" + v.id : "panel.tab:ext:" + v.id
+            var line = "View \(v.id) (\(v.kind) in the \(v.location), “\(v.title)”): tap \(tap)"
+            if v.kind == "web" { line += "; controls inside: get_ui_tree scope extWeb:\(v.id)" }
+            else { line += "; \((trees[v.id] ?? []).count) items (extTree:\(v.id):<item>)" }
+            out.append(line)
+        }
+        let btns = buttons.filter { $0.ext == m.id }
+        if !btns.isEmpty {
+            out.append("Buttons: " + btns.map { b in
+                (b.location == "editor" ? "editor.ext:\(m.id):\(b.id)" : "extView:" + String(b.location.dropFirst(5)) + "." + b.id)
+                    + (b.language.isEmpty ? "" : " (only \(b.language))")
+            }.joined(separator: ", "))
+        }
+        let menus = menuEntries.filter { $0.ext == m.id }
+        if !menus.isEmpty { out.append("Menu items: " + menus.map { "“\($0.title)” in \($0.location)" }.joined(separator: ", ")) }
+        let provs = providerList.filter { $0.ext == m.id }
+        if !provs.isEmpty { out.append("Providers: " + provs.map { $0.kind + " for " + $0.languages.joined(separator: "/") }.joined(separator: ", ")) }
+        let mine = diagnostics.filter { $0.key.hasPrefix(m.id + ":") }
+        let total = mine.values.reduce(0) { $0 + $1.values.reduce(0) { $0 + $1.count } }
+        if total > 0 {
+            out.append("Problems in PROBLEMS: \(total)")
+            var shown = 0
+            for (_, files) in mine.sorted(by: { $0.key < $1.key }) {
+                for (file, list) in files.sorted(by: { $0.key < $1.key }) {
+                    for d in list.sorted(by: { $0.line < $1.line }) where shown < 15 {
+                        shown += 1
+                        out.append("  \(file):\(d.line):\(d.col) \(d.severity): \(d.message)" + (d.fixes.isEmpty ? "" : " [\(d.fixes.count) fix: problems.fix:\(file):\(d.line)]"))
+                    }
+                }
+            }
+            if total > shown { out.append("  … and \(total - shown) more") }
+        }
+        if !outputNames.isEmpty { out.append("OUTPUT channels (of all extensions): " + outputNames.joined(separator: ", ")) }
+        let errs = errors[m.id] ?? []
+        if errs.isEmpty {
+            out.append("Errors: none.")
+        } else {
+            out.append("Errors (\(errs.count), the last ones):")
+            for e in errs.suffix(8) { out.append("  " + (e.line > 0 ? "line \(e.line): " : "") + e.text) }
+        }
         return out.joined(separator: "\n")
     }
 
@@ -1434,7 +1605,7 @@ enum ExtensionGallery {
     // Editor: idle.languages.createDiagnosticCollection(name).set(file, [{line, col, message, severity, fixes: [{title, line, text}]}]);
     //   registerCompletionItemProvider("python", ctx => [{label, insertText, detail}]); registerHoverProvider(lang, ctx => "text");
     //   registerDocumentFormattingProvider(lang, ctx => newText). Languages: "python", "javascript", "md", "*"…
-    // deactivate() (optional) runs when it stops. Save, then run "Developer: Reload Extensions".
+    // deactivate() (optional) runs when it stops. Save: Idle Pro restarts it by itself (auto reload).
     """
     // the sources are in ExtensionLibrary.swift
 }

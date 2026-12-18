@@ -42,9 +42,10 @@ extension AgentTools {
              description: "Notifications of Idle Pro: list, clear, dnd_on / dnd_off (Do Not Disturb), post (message: tell the user something, like when a long job is done).",
              schema: schema(["action": choice(["list", "clear", "dnd_on", "dnd_off", "post"]), "message": str()], ["action"])),
         Spec(name: "extensions",
-             description: "Extensions: list (gallery, installed, enabled), info (id: description, settings, permissions), install / uninstall / enable / disable (id), set_setting (id, key, value), create (name, source: JavaScript with the // @name, // @id header and function activate(idle), like the gallery ones; // @permission network <domain> for fetch) writes extensions/<name>.js and loads it (the user must trust the folder the first time), reload, errors (id optional: the errors of the extensions with their line; clear: true empties them), status (the engine: which extensions run, their views and OUTPUT channels), output (name: the last lines of an OUTPUT channel of an extension). Extensions can add views (idle.window.createWebviewView / createTreeView, in the side bar or the panel: tap activity.ext:<view> or panel.tab:ext:<view>; inside, extWeb:<view>:<control> and extTree:<view>:<item>), buttons (editor.ext:<ext>:<id>, extView:<view>.<id>), menu items (editor/more, explorer/context) and OUTPUT channels (output.channel); idle.languages gives problems (PROBLEMS, Quick Fix with problems.fix:<file>:<line> or the command Quick Fix…), completion, hover (command Show Hover) and formatters (Format Document). With // @permission files.write an extension can write, create, rename files and folders (deleting always asks the user). Every extension runs in its own Web Worker (a loop that never ends stops only it); it sees only the open folder.",
-             schema: schema(["action": choice(["list", "info", "install", "uninstall", "enable", "disable", "set_setting", "create", "reload", "errors", "status", "output"]),
-                             "id": str(), "key": str(), "value": str(), "name": str(), "source": str(), "clear": bool("errors: empty them")], ["action"])),
+             description: "Extensions. To WRITE one: first docs (topic: \"\" = index, overview, example, types, views, languages, workspace, network, testing… or all) — the API reference with types and examples; then create (name, source: one JavaScript file with the // @name, // @id header and function activate(idle, context); // @permission network <domain> for fetch, // @permission files.write to write files): it writes extensions/<name>.js, waits for it to start and returns the report (running, errors with line, commands, views with their tap ids, problems). Editing extensions/*.js with write_file / edit_file restarts that extension by itself about 1 s later (auto reload). test (id; command and args to run one of its commands first; wait seconds): the report at any time. errors (id optional; clear: true empties them), reload (id: only that one; no id: all), output (name: the last lines of an OUTPUT channel), status (the engine). Also: list, info (id), install / uninstall / enable / disable (id), set_setting (id, key, value), auto_reload (value on / off). Views: tap activity.ext:<view> or panel.tab:ext:<view>; inside a web panel extWeb:<view>:<control> (get_ui_tree scope extWeb:<view>), trees extTree:<view>:<item>; buttons editor.ext:<ext>:<id>, extView:<view>.<id>; PROBLEMS rows problems.ext:<file>:<line>, Quick Fix problems.fix:<file>:<line>. Every extension runs in its own Web Worker (a loop that never ends stops only it); it sees only the open folder; the user must trust the folder the first time.",
+             schema: schema(["action": choice(["docs", "create", "test", "errors", "reload", "output", "status", "list", "info", "install", "uninstall", "enable", "disable", "set_setting", "auto_reload"]),
+                             "topic": str(), "id": str(), "key": str(), "value": str(), "name": str(), "source": str(),
+                             "command": str(), "args": str(), "wait": int(), "clear": bool("errors: empty them")], ["action"])),
         Spec(name: "pet",
              description: "The pet over the status bar (Pets extension): say (text), jump, react (mood: happy, sad, sleep, wake, love), ball (throw it the ball), treat (give it a bone biscuit).",
              schema: schema(["action": choice(["say", "jump", "react", "ball", "treat"]), "text": str(), "mood": str()], ["action"])),
@@ -510,21 +511,64 @@ extension AgentTools {
             }
             h.setConfig(m.id, key, input["value"] as? String ?? "")
             return AgentTools.ok("\(m.name): \(key) = " + (input["value"] as? String ?? ""))
+        case "docs":
+            let topic = input["topic"] as? String ?? ""
+            guard let text = ExtensionDocs.text(topic) else {
+                return AgentTools.fail("There is no topic \(topic). Topics: " + ExtensionDocs.topicIDs + ", all.")
+            }
+            return AgentTools.ok(text)
         case "create":
             let n = (input["name"] as? String ?? "my-extension").lowercased().map { $0.isLetter || $0.isNumber ? String($0) : "-" }.joined()
             let src = input["source"] as? String ?? ""
-            guard src.contains("@name"), src.contains("@id") else { return AgentTools.fail("The source needs the header: // @name … and // @id … (see extensions info of a gallery one).") }
+            guard src.contains("@name"), src.contains("@id") else { return AgentTools.fail("The source needs the header: // @name … and // @id … (see extensions docs topic overview).") }
+            let newID = ExtensionManifest.parse(src, fallbackID: "local." + n).id
+            guard ExtensionHost.validID(newID) else { return AgentTools.fail("The id \(newID) isn't valid: letters, digits, . - _ only.") }
+            if ExtensionGallery.byID[newID] != nil { return AgentTools.fail("\(newID) is the id of a gallery extension: choose another (like user.\(n)).") }
             let path = "extensions/" + n + ".js"
+            if let other = h.local.first(where: { $0.id == newID }), let p = h.path(of: other.id), p != path {
+                return AgentTools.fail("\(p) already has the id \(newID): choose another id, or edit that file.")
+            }
             let before: String? = ws.names.contains(path) ? ws.readText(path) : nil
             if before != nil { ws.agentWrite(path, src) } else { ws.applyPythonWrites([path: src]) }
             showChange(path, before: before, after: src)
-            h.reload()
-            let note = h.folderTrusted ? "" : " The folder isn't trusted yet: Idle Pro asks the user (only they can say yes) before its extensions run."
-            return AgentResult(text: "Wrote \(path) and reloaded the extensions." + note
-                               + " Read its errors with extensions errors (id).", undo: ChatUndo(path: path, before: before))
+            let undo = ChatUndo(path: path, before: before)
+            guard h.folderTrusted else {
+                return AgentResult(text: "Wrote \(path). The folder isn't trusted yet: Idle Pro asks the user (only they can say yes) before its extensions run. When they do, read the report with extensions test id \(newID).", undo: undo)
+            }
+            // it starts by itself (a new file: the folder is read again; a changed one: auto reload); wait for it
+            if before != nil { h.reloadOne(newID) { _ in } }
+            let report = await waitForStart(newID, seconds: 4)
+            return AgentResult(text: "Wrote \(path).\n" + report, undo: undo)
+        case "test":
+            guard let m = manifest(id) else { return AgentTools.fail("There is no extension \(id). Installed: " + h.installed.map(\.id).joined(separator: ", ")) }
+            let cmd = (input["command"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+            guard !cmd.isEmpty else { return AgentTools.ok(h.testReport(m.id)) }
+            guard h.commands.contains(where: { $0.id == cmd && $0.ext == m.id }) else {
+                let mine = h.commands.filter { $0.ext == m.id }.map(\.id)
+                return AgentTools.fail("\(m.name) has no command \(cmd)." + (mine.isEmpty ? " It registered none." : " Its commands: " + mine.joined(separator: ", ")))
+            }
+            let errorsBefore = h.errors[m.id]?.count ?? 0
+            let rawArgs = (input["args"] as? String ?? "")
+            let args: [Any] = rawArgs.isEmpty ? [] : rawArgs.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            h.run(command: cmd, args: args)
+            let w = input["wait"] as? Int ?? 0
+            let secs: Double = w > 0 ? Double(min(10, w)) : 1.5
+            try? await Task.sleep(nanoseconds: UInt64(secs * 1_000_000_000))
+            let errs = h.errors[m.id] ?? []
+            let new = max(0, errs.count - errorsBefore)
+            return AgentTools.ok("Ran \(cmd) and waited \(String(format: "%.1f", secs)) s: " + (new == 0 ? "no new errors." : "\(new) new errors.") + "\n" + h.testReport(m.id))
         case "reload":
-            h.reload()
-            return AgentTools.ok("Extensions reloaded." + (h.folderTrusted || h.local.isEmpty ? "" : " The folder isn't trusted: its extensions wait for the user."))
+            if id.isEmpty {
+                h.reload()
+                return AgentTools.ok("Extensions reloaded." + (h.folderTrusted || h.local.isEmpty ? "" : " The folder isn't trusted: its extensions wait for the user."))
+            }
+            guard let m = manifest(id) else { return AgentTools.fail("There is no extension \(id).") }
+            h.reloadOne(m.id) { _ in }
+            return AgentTools.ok(await waitForStart(m.id, seconds: 4))
+        case "auto_reload":
+            let v = (input["value"] as? String ?? "").lowercased()
+            if v == "on" || v == "true" { h.autoReload = true } else if v == "off" || v == "false" { h.autoReload = false }
+            return AgentTools.ok("Auto reload of the folder's extensions: " + (h.autoReload ? "on" : "off") + ".")
         case "errors":
             let target = id.isEmpty ? nil : (manifest(id)?.id ?? id)
             if input["clear"] as? Bool == true {
@@ -543,7 +587,7 @@ extension AgentTools {
             }
             return AgentTools.ok(out.joined(separator: "\n"))
         case "status":
-            return AgentTools.ok(h.engineReport())
+            return AgentTools.ok(h.engineReport() + "\nAuto reload of the folder's extensions: " + (h.autoReload ? "on" : "off") + ".")
         case "output":
             let n = input["name"] as? String ?? ""
             guard let text = h.outputText(n) else {
@@ -554,6 +598,24 @@ extension AgentTools {
         default:
             return AgentTools.fail("Unknown action \(action).")
         }
+    }
+
+    // waits (at most `seconds`) until the extension runs and had a moment to activate, then its report
+    private func waitForStart(_ id: String, seconds: Double) async -> String {
+        let h = ExtensionHost.shared
+        let start = Date()
+        var seenRunning: Date?
+        while Date().timeIntervalSince(start) < seconds {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            if h.isRunning(id) {
+                if seenRunning == nil { seenRunning = Date() }
+                // activate() had 0.8 s to create its views, commands and problems
+                if Date().timeIntervalSince(seenRunning!) > 0.8 { break }
+            } else if seenRunning != nil || (!(h.errors[id] ?? []).isEmpty && Date().timeIntervalSince(start) > 1.5) {
+                break
+            }
+        }
+        return h.testReport(id)
     }
 
     // MARK: Pet

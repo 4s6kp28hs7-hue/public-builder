@@ -1778,18 +1778,23 @@ struct ContentView: View {
             n += 1
         }
         let clean = name.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\"", with: "'")
-        let header = [
+        var header: [String] = [
             "// @name " + clean,
             "// @id " + id,
             "// @description " + (description.isEmpty ? "My extension" : description.replacingOccurrences(of: "\n", with: " ")),
             "// @version 0.0.1",
             "// @icon " + (starter == .empty ? "puzzlepiece.extension" : starter.icon),
-            "// @color #5B6CFF",
-            "// (to use fetch, add for example: // @permission network api.github.com)",
-            "// (to write files: // @permission files.write)",
-            ""
-        ].joined(separator: "\n")
-        let src = header + "\n" + starter.body(slug: slug, name: clean) + "\n"
+            "// @color #5B6CFF"
+        ]
+        if starter.permissions.isEmpty {
+            header.append("// (to use fetch, add for example: // @permission network api.github.com)")
+        } else {
+            for p in starter.permissions { header.append("// @permission " + p) }
+        }
+        header.append("// (to write files: // @permission files.write)")
+        header.append("")
+        let headerText = header.joined(separator: "\n")
+        let src = headerText + "\n" + starter.body(slug: slug, name: clean) + "\n"
         extensions.newExtensionOpen = false
         ws.applyPythonWrites([path: src])
         activate(path)
