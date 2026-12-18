@@ -256,6 +256,21 @@ struct LaunchOptions: Codable, Equatable {
         if let d = try? JSONEncoder().encode(self) { try? d.write(to: LaunchOptions.url) }
     }
 
+    // the options saved now (they can differ from `current`, read at launch)
+    static var saved: LaunchOptions {
+        guard let d = try? Data(contentsOf: url), let o = try? JSONDecoder().decode(LaunchOptions.self, from: d) else {
+            return LaunchOptions()
+        }
+        return o
+    }
+
+    // changes one saved option (it applies at the next launch)
+    static func change(_ f: (inout LaunchOptions) -> Void) {
+        var o = saved
+        f(&o)
+        o.save()
+    }
+
     // the parts, with their names on the screen
     static let parts: [(WritableKeyPath<LaunchOptions, Bool>, String, String)] = [
         (\.extensions, "Extensions", "they start when the window opens"),

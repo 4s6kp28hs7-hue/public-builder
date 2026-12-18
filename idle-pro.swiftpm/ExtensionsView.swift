@@ -48,6 +48,9 @@ struct ExtensionsPanel: View {
                 .padding(.leading, 20).padding(.trailing, 12).padding(.bottom, 8)
             ScrollView {
                 VStack(spacing: 0) {
+                    if !launchOn {
+                        launchBanner
+                    }
                     if !host.local.isEmpty && !host.folderTrusted {
                         trustBanner
                     }
@@ -81,6 +84,31 @@ struct ExtensionsPanel: View {
                 }
             }
         }
+    }
+
+    // the safe start turned the extensions off at launch: one tap turns them on again (now and at the next launches)
+    @State private var launchOn = LaunchOptions.saved.extensions
+
+    private var launchBanner: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Codicon(.warning, size: 14, color: VS.warningFg)
+                Text("Extensions are off at launch").font(.system(size: 12, weight: .semibold)).foregroundStyle(VS.fg)
+            }
+            Text("They were turned off in the safe start screen, so they don't start when Idle Pro opens.")
+                .font(.system(size: 12)).foregroundStyle(VS.descFg).fixedSize(horizontal: false, vertical: true)
+            VSButton(title: "Turn On") { turnOnAtLaunch() }
+                .agentControl("extensions.turnOnAtLaunch", "Turn the extensions on at launch again") { turnOnAtLaunch() }
+        }
+        .padding(.leading, 20).padding(.trailing, 12).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(VS.warningFg.opacity(0.08))
+    }
+
+    private func turnOnAtLaunch() {
+        LaunchOptions.change { $0.extensions = true }
+        launchOn = true
+        host.startAll()
     }
 
     // Restricted Mode: the extensions of this folder don't run until the user trusts it

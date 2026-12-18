@@ -657,6 +657,12 @@ struct PaletteHost: ViewModifier {
             ExtensionHost.shared.quickPick = ExtQuickPick(placeholder: lines.isEmpty ? "Nothing slow so far" : "Performance log (newest first)",
                                                           items: lines.isEmpty ? ["Nothing slow so far"] : lines) { _ in }
         })
+        // the screen of the safe start (parts to start at launch): the app closes and shows it when opened again
+        out.append(PaletteItem(id: "launchOptions", title: "Developer: Launch Options… (restarts Idle Pro)", shortcut: nil) {
+            LaunchOptions.change { $0.showAtLaunch = true }
+            AppNotifications.shared.post("Open Idle Pro again: the Launch Options screen will appear.")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { exit(0) }
+        })
         // what Claude can use on screen (green) and what has no id (red): taken after the palette closes
         out.append(PaletteItem(id: "claudeCoverage", title: "Developer: AI Coverage (what the AI can use on screen)", shortcut: nil) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { AgentUI.shared.showCoverage() }
