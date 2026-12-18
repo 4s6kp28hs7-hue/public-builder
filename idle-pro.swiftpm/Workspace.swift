@@ -554,16 +554,25 @@ final class Workspace: ObservableObject {
     
     // The files that aren't text (PDFs, images, zips…) that Python sees in its folder: path → "size:date".
     // Python copies a file only when its stamp changes (the app serves the bytes, PythonRunner.pushBinaries).
-    // Files still in iCloud and files over 50 MB are left out (too heavy for the memory of the iPad).
+    // Files over 50 MB are left out (too heavy for the memory of the iPad); files still in iCloud are left out
+    // this time and their download is started.
     static let pythonBinaryLimit = 50 * 1024 * 1024
     func binaryFilesForPython() -> [String: String] {
         var out: [String: String] = [:]
+        var inCloud: [URL] = []
         for p in documents {
             let u = url(p)
-            guard Workspace.isOnDevice(u),
-                  let v = try? u.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
+            if !Workspace.isOnDevice(u) { inCloud.append(u); continue }
+            guard let v = try? u.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
                   let size = v.fileSize, size <= Workspace.pythonBinaryLimit else { continue }
             out[p] = "\(size):\(Int((v.contentModificationDate ?? Date.distantPast).timeIntervalSince1970 * 1000))"
+        }
+        // files still only in iCloud: asked to iOS now (in the background), so Python sees them from the next run
+        // (before they were skipped and never downloaded: the first run after opening the folder didn't see the PDF)
+        if !inCloud.isEmpty {
+            DispatchQueue.global(qos: .utility).async {
+                for u in inCloud { try? FileManager.default.startDownloadingUbiquitousItem(at: u) }
+            }
         }
         return out
     }

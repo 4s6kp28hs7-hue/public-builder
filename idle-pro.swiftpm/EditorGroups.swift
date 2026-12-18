@@ -88,7 +88,7 @@ extension ContentView {
     // Shows the tabs of group i in the workspace
     private func load(_ i: Int) {
         focusedGroup = i
-        let existing = Set(ws.names)
+        let existing = Set(ws.names + ws.documents)   // text files and the others (PDFs, images…)
         var g = groups[i]
         g.openNames = g.openNames.filter { existing.contains($0) }
         if let a = g.active, !existing.contains(a) { g.active = g.openNames.last }
@@ -258,7 +258,7 @@ extension ContentView {
 
     // Files deleted (or renamed) disappear from the groups that are not in front
     func pruneGroups() {
-        let existing = Set(ws.names)
+        let existing = Set(ws.names + ws.documents)   // text files and the others (PDFs, images…)
         var changed = false
         var gs = groups
         for i in gs.indices where i != focusedGroup {

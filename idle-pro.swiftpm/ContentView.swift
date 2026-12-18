@@ -1314,7 +1314,7 @@ struct ContentView: View {
         var i = historyIndex + d
         while i >= 0 && i < history.count {
             let n = history[i]
-            if ws.names.contains(n) {
+            if ws.isListed(n) {          // also PDFs and the other files that aren't text
                 navigating = true
                 historyIndex = i
                 activate(n)
