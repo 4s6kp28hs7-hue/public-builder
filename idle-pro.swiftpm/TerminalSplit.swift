@@ -67,6 +67,7 @@ final class TerminalManager: ObservableObject {
         didSet { UserDefaults.standard.set(Double(listWidth), forKey: "terminal.listWidth") }
     }
     var onFilesWritten: (([String: String]) -> Void)?
+    var workspace: (() -> (URL, [String: String])?)?           // the binary files Python sees (PythonRunner.workspace)
     private var nextNumber = 2
 
     // every terminal after the first has its own Python: a limit keeps the memory of the iPad safe
@@ -168,6 +169,7 @@ final class TerminalManager: ObservableObject {
         if let r = s.runner { return r }
         let r = PythonRunner(term: s.log, primary: false)
         r.onFilesWritten = onFilesWritten
+        r.workspace = workspace
         s.setRunner(r)
         r.log("Starting Python for this terminal (its own process)…", .info)
         return r

@@ -434,6 +434,9 @@ final class PyodideScheme: NSObject, WKURLSchemeHandler {
     var onLog: ((String, OutLine.Kind) -> Void)?
     private(set) var downloaded = false
     
+    // the open folder: /ws/<path> serves its files that aren't text to Python (PDFs, images…)
+    var workspaceRoot: URL?
+
     // While a library is being installed, every .whl file passing through is saved on the iPad
     var captureWheels = false
     var captured: [String] = []
@@ -475,6 +478,26 @@ final class PyodideScheme: NSObject, WKURLSchemeHandler {
             return
         }
         
+        // A file of the folder that isn't text, for Python (only inside the folder, at most 50 MB)
+        if path.hasPrefix("/ws/") {
+            let rel = String(path.dropFirst("/ws/".count))
+            guard let root = workspaceRoot, !rel.isEmpty, ExtensionHost.insideFolder(rel) != nil else {
+                fail(task, URLError(.badURL))
+                return
+            }
+            let local = root.appendingPathComponent(rel)
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                guard let self = self else { return }
+                let size = (try? local.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                if size <= Workspace.pythonBinaryLimit, let data = Workspace.coordReadData(local) {
+                    DispatchQueue.main.async { self.respond(task, url, data, "application/octet-stream") }
+                } else {
+                    DispatchQueue.main.async { self.fail(task, URLError(.fileDoesNotExist)) }
+                }
+            }
+            return
+        }
+
         // Libraries installed from PyPI: served from the iPad only
         if path.hasPrefix("/pypi/") {
             let name = String(path.dropFirst("/pypi/".count))
@@ -612,6 +635,9 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
     @Published var ready = false
     @Published var running = false
     var onFilesWritten: (([String: String]) -> Void)?     // the workspace saves what the program wrote
+    // the folder and its files that aren't text (path → "size:date"): Python copies the new or changed ones
+    // before each run, from pyapp://localhost/ws/… (served by PyodideScheme from the folder)
+    var workspace: (() -> (URL, [String: String])?)?
     // Notebooks: the cell that is running, and who waits for each result
     @Published private(set) var cellBusy: String?
     private var cellReplies: [String: (NotebookCellResult) -> Void] = [:]
@@ -1137,11 +1163,40 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
             out.append(q.name)
         return json.dumps(out)
 
+    # the files that aren't text (PDFs, images…) copied by the page (syncBinaries): they stay between runs
+    _ws_bins = "{}"
+    _ws_bin_snap = {}
+
+    def _ws_stamp(full):
+        st = os.stat(full)
+        return (st.st_size, st.st_mtime_ns)
+
     def _sync_ws(files_json, rel):
-        global _ws_snapshot
-        import shutil
+        global _ws_snapshot, _ws_bin_snap
         base = "/home/pyodide/ws"
-        shutil.rmtree(base, ignore_errors=True)
+        keep = set(json.loads(_ws_bins or "{}"))
+        # everything else goes away (like before), the binary files of the folder stay
+        if os.path.isdir(base):
+            for root, dirs, names in os.walk(base, topdown=False):
+                for f in names:
+                    full = os.path.join(root, f)
+                    if os.path.relpath(full, base) not in keep:
+                        try:
+                            os.remove(full)
+                        except Exception:
+                            pass
+                for x in dirs:
+                    try:
+                        os.rmdir(os.path.join(root, x))
+                    except Exception:
+                        pass
+        os.makedirs(base, exist_ok=True)
+        _ws_bin_snap = {}
+        for p in keep:
+            try:
+                _ws_bin_snap[p] = _ws_stamp(os.path.join(base, p))
+            except Exception:
+                pass
         files = json.loads(files_json)
         _ws_snapshot = dict(files)
         for p, text in files.items():
@@ -1160,8 +1215,10 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
         os.chdir(d)
         importlib.invalidate_caches()
     
-    # Text files the program created or changed (open(..., "w") / "a"): they go back to the folder
+    # Files the program created or changed (open(..., "w") / "a" / "wb"): they go back to the folder.
+    # Text as text; anything else (a PNG, a PDF, a zip…) as "\\0idle-bin:" + base64 (GitHash.binPrefix)
     def _ws_changes():
+        import base64
         base = "/home/pyodide/ws"
         out = {}
         for root, dirs, names in os.walk(base):
@@ -1170,15 +1227,30 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
                 full = os.path.join(root, f)
                 rel = os.path.relpath(full, base)
                 try:
-                    if os.path.getsize(full) > 2000000:
+                    stamp = _ws_stamp(full)
+                    known_bin = rel in _ws_bin_snap
+                    if known_bin and _ws_bin_snap[rel] == stamp:
                         continue
-                    with open(full, encoding="utf-8") as fh:
-                        text = fh.read()
+                    size = stamp[0]
+                    if size > 50000000:
+                        continue
+                    with open(full, "rb") as fh:
+                        data = fh.read()
+                    text = None
+                    if not known_bin and b"\\0" not in data:
+                        try:
+                            text = data.decode("utf-8")
+                        except UnicodeDecodeError:
+                            text = None
+                    if text is not None:
+                        if size <= 2000000 and _ws_snapshot.get(rel) != text:
+                            out[rel] = text
+                            _ws_snapshot[rel] = text
+                    else:
+                        _ws_bin_snap[rel] = stamp
+                        out[rel] = "\\0idle-bin:" + base64.b64encode(data).decode("ascii")
                 except Exception:
                     continue
-                if _ws_snapshot.get(rel) != text:
-                    out[rel] = text
-                    _ws_snapshot[rel] = text
         return json.dumps(out)
     
     # --- Step-by-step visualizer: records every step (frames, objects, output) like Python Tutor
@@ -1414,7 +1486,35 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
         post('ready', '');
       } catch (e) { post('err', 'Loading error: ' + String(e)); }
     }
-    function syncFiles(files, dir) {
+    // the files of the folder that aren't text (PDFs, images…): Swift says which ones there are (setBins, before
+    // each run), the new or changed ones are fetched from the app (pyapp://localhost/ws/…) and kept in Python's folder
+    let pendingBins = null;
+    const binStamps = {};
+    function setBins(b) { pendingBins = b || {}; }
+    async function syncBinaries() {
+      if (!pendingBins) return;
+      const want = pendingBins;
+      pendingBins = null;
+      const FS = pyodide.FS, base = "/home/pyodide/ws/";
+      for (const p of Object.keys(binStamps)) {
+        if (!(p in want)) { try { FS.unlink(base + p); } catch (e) {} delete binStamps[p]; }
+      }
+      for (const p of Object.keys(want)) {
+        if (binStamps[p] === want[p]) continue;
+        try {
+          const r = await fetch("pyapp://localhost/ws/" + p.split("/").map(encodeURIComponent).join("/"));
+          if (!r.ok) continue;
+          const data = new Uint8Array(await r.arrayBuffer());
+          let d = base.slice(0, -1);
+          for (const part of p.split("/").slice(0, -1)) { d += "/" + part; try { FS.mkdir(d); } catch (e) {} }
+          FS.writeFile(base + p, data);
+          binStamps[p] = want[p];
+        } catch (e) {}
+      }
+      pyodide.globals.set("_ws_bins", JSON.stringify(binStamps));
+    }
+    async function syncFiles(files, dir) {
+      try { await syncBinaries(); } catch (e) {}
       try {
         pyodide.globals.set("_ws_files", files);
         pyodide.globals.set("_ws_dir", dir);
@@ -1429,7 +1529,7 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
     }
     async function run(code, files, dir) {
       try {
-        syncFiles(files, dir);
+        await syncFiles(files, dir);
         await pyodide.loadPackagesFromImports(code);
         pyodide.globals.set("_user_code", code);
         pyodide.runPython("_run_user(_user_code)");
@@ -1545,7 +1645,7 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
     // --- SQL files (.sql)
     async function runSQL(code, files, dir, name) {
       try {
-        syncFiles(files, dir);
+        await syncFiles(files, dir);
         await pyodide.loadPackage("sqlite3");
         pyodide.globals.set("_sql_code", code);
         const r = JSON.parse(String(pyodide.runPython("_run_sql(_sql_code)")));
@@ -1556,7 +1656,7 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
 
     async function runDebug(code, bps, first, files, dir) {
       try {
-        syncFiles(files, dir);
+        await syncFiles(files, dir);
         await pyodide.loadPackagesFromImports(code);
         pyodide.globals.set("_dbg_code", code);
         pyodide.globals.set("_dbg_bps", JSON.stringify(bps));
@@ -1566,9 +1666,9 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
       collectFiles();
       post('done', '');
     }
-    function replStart(files, dir) {
+    async function replStart(files, dir) {
       try {
-        syncFiles(files, dir);
+        await syncFiles(files, dir);
         post('repl', String(pyodide.runPython("_repl_reset()")));
       } catch (e) { report(e); post('repl', '{}'); }
     }
@@ -1582,7 +1682,7 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
     }
     async function runViz(code, files, dir) {
       try {
-        syncFiles(files, dir);
+        await syncFiles(files, dir);
         await pyodide.loadPackagesFromImports(code);
         pyodide.globals.set("_viz_code", code);
         const r = await pyodide.runPythonAsync("_run_viz(_viz_code, 500)");
@@ -1594,7 +1694,7 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
     async function runCell(id, key, code, files, dir) {
       let r = '';
       try {
-        syncFiles(files, dir);
+        await syncFiles(files, dir);
         try { await pyodide.loadPackagesFromImports(code); } catch (e) {}
         pyodide.globals.set("_nb_key", key);
         pyodide.globals.set("_nb_code", code);
@@ -1674,6 +1774,7 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
     
     // Code, files of the folder (JSON) and folder of the file, ready for JavaScript
     private func payload(_ code: String, _ name: String, _ files: [String: String]) -> String? {
+        pushBinaries()
         let filesJSON = (try? JSONSerialization.data(withJSONObject: files))
             .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
         guard let data = try? JSONSerialization.data(withJSONObject: [code, filesJSON, Workspace.parent(name)]),
@@ -1681,6 +1782,16 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
         return json
     }
     
+    // Tells the page which binary files the folder has (before the run that syncs the files): the page fetches
+    // the new or changed ones from the scheme handler and puts them in Python's folder
+    private func pushBinaries() {
+        guard let (root, bins) = workspace?() else { return }
+        scheme.workspaceRoot = root
+        guard let d = try? JSONSerialization.data(withJSONObject: bins),
+              let j = String(data: d, encoding: .utf8) else { return }
+        webView.evaluateJavaScript("setBins(\(j))", completionHandler: nil)
+    }
+
     // A Run pressed while Python is still loading isn't lost any more: it waits here and starts by itself
     // as soon as Python is ready (before, the first tap after opening the app did nothing).
     private var pendingRun: (() -> Void)?

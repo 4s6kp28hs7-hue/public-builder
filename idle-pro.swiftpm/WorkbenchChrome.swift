@@ -131,12 +131,9 @@ extension ContentView {
                          help: "Toggle Primary Side Bar (⌘B)", active: showSidebar, agentID: "title.toggleSideBar") { toggleSidebar() }
             ActionButton(icon: showPanel ? .layoutPanel : .layoutPanelOff,
                          help: "Toggle Panel (⌘J)", active: showPanel, agentID: "title.togglePanel") { togglePanel(panelTab) }
-            if settings.pdfEnabled {
-                ActionButton(icon: showPDF ? .layoutSidebarRight : .layoutSidebarRightOff,
-                             help: "Toggle Secondary Side Bar · PDF (⌥⌘B)", active: showPDF, agentID: "title.togglePDF") {
-                    withAnimation(.easeInOut(duration: 0.15)) { showChat = false; showLocalAI = false; showPDF.toggle() }
-                }
-            }
+            ActionButton(icon: secondaryOpen ? .layoutSidebarRight : .layoutSidebarRightOff,
+                         help: "Toggle Secondary Side Bar (⌥⌘B)", active: secondaryOpen,
+                         agentID: "title.toggleSecondarySideBar") { toggleSecondarySideBar() }
         }
     }
 
@@ -302,9 +299,7 @@ extension ContentView {
         m.append(VSMenuItem.item("Primary Side Bar", "⌘B", checked: showSidebar) { toggleSidebar() })
         m.append(VSMenuItem.item("Panel", "⌘J", checked: showPanel) { togglePanel(panelTab) })
         m.append(VSMenuItem.item("Maximized Panel", checked: panelMaximized) { toggleMaximizedPanel() })
-        if settings.pdfEnabled {
-            m.append(VSMenuItem.item("Secondary Side Bar (PDF)", "⌥⌘B", checked: showPDF) { perform(.togglePDF) })
-        }
+        m.append(VSMenuItem.item("Secondary Side Bar", "⌥⌘B", checked: secondaryOpen) { toggleSecondarySideBar() })
         m.append(VSMenuItem.item("Live Preview", checked: showPreview) {
             if showPreview { closeLivePreview() } else { showLivePreview() }
         })

@@ -81,7 +81,7 @@ enum ExtensionDocs {
     the folder, a missing permission) reject their Promise with a message: catch them or they show up as errors.
 
     Limits: only the open folder (paths are relative to it, like "src/app.py"; "..", "~" and absolute paths are
-    refused); text files up to 10 MB (binaries as base64, see workspace); no other workers; no LSP, debug adapters, themes or Source Control providers.
+    refused); text files up to 10 MB; other files (PDFs, images…) as base64, 50 MB at once or in pieces (see workspace); no other workers; no LSP, debug adapters, themes or Source Control providers.
     Old synchronous calls (idle.editor.getText(), idle.workspace.read(p)) still work; prefer the Promise ones.
     """
 
@@ -137,7 +137,8 @@ enum ExtensionDocs {
     Only the open folder; paths relative to it ("data/input.csv"). Outside → refused.
         idle.workspace.name()            → the folder's name
         idle.workspace.files()           → [paths] of the text files (synchronous, kept up to date)
-        await idle.workspace.listFiles() → the same, fresh
+        await idle.workspace.listFiles() → [paths] of EVERY file, like the Explorer: also PDFs, images, archives…
+        await idle.workspace.listFiles({text: true}) → only the text files, fresh
         await idle.workspace.readFile(p) → the text ("" if it doesn't exist); waits for iCloud if needed
         await idle.workspace.exists(p)   → true / false (files and folders)
     With // @permission files.write (otherwise the Promise rejects and says what to add):
@@ -147,14 +148,18 @@ enum ExtensionDocs {
         await idle.workspace.createFolder(p)
         await idle.workspace.deleteFile(p)         ALWAYS asks the user (alert or notification); goes to Idle Pro's Trash
                                                    (a folder too; deleteFolder(p) and delete(p) are the same call)
-        await idle.workspace.copy(from, to)        a file (text or binary, max 25 MB); fails if `to` exists
-        await idle.workspace.writeBinary(p, base64)   an image, a zip… (max 10 MB); not for a text file open in the editor
+        await idle.workspace.copy(from, to)        a file (text or binary, max 50 MB); fails if `to` exists
+        await idle.workspace.writeBinary(p, base64)   an image, a zip… (max 50 MB); not for a text file open in the editor
     For everyone:
         await idle.workspace.stat(p)     → {type: "file" | "folder", size (bytes), modified (ms), text: bool, open: bool}
-        await idle.workspace.readBinary(p) → base64 of the bytes (max 10 MB): e.g. `data:image/png;base64,` + it in a page
+        await idle.workspace.readBinary(p) → base64 of the bytes (max 50 MB): e.g. `data:image/png;base64,` + it in a page
+        await idle.workspace.readBinary(p, {offset, length}) → base64 of a piece (any size; at most 16 MB a time):
+          const size = (await idle.workspace.stat(p)).size;
+          for (let o = 0; o < size; o += 8e6) { const part = await idle.workspace.readBinary(p, {offset: o, length: 8e6}); … }
     Watch: idle.workspace.onDidChangeFiles(f({created, deleted, changed})).
     Example:
         const py = (await idle.workspace.listFiles()).filter(f => f.endsWith(".py"));
+        const pdfs = (await idle.workspace.listFiles()).filter(f => f.toLowerCase().endsWith(".pdf"));
         for (const f of py) { const text = await idle.workspace.readFile(f); /* … */ }
     """
 
@@ -396,7 +401,7 @@ enum ExtensionDocs {
       };
       workspace: {
         name(): string; files(): string[];
-        listFiles(): Promise<string[]>; readFile(path: string): Promise<string>; exists(path: string): Promise<boolean>;
+        listFiles(options?: { text?: boolean }): Promise<string[]>;     // every file; {text: true}: only text files readFile(path: string): Promise<string>; exists(path: string): Promise<boolean>;
         read(path: string): string;                                                   // old, synchronous
         writeFile(path: string, text: string): Promise<void>;     // these need // @permission files.write
         createFile(path: string, text: string): Promise<void>;
@@ -407,7 +412,7 @@ enum ExtensionDocs {
         copy(from: string, to: string): Promise<void>;
         writeBinary(path: string, base64: string): Promise<void>;
         stat(path: string): Promise<{ type: "file" | "folder"; size: number; modified: number; text: boolean; open: boolean }>;
-        readBinary(path: string): Promise<string>;               // base64
+        readBinary(path: string, piece?: { offset?: number; length?: number }): Promise<string>;   // base64 (50 MB whole, pieces ≤ 16 MB)
         onDidChangeFiles(f: (e: { created: string[]; deleted: string[]; changed: string[] }) => void): Disposable;
       };
       window: {

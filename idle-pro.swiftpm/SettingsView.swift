@@ -5,7 +5,7 @@ enum AppInfo {
     static let version = "2.0.0 Pro"
     // The version of GitHub: the IPA gets it from the build workflow (Info.plist "IdleBuild"); a Swift
     // Playgrounds zip shows the build it will become and the commit it starts from
-    static let playgroundsBuild = "build-75 · 91748de (non-store)"
+    static let playgroundsBuild = "build-76 · d6865b4 (non-store)"
     static var build: String { (Bundle.main.object(forInfoDictionaryKey: "IdleBuild") as? String) ?? playgroundsBuild }
     static let author = "Tommaso Lancaster"
     static let year = "2026"
@@ -416,11 +416,6 @@ struct SettingsOverlay: View {
             Toggle("Cheat Sheet", isOn: $settings.cheatEnabled)
                 .agentToggle("settings.cheatEnabled", "Cheat Sheet", isOn: $settings.cheatEnabled)
             Text("Shows the Cheat Sheet button (⌥⌘C): a Python summary with strings, lists, dictionaries, files and more, searchable with ⌘F. It's also where the autocomplete descriptions come from.")
-                .font(.caption).foregroundStyle(.secondary)
-            Toggle("PDF viewer", isOn: $settings.pdfEnabled)
-                .agentToggle("settings.pdfEnabled", "PDF viewer", isOn: $settings.pdfEnabled)
-                .padding(.top, 4)
-            Text("Shows the PDF button (⌥⌘P): attach a PDF to each file, like the text of an exercise, and read it next to the code. Drag the handle to resize it; on narrow windows it opens on top of the editor.")
                 .font(.caption).foregroundStyle(.secondary)
             Toggle("Hide terminal when writing code", isOn: $settings.hideTerminalWhileTyping)
                 .agentToggle("settings.hideTerminalWhileTyping", "Hide terminal when writing code", isOn: $settings.hideTerminalWhileTyping)

@@ -122,7 +122,7 @@ final class AgentTools {
     }
 
     static let specs: [Spec] = [
-        Spec(name: "list_files", description: "List every file of the folder open in Idle Pro.", schema: obj([:], [])),
+        Spec(name: "list_files", description: "List every file of the folder open in Idle Pro (also PDFs, images and other files that aren't text, marked with their type and size).", schema: obj([:], [])),
         Spec(name: "read_file", description: "Read a text file of the folder.",
              schema: obj(["path": ["type": "string", "description": "Path in the folder, like main.py or src/app.py"]], ["path"])),
         Spec(name: "get_open_file", description: "The file open in the editor: its path, its text, the cursor line and the selected text.",
@@ -203,11 +203,26 @@ final class AgentTools {
         let path = AgentTools.cleanPath(input["path"] as? String ?? "")
         switch name {
         case "list_files":
-            let list = ws.names
+            // every file, like the Explorer: text files as they are, the others (PDFs, images, archives…)
+            // with their type and size, since read_file can't read them as text
+            let docs = Set(ws.documents)
+            let all = (ws.names + ws.documents).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+            let list = all.map { p -> String in
+                guard docs.contains(p) else { return p }
+                var size = ""
+                if let v = try? ws.absoluteURL(p).resourceValues(forKeys: [.fileSizeKey, .totalFileSizeKey]),
+                   let n = v.totalFileSize ?? v.fileSize {
+                    size = ", " + ByteCountFormatter.string(fromByteCount: Int64(n), countStyle: .file)
+                }
+                return p + "  (" + FileTypes.displayName(p) + size + ", not text)"
+            }
             return AgentResult(text: list.isEmpty ? "(the folder is empty)" : list.joined(separator: "\n"),
                                detail: "\(list.count) files")
 
         case "read_file":
+            if ws.documents.contains(path) {
+                return AgentResult(text: "\(path) isn't a text file (\(FileTypes.displayName(path))). Python sees it in the folder (open(path, \"rb\"), up to 50 MB); open_file shows it in a tab; extensions read it with idle.workspace.readBinary.", isError: true)
+            }
             guard ws.names.contains(path) else { return AgentResult(text: "There is no file \(path).", isError: true) }
             let t = ws.readText(path)
             return AgentResult(text: t.count > 120_000 ? String(t.prefix(120_000)) + "\n… (cut)" : t,
@@ -244,6 +259,11 @@ final class AgentTools {
                                detail: "\(lines.count) lines")
 
         case "open_file":
+            if ws.documents.contains(path) {
+                // a PDF, an image, a video…: its own tab with the viewer
+                openFile?(path, nil)
+                return AgentResult(text: "Opened \(path) (\(FileTypes.displayName(path))) in its tab.")
+            }
             guard ws.names.contains(path) else { return AgentResult(text: "There is no file \(path).", isError: true) }
             openFile?(path, input["line"] as? Int)
             return AgentResult(text: "Opened \(path).")

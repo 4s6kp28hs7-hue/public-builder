@@ -91,7 +91,7 @@ struct AppMenus: Commands {
                 .keyboardShortcut("b", modifiers: .command)
             Button("Toggle Panel") { AppCommand.toggleTerminal.send() }
                 .keyboardShortcut("j", modifiers: .command)
-            Button("Toggle Secondary Side Bar (PDF)") { AppCommand.togglePDF.send() }
+            Button("Toggle Secondary Side Bar") { AppCommand.togglePDF.send() }
                 .keyboardShortcut("b", modifiers: [.command, .option])
             Button("Toggle Symbol Bar") { AppCommand.toggleSymbols.send() }
                 .keyboardShortcut("s", modifiers: [.command, .option])

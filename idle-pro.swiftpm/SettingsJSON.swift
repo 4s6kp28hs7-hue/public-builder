@@ -36,8 +36,7 @@ enum SettingsJSON {
             ("terminal.hideWhileTyping", b(s.hideTerminalWhileTyping)),
             ("python.version", q(s.pythonVersion)),
             ("idle.visualize.enabled", b(s.vizEnabled)),
-            ("idle.cheatSheet.enabled", b(s.cheatEnabled)),
-            ("idle.pdfPanel.enabled", b(s.pdfEnabled))
+            ("idle.cheatSheet.enabled", b(s.cheatEnabled))
         ]
         var out = "// Your settings: change a value and save (⌘S or the Save button) to apply it.\n"
         out += "// workbench.colorTheme and workbench.syntaxColors take the name shown in Settings.\n{\n"
@@ -92,7 +91,6 @@ enum SettingsJSON {
         bool("terminal.hideWhileTyping") { s.hideTerminalWhileTyping = $0 }
         bool("idle.visualize.enabled") { s.vizEnabled = $0 }
         bool("idle.cheatSheet.enabled") { s.cheatEnabled = $0 }
-        bool("idle.pdfPanel.enabled") { s.pdfEnabled = $0 }
         let known: Set<String> = ["workbench.colorTheme", "workbench.syntaxColors", "workbench.accentColor",
                                   "workbench.layout.modern", "editor.fontSize", "editor.minimap.enabled",
                                   "editor.stickyScroll.enabled", "editor.bracketPairColorization.enabled",

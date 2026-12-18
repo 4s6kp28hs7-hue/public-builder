@@ -186,12 +186,11 @@ extension ContentView {
     // Indent of a tree level (VS Code: 8 pt per level + the 16 pt twistie)
     private func indent(_ depth: Int) -> CGFloat { 8 + CGFloat(depth) * 8 }
 
-    // A file that isn't text: a PDF opens in the PDF side bar, next to the open file; anything else (images,
-    // audio, archives, binaries…) opens in a tab with its viewer (FileViewer.swift)
+    // A file that isn't text (PDFs, images, audio, archives, binaries…): it opens in a tab with its viewer,
+    // like any other file (FileViewer.swift); "Open to the Side" puts it next to the code
     private func documentRow(_ row: TreeRow) -> some View {
-        let pdf = FileTypes.kind(row.path) == .pdf
-        let id = (pdf ? "explorer.pdf:" : "explorer.file:") + row.path
-        let selected = !pdf && ws.activeName == row.path && activeSpecial == nil
+        let id = "explorer.file:" + row.path
+        let selected = ws.activeName == row.path && activeSpecial == nil
         return HStack(spacing: 6) {
             Color.clear.frame(width: 16)
             FileIcon(path: row.path)
@@ -211,7 +210,8 @@ extension ContentView {
             openOther(row.path)
         }
         .vsContextMenu(agent: id) {
-            [VSMenuItem.item(pdf ? "Show Next to the Open File" : "Open") { openOther(row.path) },
+            [VSMenuItem.item("Open") { openOther(row.path) },
+             VSMenuItem.item("Open to the Side") { openToSide(row.path) },
              VSMenuItem.item("Share…") { shareOther(row.path) },
              VSMenuItem.separator,
              VSMenuItem.item("Copy") { ws.copyToClipboard(row.path) },
@@ -222,7 +222,6 @@ extension ContentView {
     }
     
     func openOther(_ path: String) {
-        if FileTypes.kind(path) == .pdf { openDocument(path); return }
         activeSpecial = nil
         ws.open(path)
         if narrow { withAnimation(.easeInOut(duration: 0.2)) { showSidebar = false } }
@@ -236,28 +235,6 @@ extension ContentView {
             pop.sourceRect = CGRect(x: top.view.bounds.midX, y: 60, width: 1, height: 1)
         }
         top.present(vc, animated: true)
-    }
-    
-    func openDocument(_ path: String) {
-        guard settings.pdfEnabled else {
-            ws.notice = "Turn on the PDF side bar in Settings to read PDFs next to your code."
-            return
-        }
-        guard let file = ws.activeName, activeSpecial == nil else {
-            ws.notice = "Open a code file first: the PDF is shown next to it (each file keeps its own PDF)."
-            return
-        }
-        if PDFStore.shared.attach(ws.absoluteURL(path), key: ws.fileKey(file)) {
-            withAnimation(.easeInOut(duration: 0.2)) {
-                showChat = false
-                showLocalAI = false
-                showPreview = false
-                showPDF = true
-            }
-            if narrow { withAnimation(.easeInOut(duration: 0.2)) { showSidebar = false } }
-        } else {
-            ws.notice = "Couldn't open \(Workspace.displayName(path))."
-        }
     }
     
     // computer use: a file or folder dragged by Claude onto a folder ("" = the top level)

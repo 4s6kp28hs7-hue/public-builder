@@ -103,8 +103,9 @@ extension ExtensionHost {
             }
             guard !ws.folders.contains(p) else { return (true, ExtFail(message: "\(p) is a folder.")) }
             let b64 = s(1)
-            guard b64.count <= 14_000_000, let data = Data(base64Encoded: b64, options: .ignoreUnknownCharacters) else {
-                return (true, ExtFail(message: "writeBinary needs base64 (at most 10 MB)."))
+            guard b64.count <= ExtensionHost.binaryLimit / 3 * 4 + 8,
+                  let data = Data(base64Encoded: b64, options: .ignoreUnknownCharacters) else {
+                return (true, ExtFail(message: "writeBinary needs base64 (at most 50 MB)."))
             }
             if Workspace.isText(p) && ws.cachedText(p) != nil {
                 return (true, ExtFail(message: "\(p) is open in the editor as text: use writeFile."))
@@ -136,10 +137,30 @@ extension ExtensionHost {
         case "readBinary":
             guard let p = ExtensionHost.insideFolder(s(0)), let ws = ws else { return ExtFail(message: "Outside the open folder.") }
             guard ws.names.contains(p) || ws.documents.contains(p) else { return ExtFail(message: "There is no file \(p).") }
+            // a piece: readBinary(p, {offset, length}) — any size, at most 16 MB a time
+            if a.count >= 3 {
+                let offset = max(0, (a[1] as? NSNumber)?.intValue ?? Int(s(1)) ?? 0)
+                let length = min(ExtensionHost.binaryChunk, max(0, (a[2] as? NSNumber)?.intValue ?? Int(s(2)) ?? 0))
+                if let t = ws.cachedText(p) {
+                    let d = Data(t.utf8)
+                    guard offset < d.count else { return "" }
+                    return d.subdata(in: offset..<min(d.count, offset + length)).base64EncodedString()
+                }
+                let piece = await ExtensionHost.readPiece(ws.absoluteURL(p), offset: offset, length: length)
+                guard let d = piece else { return ExtFail(message: "Couldn't read \(p).") }
+                return d.base64EncodedString()
+            }
             if let t = ws.cachedText(p) { return Data(t.utf8).base64EncodedString() }
-            let data = await ExtensionHost.readData(ws.absoluteURL(p))
+            let u = ws.absoluteURL(p)
+            if let v = try? u.resourceValues(forKeys: [.fileSizeKey, .totalFileSizeKey]),
+               let size = v.totalFileSize ?? v.fileSize, size > ExtensionHost.binaryLimit {
+                return ExtFail(message: "\(p) is \(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)): more than 50 MB. Read it in pieces: readBinary(p, {offset, length}) (stat(p).size tells the size).")
+            }
+            let data = await ExtensionHost.readData(u)
             guard let d = data else { return ExtFail(message: "Couldn't read \(p).") }
-            guard d.count <= 10_000_000 else { return ExtFail(message: "\(p) is bigger than 10 MB.") }
+            guard d.count <= ExtensionHost.binaryLimit else {
+                return ExtFail(message: "\(p) is bigger than 50 MB: read it in pieces with readBinary(p, {offset, length}).")
+            }
             return d.base64EncodedString()
         case "copy":
             guard let from = ExtensionHost.insideFolder(s(0)), let to = ExtensionHost.insideFolder(s(1)),
@@ -157,7 +178,7 @@ extension ExtensionHost {
                 ws.agentWrite(to, text)
             } else {
                 let data = await ExtensionHost.readData(ws.absoluteURL(from))
-                guard let d = data, d.count <= 25_000_000 else { return ExtFail(message: "Couldn't read \(from) (max 25 MB).") }
+                guard let d = data, d.count <= ExtensionHost.binaryLimit else { return ExtFail(message: "Couldn't read \(from) (max 50 MB).") }
                 ws.applyPythonWrites([to: GitHash.marker(d)])
             }
             return true
@@ -167,6 +188,34 @@ extension ExtensionHost {
     }
 
     // the bytes of a file away from the interface (a file in iCloud is downloaded first)
+    // readBinary / writeBinary: a whole file up to 50 MB; bigger files are read in pieces of 16 MB at most
+    static let binaryLimit = 50 * 1024 * 1024
+    static let binaryChunk = 16 * 1024 * 1024
+
+    // a piece of a file (readBinary with offset and length), read in the background
+    static func readPiece(_ u: URL, offset: Int, length: Int) async -> Data? {
+        await withCheckedContinuation { c in
+            DispatchQueue.global(qos: .userInitiated).async {
+                var out: Data?
+                func read(_ x: URL) {
+                    guard let h = try? FileHandle(forReadingFrom: x) else { return }
+                    defer { try? h.close() }
+                    do {
+                        try h.seek(toOffset: UInt64(offset))
+                        out = try h.read(upToCount: length) ?? Data()
+                    } catch { out = nil }
+                }
+                if Workspace.isOnDevice(u) {
+                    read(u)
+                } else {
+                    var err: NSError?
+                    NSFileCoordinator().coordinate(readingItemAt: u, options: [], error: &err) { read($0) }
+                }
+                c.resume(returning: out)
+            }
+        }
+    }
+
     static func readData(_ u: URL) async -> Data? {
         await withCheckedContinuation { c in
             DispatchQueue.global(qos: .userInitiated).async { c.resume(returning: Workspace.coordReadData(u)) }

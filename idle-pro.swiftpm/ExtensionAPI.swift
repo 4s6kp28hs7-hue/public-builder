@@ -738,7 +738,8 @@ enum ExtensionAPI {
           name: function () { return state.folder || ""; },
           // new (Promises)
           readFile: function (p) { return call("read", [String(p)]); },
-          listFiles: function () { return call("files", []); },
+          // every file of the folder (PDFs, images… too); listFiles({text: true}) = only the text files
+          listFiles: function (o) { return call("files", o && o.text ? [{text: true}] : []); },
           exists: function (p) { return call("exists", [String(p)]); },
           // they need "// @permission files.write"; deleteFile asks the user every time
           writeFile: function (p, t) { return call("writeFile", [String(p), t == null ? "" : String(t)]); },
@@ -751,7 +752,12 @@ enum ExtensionAPI {
           copy: function (from, to) { return call("copy", [String(from), String(to)]); },
           // {type: "file" | "folder", size, modified (ms), text, open}
           stat: function (p) { return call("stat", [String(p)]); },
-          readBinary: function (p) { return call("readBinary", [String(p)]); },          // → base64 (max 10 MB)
+          // → base64 of the whole file (max 50 MB), or of a piece: readBinary(p, {offset, length}) (any size, 16 MB a time)
+          readBinary: function (p, o) {
+            return o && (o.offset != null || o.length != null)
+              ? call("readBinary", [String(p), Number(o.offset || 0), Number(o.length == null ? 16777216 : o.length)])
+              : call("readBinary", [String(p)]);
+          },
           writeBinary: function (p, b64) { return call("writeBinary", [String(p), String(b64 == null ? "" : b64)]); },
           // f({created: [...], deleted: [...], changed: [...]}) — changed: files saved
           onDidChangeFiles: on("files")

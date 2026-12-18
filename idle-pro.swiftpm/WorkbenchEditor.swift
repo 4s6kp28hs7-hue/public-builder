@@ -34,46 +34,121 @@ extension ContentView {
         }
     }
     
+    // The groups share the room by their weights (like the split terminals); the lines between them are
+    // sashes: drag to resize, double tap to make them equal again
     @ViewBuilder private var editorGrid: some View {
-        let n = groups.count
-        if n <= 1 {
+        if groups.count <= 1 {
             groupPane(0)
-        } else if editorLayout == .grid && n == 4 {
-            VStack(spacing: 0) {
-                HStack(spacing: 0) {
-                    groupPane(0)
-                    groupDivider(vertical: true)
-                    groupPane(1)
-                }
-                groupDivider(vertical: false)
-                HStack(spacing: 0) {
-                    groupPane(2)
-                    groupDivider(vertical: true)
-                    groupPane(3)
-                }
-            }
-        } else if editorLayout == .twoRows {
-            VStack(spacing: 0) {
-                ForEach(Array(groups.enumerated()), id: \.element.id) { pair in
-                    if pair.offset > 0 { groupDivider(vertical: false) }
-                    groupPane(pair.offset)
-                }
-            }
         } else {
-            HStack(spacing: 0) {
-                ForEach(Array(groups.enumerated()), id: \.element.id) { pair in
-                    if pair.offset > 0 { groupDivider(vertical: true) }
-                    groupPane(pair.offset)
-                }
+            GeometryReader { geo in
+                AnyView(splitGroups(geo.size))
             }
         }
     }
-    
-    // editorGroup.border of VS Code
-    private func groupDivider(vertical: Bool) -> some View {
+
+    private func splitGroups(_ size: CGSize) -> AnyView {
+        let n = groups.count
+        if editorLayout == .grid && n == 4 {
+            let cw = max(120, min(size.width - 121, (size.width - 1) * gridSplit.width))
+            let rh = max(90, min(size.height - 91, (size.height - 1) * gridSplit.height))
+            return AnyView(VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    groupPane(0).frame(width: cw)
+                    gridColumnLine(size.width, index: 1)
+                    groupPane(1)
+                }
+                .frame(height: rh)
+                gridRowLine(size.height)
+                HStack(spacing: 0) {
+                    groupPane(2).frame(width: cw)
+                    gridColumnLine(size.width, index: 2)
+                    groupPane(3)
+                }
+            })
+        }
+        let rows = editorLayout == .twoRows
+        let length = rows ? size.height : size.width
+        let ids = groups.map(\.id)
+        let total = max(0.001, ids.reduce(CGFloat(0)) { $0 + groupWeight($1) })
+        let usable = max(1, length - CGFloat(n - 1))
+        let minSize: CGFloat = rows ? 90 : 120
+        let panes = ForEach(Array(groups.enumerated()), id: \.element.id) { pair in
+            groupCell(pair.offset, ids: ids, rows: rows, total: total, usable: usable, minSize: minSize)
+        }
+        return rows ? AnyView(VStack(spacing: 0) { panes }) : AnyView(HStack(spacing: 0) { panes })
+    }
+
+    // a group with the line before it (from the second one): its size comes from its weight
+    private func groupCell(_ i: Int, ids: [UUID], rows: Bool, total: CGFloat, usable: CGFloat, minSize: CGFloat) -> AnyView {
+        let side = max(minSize, usable * groupWeight(ids[i]) / total)
+        let pane = groupPane(i).frame(width: rows ? nil : side, height: rows ? side : nil)
+        guard i > 0 else { return AnyView(pane) }
+        let line = groupLine(ids[i - 1], ids[i], rows: rows, total: total, usable: usable, index: i)
+        if rows { return AnyView(VStack(spacing: 0) { line; pane }) }
+        return AnyView(HStack(spacing: 0) { line; pane })
+    }
+
+    private func groupWeight(_ id: UUID) -> CGFloat { groupWeights[id] ?? 1 }
+
+    // the line between two groups (editorGroup.border of VS Code), with its sash
+    private func groupLine(_ first: UUID, _ second: UUID, rows: Bool, total: CGFloat, usable: CGFloat, index: Int) -> some View {
         Rectangle()
             .fill(VS.border)
-            .frame(width: vertical ? 1 : nil, height: vertical ? nil : 1)
+            .frame(width: rows ? nil : 1, height: rows ? 1 : nil)
+            .overlay {
+                Sash(axis: rows ? .horizontal : .vertical, onChange: { d in
+                    if groupSashStart == nil { groupSashStart = (groupWeight(first), groupWeight(second)) }
+                    guard let st = groupSashStart else { return }
+                    let a = st.0, b = st.1
+                    let minW = total * 0.12
+                    let na = min(max(minW, a + d * total / usable), a + b - minW)
+                    groupWeights[first] = na
+                    groupWeights[second] = a + b - na
+                }, onEnd: { groupSashStart = nil },
+                onDoubleTap: {
+                    let sum = groupWeight(first) + groupWeight(second)
+                    groupWeights[first] = sum / 2
+                    groupWeights[second] = sum / 2
+                },
+                agentID: "sash.editorGroup.\(index)",
+                agentLabel: "Line between editor groups \(index) and \(index + 1)")
+            }
+            .zIndex(1)
+    }
+
+    // the 2x2 grid: one width for both columns, one height for both rows
+    private func gridColumnLine(_ width: CGFloat, index: Int) -> some View {
+        Rectangle()
+            .fill(VS.border)
+            .frame(width: 1)
+            .overlay {
+                Sash(axis: .vertical, onChange: { d in
+                    if gridSashStart == nil { gridSashStart = gridSplit.width }
+                    let f = (gridSashStart ?? 0.5) + d / max(1, width)
+                    gridSplit.width = min(max(f, 0.12), 0.88)
+                }, onEnd: { gridSashStart = nil },
+                onDoubleTap: { gridSplit.width = 0.5 },
+                agentID: index == 1 ? "sash.editorGrid.columns" : "sash.editorGrid.columns.\(index)",
+                agentLabel: "Line between the columns of the editor grid")
+            }
+            .zIndex(1)
+    }
+
+    private func gridRowLine(_ height: CGFloat) -> some View {
+        Rectangle()
+            .fill(VS.border)
+            .frame(height: 1)
+            .overlay {
+                Sash(axis: .horizontal, onChange: { d in
+                    if gridSashStart == nil { gridSashStart = gridSplit.height }
+                    let f = (gridSashStart ?? 0.5) + d / max(1, height)
+                    gridSplit.height = min(max(f, 0.12), 0.88)
+                }, onEnd: { gridSashStart = nil },
+                onDoubleTap: { gridSplit.height = 0.5 },
+                agentID: "sash.editorGrid.rows",
+                agentLabel: "Line between the rows of the editor grid")
+            }
+            .zIndex(1)
     }
     
     // Pieces wrapped in AnyView: the type of the whole editor (every kind of tab, panel, overlay)
@@ -341,11 +416,6 @@ extension ContentView {
                     if showPreview { closeLivePreview() } else { showLivePreview() }
                 }
                 .keyboardShortcut("v", modifiers: [.command, .shift])
-            }
-            if focused && settings.pdfEnabled && activeSpecial == nil && ws.activeName != nil {
-                ActionButton(icon: .splitHorizontal, help: "Open PDF to the Side (⌥⌘B)", active: showPDF, agentID: "editor.pdf") {
-                    perform(.togglePDF)
-                }
             }
             if focused && activeSpecial == nil, let n = ws.activeName {
                 ForEach(extEditorButtons(n)) { b in
@@ -950,10 +1020,10 @@ extension ContentView {
                       role: "problem") { goTo(line: d.line, in: file) }
     }
 
-    // MARK: Secondary side bar: the Live Preview, or the PDF of the open file
+    // MARK: Secondary side bar: Chat, local AI or Live Preview (PDFs open in their own tab)
 
-    // the secondary side bar is open: Chat, Live Preview or PDF
-    var secondaryOpen: Bool { showChat || showLocalAI || showPreview || (showPDF && settings.pdfEnabled) }
+    // the secondary side bar is open
+    var secondaryOpen: Bool { showChat || showLocalAI || showPreview }
 
     @ViewBuilder var secondarySideBar: some View {
         if showLocalAI {
@@ -965,8 +1035,6 @@ extension ContentView {
         } else if showPreview {
             LivePreviewPanel(onClose: { closeLivePreview() })
                 .overlay(alignment: .leading) { if !VS.modern { VS.border.frame(width: 1) } }
-        } else {
-            pdfSideBar
         }
     }
 
@@ -988,7 +1056,6 @@ extension ContentView {
         p.onConsole = { [weak runner] text, error in runner?.log(text, error ? .err : .out, output: true) }
         if let t = livePreviewTarget() { p.open(t, in: ws) }
         withAnimation(.easeInOut(duration: 0.15)) {
-            showPDF = false
             showChat = false
             showLocalAI = false
             showPreview = true
@@ -1002,8 +1069,7 @@ extension ContentView {
                 showChat = false
             } else {
                 showPreview = false
-                showPDF = false
-                showLocalAI = false
+                    showLocalAI = false
                 showChat = true
             }
         }
@@ -1028,8 +1094,7 @@ extension ContentView {
                 showLocalAI = false
             } else {
                 showPreview = false
-                showPDF = false
-                showChat = false
+                    showChat = false
                 showLocalAI = true
             }
         }
@@ -1082,17 +1147,6 @@ extension ContentView {
 
     func isWebFile(_ n: String) -> Bool {
         [.html, .css, .javascript].contains(SyntaxLanguage.of(n)) || TextPreview.isPreviewable(n)
-    }
-
-    var pdfSideBar: some View {
-        PDFPanel(fileKey: ws.activeName.map { ws.fileKey($0) },
-                 fileName: ws.activeName.map { Workspace.displayName($0) } ?? "",
-                 onPick: {
-            pdfTarget = ws.activeName
-            sheet = .pdf
-        },
-                 onClose: { withAnimation(.easeInOut(duration: 0.15)) { showPDF = false } })
-        .overlay(alignment: .leading) { if !VS.modern { VS.border.frame(width: 1) } }
     }
 }
 

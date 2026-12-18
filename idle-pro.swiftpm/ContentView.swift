@@ -590,8 +590,8 @@ enum SpecialTab: RawRepresentable, Identifiable, Hashable {
 }
 
 enum ActiveSheet: Identifiable {
-    case folder, pdf
-    var id: String { self == .folder ? "folder" : "pdf" }
+    case folder
+    var id: String { "folder" }
 }
 
 // The inline text field of the Explorer (new file / new folder / rename)
@@ -628,6 +628,12 @@ struct ContentView: View {
     @State var focusedGroup = 0
     @State var editorLayout: EditorLayout = .single
     @State var dropTarget: Int?                    // the group a tab is being dragged onto
+    // the size of each group (side by side or one above the other), and of the 2x2 grid: dragged with the
+    // line between the groups (sash.editorGroup.N, sash.editorGrid.columns / .rows), double tap = equal
+    @State var groupWeights: [UUID: CGFloat] = [:]
+    @State var groupSashStart: (CGFloat, CGFloat)?
+    @State var gridSplit = CGSize(width: 0.5, height: 0.5)
+    @State var gridSashStart: CGFloat?
     
     // Name of the terminal, like VS Code: zsh, then Python (Run) or Python Debug Console (Debug)
     @State var terminalTitle = "zsh"
@@ -642,11 +648,9 @@ struct ContentView: View {
     @State var panelBase: Double?
     @State var panelMaximized = false
     @State var panelTab: PanelTab = .terminal
-    @State var showPDF = false
     @State var showPreview = false          // the Live Preview in the secondary side bar (instead of the PDF)
     @AppStorage("wb.pdfW") var pdfWidth: Double = 360
     @State var pdfBase: Double?
-    @State var pdfTarget: String?
     @State var showSymbols = (GCKeyboard.coalesced == nil)
     @State var specials: [SpecialTab] = []
     @State var activeSpecial: SpecialTab?
@@ -978,7 +982,7 @@ struct ContentView: View {
             if pdfBase == nil { pdfBase = Double(clampedPDF(w)) }
             pdfWidth = min(max((pdfBase ?? 360) - Double(dx), 220), Double(w) * 0.45)
         }, onEnd: { pdfBase = nil }, onDoubleTap: { pdfWidth = 360 },
-           agentID: "sash.pdf", agentLabel: "Width of the PDF side bar")
+           agentID: "sash.secondarySideBar", agentLabel: "Width of the secondary side bar")
     }
 
     // Editor group above, panel below (two cards in the modern UI)
@@ -1046,13 +1050,8 @@ struct ContentView: View {
         case .toggleSymbols:
             withAnimation(.easeInOut(duration: 0.2)) { showSymbols.toggle() }
         case .togglePDF:
-            if settings.pdfEnabled {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    showChat = false
-                    showLocalAI = false
-                    if showPreview { showPreview = false; showPDF = true } else { showPDF.toggle() }
-                }
-            }
+            // ⌥⌘B: the secondary side bar (Chat, Live Preview, local AI), like VS Code
+            toggleSecondarySideBar()
         case .cheatSheet: if settings.cheatEnabled { openSpecial(.cheatSheet) }
         case .browser: openBrowser()
         case .settings:
@@ -1457,11 +1456,11 @@ struct ContentView: View {
     func toggleZen() {
         withAnimation(.easeInOut(duration: 0.2)) {
             if let saved = zenSaved, saved.count == 4 {
-                showSidebar = saved[0]; showPanel = saved[1]; showChat = saved[2]; showPDF = saved[3]
+                showSidebar = saved[0]; showPanel = saved[1]; showChat = saved[2]; showPreview = saved[3]
                 zenSaved = nil
             } else {
-                zenSaved = [showSidebar, showPanel, showChat, showPDF]
-                showSidebar = false; showPanel = false; showChat = false; showPDF = false
+                zenSaved = [showSidebar, showPanel, showChat, showPreview]
+                showSidebar = false; showPanel = false; showChat = false; showPreview = false
                 showPreview = false
             }
         }
@@ -1912,8 +1911,20 @@ struct ContentView: View {
         case "pwd":
             py.log(shellCwd, .out)
         case "ls":
-            let top = ws.folders.filter { !$0.contains("/") } + ws.names.filter { !$0.contains("/") }
-            if !top.isEmpty { py.log(top.sorted().joined(separator: "    "), .out) }
+            // every file, like the Explorer (PDFs and images too); "ls docs" lists a folder; options like -la are ignored
+            var dir = parts.dropFirst().first { !$0.hasPrefix("-") } ?? ""
+            while dir.hasPrefix("./") { dir.removeFirst(2) }
+            while dir.hasSuffix("/") { dir.removeLast() }
+            if dir == "." { dir = "" }
+            guard dir.isEmpty || ws.folders.contains(dir) else {
+                py.log("ls: \(dir): No such file or directory", .out)
+                break
+            }
+            let here = (ws.folders + ws.names + ws.documents).filter { Workspace.parent($0) == dir }
+                .map { Workspace.displayName($0) }
+            if !here.isEmpty {
+                py.log(here.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }.joined(separator: "    "), .out)
+            }
         case "echo":
             // the quotes go away like in zsh: echo "ciao mondo" → ciao mondo
             let rest = line.dropFirst(cmd.count).trimmingCharacters(in: .whitespaces)
@@ -2087,6 +2098,10 @@ struct WorkbenchChanges: ViewModifier {
         // terminal 1 is the Python of the window; the extra terminals write their files in the folder too
         view.terms.attach(view.py)
         view.terms.onFilesWritten = { files in w.applyPythonWrites(files) }
+        // the PDFs, images, zips… of the folder: Python sees them too (open(p, "rb"), os.listdir, ls)
+        let binaries: () -> (URL, [String: String])? = { [weak w] in w.map { ($0.rootURL, $0.binaryFilesForPython()) } }
+        view.py.workspace = binaries
+        view.terms.workspace = binaries
         // Claude: the folder, Python, the editor, and how to run a file for it
         view.chat.ws = w
         view.chat.py = view.py
@@ -2237,11 +2252,6 @@ struct WorkbenchDialogs: ViewModifier {
         switch s {
         case .folder:
             FolderPicker { url in view.ws.chooseFolder(url) }.ignoresSafeArea()
-        case .pdf:
-            PDFPicker { url in
-                if let n = view.pdfTarget { _ = PDFStore.shared.attach(url, key: view.ws.fileKey(n)) }
-            }
-            .ignoresSafeArea()
         }
     }
 }

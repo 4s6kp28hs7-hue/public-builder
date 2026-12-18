@@ -103,7 +103,7 @@ extension ContentView {
     func toggleSecondarySideBar() {
         if secondaryOpen {
             withAnimation(.easeInOut(duration: 0.15)) {
-                showChat = false; showLocalAI = false; showPreview = false; showPDF = false
+                showChat = false; showLocalAI = false; showPreview = false
             }
         } else {
             toggleChat()

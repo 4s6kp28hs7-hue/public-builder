@@ -73,7 +73,8 @@ final class BridgeClient: ObservableObject {
 
     static let instructions = """
     These tools work inside Idle Pro, a code editor for iPad that looks and works like VS Code.
-    Python runs in Pyodide (CPython in WebAssembly): input() works, the files of the open folder can be read and written,
+    Python runs in Pyodide (CPython in WebAssembly): input() works, the files of the open folder can be read and written
+    (also PDFs, images and other binary files up to 50 MB: open(p, "rb"); files written with "wb" are saved in the folder),
     numpy/pandas/matplotlib are available, pure-Python packages can be installed (await micropip.install in run_python,
     or pip install with terminal_run). No subprocesses, no raw sockets. It also runs .js files (like node), .sql files (SQLite)
     and Jupyter notebooks (notebook_read, notebook_edit, notebook_run), and has an integrated browser (browser_ tools).
@@ -97,8 +98,8 @@ final class BridgeClient: ObservableObject {
     buttons without an id are a11y:<label>. Source Control: scm.message, scm.commitButton, scm.change:<path>/stage.
     When the terminal shows lines you typed, they are marked in orange with your name.
     drag moves a tab to another group (editor.tabs.N), a file into a folder, or resizes with a sash (sash.sideBar,
-    sash.panel, sash.pdf: dx/dy). press_shortcut presses keys like ⇧⌘P, ⌘B, F5. Notebook cells: notebook.cellN
-    (type into it, submit runs it), notebook.cellN.run; the browser: browser.address, inspect.toggle (Chrome DevTools of the page, inspect.dock puts them on the right or at the bottom; browser_devtools sends DevTools Protocol commands); files that aren't text open as previews (images, audio/video, fonts, 3D, SQLite: sqlite.table:<name>, sqlite.query; archives: Extract All); editor.preview also previews Markdown, CSV and SVG (livePreview.fullScreen shows it over the whole window); long_press on explorer.empty, a file or a folder has Paste (files, images or text of the clipboard) and Copy; the chats: chat.input,
+    sash.panel, sash.secondarySideBar, sash.editorGroup.N between split editors, sash.editorGrid.columns / .rows: dx/dy). press_shortcut presses keys like ⇧⌘P, ⌘B, F5. Notebook cells: notebook.cellN
+    (type into it, submit runs it), notebook.cellN.run; the browser: browser.address, inspect.toggle (Chrome DevTools of the page, inspect.dock puts them on the right or at the bottom; browser_devtools sends DevTools Protocol commands); files that aren't text open as previews in their tab (PDFs: viewer.pdf.next / .previous and the pdf tool; images, audio/video, fonts, 3D, SQLite: sqlite.table:<name>, sqlite.query; archives: Extract All); editor.preview also previews Markdown, CSV and SVG (livePreview.fullScreen shows it over the whole window); long_press on explorer.empty, a file or a folder has Paste (files, images or text of the clipboard) and Copy; the chats: chat.input,
     localAI.input. When you ask before deleting or publishing and the user isn't in Idle Pro, they get a
     notification with Allow / Don't Allow.
     For a task of more than 3 steps call set_plan first (steps, one per line), then set_plan current N at each

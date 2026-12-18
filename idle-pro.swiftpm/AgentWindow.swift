@@ -83,18 +83,14 @@ extension ContentView {
             case "claude": if !showChat { toggleChat() }
             case "local_ai": if !showLocalAI { toggleLocalAI() }
             case "preview": showLivePreview()
-            case "pdf":
-                guard settings.pdfEnabled else { return AgentTools.fail("The PDF viewer is off: update_settings idle.pdfPanel.enabled true.") }
-                if !showPDF { perform(.togglePDF) }
             case "close":
                 withAnimation(.easeInOut(duration: 0.15)) {
                     showChat = false
                     showLocalAI = false
                     showPreview = false
-                    showPDF = false
                 }
             default:
-                return AgentTools.fail("value must be claude, local_ai, preview, pdf or close.")
+                return AgentTools.fail("value must be claude, local_ai, preview or close (PDFs open in a tab: the pdf tool).")
             }
             return AgentTools.ok("Right side bar: \(value).")
         case "new_window":
@@ -294,35 +290,32 @@ extension ContentView {
     // MARK: PDF
 
     private func pdfTool(_ action: String, _ input: [String: Any]) -> AgentResult {
-        let p = agentPath(input)
-        let store = PDFStore.shared
-        if action == "show" {
-            guard settings.pdfEnabled else { return AgentTools.fail("The PDF viewer is off: update_settings idle.pdfPanel.enabled true.") }
-            perform(.togglePDF)
-            return AgentTools.ok("PDF panel toggled.")
+        // "pdf" was the name of the file before (attach): both work
+        var p = agentPath(input)
+        if p.isEmpty { p = AgentTools.cleanPath(input["pdf"] as? String ?? "") }
+        guard FileTypes.kind(p) == .pdf, ws.documents.contains(p) else {
+            return AgentTools.fail("There is no PDF \(p) in the folder (list_files shows the files).")
         }
-        guard ws.names.contains(p) else { return AgentTools.fail("Give the file the PDF goes with (path).") }
         let key = ws.fileKey(p)
+        let tabs = PDFTabs.shared
         switch action {
-        case "attach":
-            let pdf = AgentTools.cleanPath(input["pdf"] as? String ?? "")
-            let src = ws.rootURL.appendingPathComponent(pdf)
-            guard pdf.lowercased().hasSuffix(".pdf"), FileManager.default.fileExists(atPath: src.path) else {
-                return AgentTools.fail("There is no PDF \(pdf) in the folder.")
-            }
-            guard store.attach(src, key: key) else { return AgentTools.fail("The PDF couldn't be attached.") }
-            if !settings.pdfEnabled { settings.pdfEnabled = true }
+        case "open", "attach", "show":
             activate(p)
-            if !showPDF { perform(.togglePDF) }
-            return AgentTools.ok("\(pdf) is now shown next to \(p).")
+            return AgentTools.ok("\(p) is open in its tab (page \(tabs.page(key) + 1)).")
         case "page":
-            store.setPage(max(1, input["page"] as? Int ?? 1), for: key)
-            return AgentTools.ok("Page \(max(1, input["page"] as? Int ?? 1)).")
-        case "remove":
-            store.remove(key: key)
-            return AgentTools.ok("PDF removed from \(p).")
+            let n = max(1, input["page"] as? Int ?? 1)
+            if ws.activeName != p || activeSpecial != nil { activate(p) }
+            let shown = tabs.go(key, page: n)
+            if !shown {
+                // the tab was just opened: the page is applied when the PDF appears
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { tabs.go(key, page: n) }
+            }
+            return AgentTools.ok("\(p): page \(n).")
+        case "info":
+            if let pos = tabs.position(key) { return AgentTools.ok("\(p): page \(pos.page) of \(pos.count).") }
+            return AgentTools.ok("\(p) isn't on screen; it opens at page \(tabs.page(key) + 1).")
         default:
-            return AgentTools.fail("Unknown action \(action).")
+            return AgentTools.fail("Unknown action \(action): open, page or info.")
         }
     }
 

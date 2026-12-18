@@ -20,13 +20,14 @@ struct FileViewer: View {
     private var name: String { Workspace.displayName(path) }
     private var key: String { "viewer:" + path }
 
-    enum Preview { case image, media, font, model, sqlite, archive }
+    enum Preview { case image, media, font, model, sqlite, archive, pdf }
 
     // the preview this file has, if any
     static func preview(_ path: String) -> Preview? {
         let e = Workspace.ext(path)
         if ["sqlite", "sqlite3", "db", "db3", "sdb"].contains(e) { return .sqlite }
         switch FileTypes.kind(path) {
+        case .pdf: return .pdf
         case .image: return .image
         case .audio, .video: return .media
         case .font: return .font
@@ -68,6 +69,7 @@ struct FileViewer: View {
         case .model: ModelPreview(url: u)
         case .sqlite: SQLitePreview(url: u)
         case .archive: ArchivePreview(path: path, ws: ws)
+        case .pdf: PDFPreview(url: u, key: ws.fileKey(path))
         }
     }
 
@@ -81,6 +83,7 @@ struct FileViewer: View {
                 .lineLimit(1)
             if loadingHex { ProgressView().controlSize(.small) }
             Spacer(minLength: 0)
+            if kind == .pdf { PDFPageControls(key: ws.fileKey(path)) }
             ActionButton(icon: .fileBinary, help: "Show Hex", agentID: "viewer.hex.show") { Task { await loadHex() } }
             ActionButton(icon: .linkExternal, help: "Share…", agentID: "viewer.share") { share() }
         }
@@ -140,7 +143,7 @@ struct FileViewer: View {
         case .font: return "This is a font. Its preview isn't available yet: you can share it or look at its bytes."
         case .archive: return "This is an archive. Opening it isn't available yet: you can share it or look at its bytes."
         case .model3D: return "This is a 3D model. Its preview isn't available yet: you can share it or look at its bytes."
-        case .pdf: return "PDFs open in the PDF side bar, next to your code."
+        case .pdf: return "This is a PDF. It can't be shown: you can share it or look at its bytes."
         case .binary, .text:
             return "The file is not displayed in the text editor because it is either binary or uses an unsupported text encoding."
         }

@@ -1007,7 +1007,11 @@ final class ExtensionHost: ObservableObject {
             openFile?(p, n(1) > 0 ? n(1) : nil)
 
         // workspace (only inside the open folder)
-        case "files": return ws?.names ?? []
+        case "files":
+            // listFiles(): every file, like the Explorer (PDFs, images… too); listFiles({text: true}): only text
+            guard let ws = ws else { return [String]() }
+            if (a.first as? [String: Any])?["text"] as? Bool == true { return ws.names }
+            return (ws.names + ws.documents).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
         case "read":
             guard let p = ExtensionHost.insideFolder(s(0)), !p.isEmpty else {
                 addError(ext, "idle.workspace.read: \(s(0)) is outside the open folder.", line: 0)

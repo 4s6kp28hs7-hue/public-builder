@@ -50,7 +50,7 @@ struct TreeRow: Identifiable {
     let name: String
     let depth: Int
     let isFolder: Bool
-    var isDocument = false  // a PDF: shown (VS Code shows every file), opened in the PDF side bar
+    var isDocument = false  // not text (PDF, image…): shown like in VS Code, opened in a tab with its viewer
     var id: String { (isFolder ? "d:" : "f:") + path }
 }
 
@@ -552,6 +552,22 @@ final class Workspace: ObservableObject {
         setDocuments(docs)
     }
     
+    // The files that aren't text (PDFs, images, zips…) that Python sees in its folder: path → "size:date".
+    // Python copies a file only when its stamp changes (the app serves the bytes, PythonRunner.pushBinaries).
+    // Files still in iCloud and files over 50 MB are left out (too heavy for the memory of the iPad).
+    static let pythonBinaryLimit = 50 * 1024 * 1024
+    func binaryFilesForPython() -> [String: String] {
+        var out: [String: String] = [:]
+        for p in documents {
+            let u = url(p)
+            guard Workspace.isOnDevice(u),
+                  let v = try? u.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
+                  let size = v.fileSize, size <= Workspace.pythonBinaryLimit else { continue }
+            out[p] = "\(size):\(Int((v.contentModificationDate ?? Date.distantPast).timeIntervalSince1970 * 1000))"
+        }
+        return out
+    }
+
     // a path that is shown in the Explorer (text or not)
     func isListed(_ path: String) -> Bool { names.contains(path) || documents.contains(path) }
     
@@ -1096,7 +1112,7 @@ final class Workspace: ObservableObject {
         dirty.remove(name)
         contents[name] = nil
         breakpoints[bkey(name)] = nil
-        PDFStore.shared.remove(key: bkey(name))
+        PDFTabs.shared.forget(bkey(name))
         names.removeAll { $0 == name }
         openNames.removeAll { $0 == name }
         if activeName == name { activeName = openNames.last }
@@ -1207,7 +1223,7 @@ final class Workspace: ObservableObject {
         contents[new] = contents[old]; contents[old] = nil
         if dirty.remove(old) != nil { dirty.insert(new) }
         if let b = breakpoints[bkey(old)] { breakpoints[bkey(new)] = b; breakpoints[bkey(old)] = nil }
-        PDFStore.shared.move(from: bkey(old), to: bkey(new))
+        PDFTabs.shared.move(from: bkey(old), to: bkey(new))
         names = Workspace.sorted(Set(names.map { $0 == old ? new : $0 }))
         openNames = openNames.map { $0 == old ? new : $0 }
         if activeName == old { activeName = new }
