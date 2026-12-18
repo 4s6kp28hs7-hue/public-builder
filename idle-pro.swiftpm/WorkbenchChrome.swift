@@ -539,8 +539,10 @@ extension ContentView {
     var statusBar: some View {
         LaunchGuard.mark("drawing: status bar")
         let debugging = py.debug != nil || (py.running && py.debugFile != nil)
-        let bg: Color = debugging ? VS.statusDebug : VS.statusBar
-        let fg: Color = debugging ? Color.white : VS.statusFg
+        // an extension can color the status bar (idle.window.setStatusBarColor); the debugger's color wins
+        let extColor = extensions.statusBarColor
+        let bg: Color = debugging ? VS.statusDebug : (extColor.map { Color(hex: $0) } ?? VS.statusBar)
+        let fg: Color = debugging ? Color.white : (extColor.map { ExtensionHost.readableText(on: $0) } ?? VS.statusFg)
         return HStack(spacing: 0) {
             // remote indicator
             // classic: white on the accent color; modern UI: just the icon on the status bar

@@ -224,6 +224,8 @@ final class ExtensionHost: ObservableObject {
     weak var editor: EditorController? { didSet { watchEditor() } }
     // phase 5.1 (ExtensionMore.swift): overlays, events of the editor and of the app
     @Published var overlays: [ExtOverlay] = []
+    @Published var statusBarColor: UInt32?          // idle.window.setStatusBarColor (the last extension that set it)
+    var statusBarColorExt: String?
     var overlayWork: [String: DispatchWorkItem] = [:]
     var openSnapshot: [String] = []
     var editorSubs: [AnyCancellable] = []

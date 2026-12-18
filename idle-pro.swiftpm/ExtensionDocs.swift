@@ -168,6 +168,9 @@ enum ExtensionDocs {
         await idle.window.activeTheme()  → {name, kind: "dark" | "light", colors: {editor, foreground, accent, sideBar,
                                              panel, border, error, warning}}  (as "#RRGGBB")
         idle.window.createOverlay({…})   an HTML overlay over the app: see the topic overlays
+        await idle.window.setStatusBarColor("#E5484D")   the background of the status bar (text white/black by itself);
+                                         null = the theme's color. E.g. a rainbow: setInterval(() => setStatusBarColor(
+                                         colors[i++ % colors.length]), 1000) — and set null in deactivate()
     The quick pick and the input box are shown to the user: the AI answers them with computer use
     (palette.item:<label>, or type_text in the input box).
     """
@@ -421,6 +424,7 @@ enum ExtensionDocs {
         createOverlay(opts: { id?: string; html?: string; area?: "window" | "editor" | "center" | "top" | "bottom";
                               width?: number; height?: number; duration?: number; opacity?: number; interactive?: boolean }): Overlay;
         activeTheme(): Promise<Theme>;
+        setStatusBarColor(color: string | null): Promise<void>;
         addButton(b: { id: string; location?: "editor" | string; icon?: string; tooltip?: string; command: string; language?: string }): Disposable;
         createOutputChannel(name: string): OutputChannel;
         showPet(kind: string, name?: string): void; petSay(t: string): void; petJump(): void; petReact(mood: string): void; hidePet(): void;

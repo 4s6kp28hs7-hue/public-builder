@@ -24,8 +24,10 @@ enum ExtensionAPI {
       "use strict";
       var W = {};                      // id → { worker, pong, started, extURL, bootURL }
       var PRELUDE = document.getElementById("prelude").textContent;
-      var preludeURL = URL.createObjectURL(new Blob([PRELUDE], { type: "text/javascript" }));
+      // the blob URLs are made again for every start: WebKit keeps them in its network process, and when iOS
+      // closes that process (the app in the background for a long time) the old ones fail with "Load failed"
       var HANG_MS = 8000;
+      var lostReported = false;
 
       function toSwift(o) {
         try { return window.webkit.messageHandlers.idleExt.postMessage(o); }
@@ -40,7 +42,7 @@ enum ExtensionAPI {
         if (!w) return;
         delete W[id];
         try { w.worker.terminate(); } catch (e) {}
-        try { URL.revokeObjectURL(w.extURL); URL.revokeObjectURL(w.bootURL); } catch (e) {}
+        try { URL.revokeObjectURL(w.extURL); URL.revokeObjectURL(w.bootURL); URL.revokeObjectURL(w.preludeURL); } catch (e) {}
         if (!quiet) toSwift({ ext: id, k: "stopped" });
       }
 
@@ -76,16 +78,22 @@ enum ExtensionAPI {
           stop(spec.id, true);
           var extURL = URL.createObjectURL(new Blob([String(spec.source) + "\n//# sourceURL=ext/" + spec.id + ".js\n"],
                                                     { type: "text/javascript" }));
+          var preludeURL = URL.createObjectURL(new Blob([PRELUDE], { type: "text/javascript" }));
           var bootURL = URL.createObjectURL(new Blob(["importScripts(" + JSON.stringify(preludeURL) + ");"],
                                                      { type: "text/javascript" }));
           var worker;
           try { worker = new Worker(bootURL, { name: spec.id }); }
           catch (e) { toSwift({ ext: spec.id, k: "error", text: "The extension couldn't start: " + e, line: 0 }); return; }
-          var w = { worker: worker, pong: Date.now(), started: false, extURL: extURL, bootURL: bootURL };
+          var w = { worker: worker, pong: Date.now(), started: false, extURL: extURL, bootURL: bootURL, preludeURL: preludeURL };
           W[spec.id] = w;
           worker.onmessage = function (e) { route(spec.id, e.data); };
           worker.onerror = function (e) {
             e.preventDefault();
+            // the files of the worker didn't load at all: the page lost its blobs → Swift makes the page again
+            if (!w.started && /load failed|networkerror|failed to load/i.test(String(e.message || ""))) {
+              if (!lostReported) { lostReported = true; toSwift({ ext: spec.id, k: "blobsLost" }).catch(function () {}); }
+              return;
+            }
             toSwift({ ext: spec.id, k: "error", text: String(e.message || "error"), line: Number(e.lineno) || 0,
                       stack: String(e.filename || "") }).catch(function () {});
           };
@@ -551,6 +559,8 @@ enum ExtensionAPI {
           },
           // the colors of the theme: {name, kind, colors: {editor, foreground, accent, sideBar, panel, border, error, warning}}
           activeTheme: function () { return call("theme", []); },
+          // the background of the status bar (hex color; null = the theme's color again); the text turns white or black
+          setStatusBarColor: function (c) { return call("setStatusBarColor", [c == null ? "" : String(c)]).then(function () {}); },
           // a native tree: createTreeView(id, {title, location, icon, items}); items: [{id, label, description, icon,
           // tooltip, command, collapsed, children}]
           createTreeView: function (id, opts) {

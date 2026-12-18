@@ -21,6 +21,7 @@ final class ExtensionEngine: NSObject {
     var onMessage: ((String, String, [String: Any]) -> Any?)?                  // at once, in order
     var onMessageLater: ((String, String, [String: Any]) async -> Any?)?       // when onMessage said ExtensionHost.later
     var onRestart: (() -> Void)?
+    var lastBlobRestart = Date.distantPast
 
     override init() {
         super.init()
@@ -113,6 +114,17 @@ final class ExtensionEngine: NSObject {
             return nil
         }
         guard let ext = d["ext"] as? String, !ext.isEmpty else { return nil }
+        if k == "blobsLost" {
+            // WebKit's network process was closed (long time in the background): the page and every extension
+            // start again (at most once every 30 s, so a real problem doesn't loop)
+            if Date().timeIntervalSince(lastBlobRestart) > 30 {
+                lastBlobRestart = Date()
+                Perf.note("Extension engine: the worker files didn't load (\(ext)), restarting the page")
+                DispatchQueue.main.async { self.restart() }
+                return nil
+            }
+            return onMessage?(ext, "error", ["text": "The extension couldn't load (WebKit: Load failed). Try extensions reload.", "line": 0])
+        }
         return onMessage?(ext, k, d)
     }
 

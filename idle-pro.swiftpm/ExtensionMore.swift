@@ -53,6 +53,16 @@ extension ExtensionHost {
             return (true, nil)
         case "theme":
             return (true, themeInfo())
+        case "setStatusBarColor":
+            // "" / null: back to the theme's color (only the extension that colored it can clear it)
+            if s(0).isEmpty {
+                if statusBarColorExt == ext { statusBarColor = nil; statusBarColorExt = nil }
+                return (true, nil)
+            }
+            guard let c = Hex.parse(s(0)) else { return (true, ExtFail(message: "setStatusBarColor: a color like #FF0000.")) }
+            statusBarColorExt = ext
+            if statusBarColor != c { statusBarColor = c }
+            return (true, nil)
 
         // secrets (Keychain, one space per extension)
         case "secretGet":
@@ -226,7 +236,14 @@ extension ExtensionHost {
         for o in overlays { removeOverlay(o.id, tellExtension: true) }
     }
 
+    // white or black text, whichever reads better on that color
+    static func readableText(on c: UInt32) -> Color {
+        let r = Double((c >> 16) & 0xFF) / 255, g = Double((c >> 8) & 0xFF) / 255, b = Double(c & 0xFF) / 255
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.6 ? Color(hex: 0x1E1E1E) : Color.white
+    }
+
     func cleanUpMore(_ ext: String) {
+        if statusBarColorExt == ext { statusBarColor = nil; statusBarColorExt = nil }
         for o in overlays where o.ext == ext { removeOverlay(o.id, tellExtension: false) }
         if highlights[ext] != nil { highlights[ext] = nil }
         var l = lenses
