@@ -44,6 +44,7 @@ struct Suggestion: Identifiable, Equatable {
     let badge: String
     let signature: String?
     let doc: String?
+    var insertText: String? = nil       // an extension can insert something else than the name
     
     var isCall: Bool { kind == .function || kind == .method }
     var id: String { "\(kind.rawValue):\(badge):\(name)" }

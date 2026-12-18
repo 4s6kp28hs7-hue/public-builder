@@ -567,11 +567,11 @@ extension ContentView {
             } action: { sheet = .folder }
             gitStatusItems(fg)
             StatusItem(fg: fg, help: "Problems", agentID: "status.problems",
-                       agentText: "\((py.errorLine == nil ? 0 : 1) + lint.errorCount) errors, \(lint.warningCount) warnings") {
+                       agentText: "\((py.errorLine == nil ? 0 : 1) + lint.errorCount + extensions.diagnosticErrors) errors, \(lint.warningCount + extensions.diagnosticWarnings) warnings") {
                 Codicon(.error, size: 14, color: fg)
-                Text("\((py.errorLine == nil ? 0 : 1) + lint.errorCount)")
+                Text("\((py.errorLine == nil ? 0 : 1) + lint.errorCount + extensions.diagnosticErrors)")
                 Codicon(.warning, size: 14, color: fg).padding(.leading, 2)
-                Text("\(lint.warningCount)")
+                Text("\(lint.warningCount + extensions.diagnosticWarnings)")
             } action: { togglePanel(.problems) }
             if py.running {
                 StatusItem(fg: fg, help: "", agentID: "status.running", agentText: runningLabel) {

@@ -628,6 +628,8 @@ struct PaletteHost: ViewModifier {
         // Performance: what took time since the launch (to find what is slow on this iPad)
         // Python: formatter and linter
         out.append(PaletteItem(id: "format", title: "Format Document", shortcut: "⇧⌥F") { view.formatDocument() })
+        out.append(PaletteItem(id: "quickFix", title: "Quick Fix…", shortcut: "⌘.") { view.quickFix() })
+        out.append(PaletteItem(id: "showHover", title: "Show Hover", shortcut: "⌘K ⌘I") { view.showHover() })
         out.append(PaletteItem(id: "lint", title: LintStore.shared.enabled ? "Python: Turn Off Linting" : "Python: Turn On Linting",
                                shortcut: nil) {
             LintStore.shared.enabled.toggle()

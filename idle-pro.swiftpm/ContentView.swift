@@ -769,7 +769,7 @@ struct ContentView: View {
             || gitDiff != nil || gitPick != nil || gitPatch != nil || showPullRequest || showRepoPicker
             || remote.question != nil || showRemoteKey || showRemotePicker || showFocusMenu || focusEditing || showLayoutMenu || showAIMenu
             || about.shown || extensions.inputBox != nil || extensions.quickPick != nil || extensionDetails != nil
-            || extensions.trustPrompt != nil
+            || extensions.trustPrompt != nil || extensions.newExtensionOpen
     }
 
     @ViewBuilder private var interpreterOverlay: some View {
@@ -1218,6 +1218,20 @@ struct ContentView: View {
 
     // Format Document (⇧⌥F): black when installed, otherwise a basic tidy-up; it can be undone
     func formatDocument() {
+        // a formatter of an extension for this language (it wins over the one of Python)
+        if let n = ws.activeName, extensions.hasFormatter(for: n), let tv = editor.textView,
+           let all = tv.textRange(from: tv.beginningOfDocument, to: tv.endOfDocument) {
+            let text = tv.text ?? ""
+            extensions.format(file: n, text: text) { out, msg in
+                guard let t = out else { AppNotifications.shared.post(msg); return }
+                if t != text, tv.text == text {
+                    let caret = tv.selectedRange.location
+                    tv.replace(all, withText: t)
+                    tv.selectedRange = NSRange(location: min(caret, (t as NSString).length), length: 0)
+                }
+            }
+            return
+        }
         guard let n = ws.activeName, Workspace.isPython(n), let tv = editor.textView,
               let all = tv.textRange(from: tv.beginningOfDocument, to: tv.endOfDocument) else {
             AppNotifications.shared.post("Format Document works on Python files.")
@@ -1699,6 +1713,17 @@ struct ContentView: View {
                 ExtInputOverlay(input: input, onClose: { extensions.inputBox = nil })
                     .agentWindow("extInput", "Input box of an extension") { extensions.inputBox = nil }
             }
+            if let h = extensions.hover {
+                VStack {
+                    ExtHoverCard(hover: h) { extensions.hover = nil }.padding(.top, 90)
+                    Spacer()
+                }
+            }
+            if extensions.newExtensionOpen {
+                ExtNewOverlay(onCreate: { n, d, s in createExtension(name: n, description: d, starter: s) },
+                              onClose: { extensions.newExtensionOpen = false })
+                    .agentWindow("newExtension", "New Extension") { extensions.newExtensionOpen = false }
+            }
             if let list = extensions.trustPrompt {
                 ExtTrustOverlay(list: list, folder: ws.folderTitle, host: extensions)
                     .agentWindow("extTrust", "Trust the extensions of this folder? (only the user can say yes)") { extensions.notNowTrust() }
@@ -1717,16 +1742,57 @@ struct ContentView: View {
     }
 
     // "New Extension…": a file in extensions/ of the folder, from the template, opened and started
+    // Quick Fix (⌘.): the fixes the extensions give for the line of the cursor
+    func quickFix() {
+        guard let n = ws.activeName else { return }
+        extensions.showFixes(file: n, line: editor.cursor.line)
+    }
+
+    // Show Hover (⌘K ⌘I): what the extensions say about the word at the cursor
+    func showHover() {
+        guard let n = ws.activeName, let tv = editor.textView else { return }
+        let ns = (tv.text ?? "") as NSString
+        let loc = min(tv.selectedRange.location, ns.length)
+        var a = loc, b = loc
+        while a > 0, let c = AutoPair.char(ns, a - 1), AutoPair.isWord(c) { a -= 1 }
+        while b < ns.length, let c = AutoPair.char(ns, b), AutoPair.isWord(c) { b += 1 }
+        let word = ns.substring(with: NSRange(location: a, length: b - a))
+        let lr = ns.lineRange(for: NSRange(location: loc, length: 0))
+        extensions.showHover(file: n, word: word, line: editor.cursor.line, col: loc - lr.location + 1,
+                             lineText: ns.substring(with: lr).trimmingCharacters(in: .newlines))
+    }
+
+    // "Write your own extension…": the window that asks the name and what to start from
     func newExtension() {
-        var name = "extensions/my-extension.js"
+        extensions.newExtensionOpen = true
+    }
+
+    func createExtension(name: String, description: String, starter: ExtStarter) {
+        let slug = ExtNewOverlay.slug(name)
+        var path = "extensions/\(slug).js"
+        var id = "user." + slug
         var n = 2
-        while ws.names.contains(name) {
-            name = "extensions/my-extension-\(n).js"
+        while ws.names.contains(path) || extensions.manifest(id) != nil {
+            path = "extensions/\(slug)-\(n).js"
+            id = "user.\(slug)-\(n)"
             n += 1
         }
-        let src = ExtensionGallery.template.replacingOccurrences(of: "me.my-extension", with: "me." + Workspace.displayName(name).replacingOccurrences(of: ".js", with: ""))
-        ws.applyPythonWrites([name: src])
-        activate(name)
+        let clean = name.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\"", with: "'")
+        let header = [
+            "// @name " + clean,
+            "// @id " + id,
+            "// @description " + (description.isEmpty ? "My extension" : description.replacingOccurrences(of: "\n", with: " ")),
+            "// @version 0.0.1",
+            "// @icon " + (starter == .empty ? "puzzlepiece.extension" : starter.icon),
+            "// @color #5B6CFF",
+            "// (to use fetch, add for example: // @permission network api.github.com)",
+            "// (to write files: // @permission files.write)",
+            ""
+        ].joined(separator: "\n")
+        let src = header + "\n" + starter.body(slug: slug, name: clean) + "\n"
+        extensions.newExtensionOpen = false
+        ws.applyPythonWrites([path: src])
+        activate(path)
         // the user writes it: the folder is trusted
         extensions.trustFolder()
         extensions.reload()

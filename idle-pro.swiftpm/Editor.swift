@@ -1379,6 +1379,7 @@ final class EditorController: ObservableObject {
     let completion = CompletionModel()
     private(set) var completionRange: NSRange?
     private var skipNextUpdate = false
+    private var extCompletionToken = 0          // the last request to the extensions (older answers are ignored)
     private var popupHost: UIHostingController<CompletionPopupHost>?
     // Measures the popup without showing it
     private lazy var measurer = UIHostingController(rootView: CompletionPopup(model: completion, width: 300))
@@ -1481,23 +1482,60 @@ final class EditorController: ObservableObject {
             hideCompletions()
             return
         }
-        guard SettingsStore.shared.autocompleteEnabled, let tv = codeView, !tv.plainText, tv.isFirstResponder,
+        let ext = ExtensionHost.shared
+        let file = ext.ws?.activeName ?? ""
+        let fromExtensions = !file.isEmpty && ext.hasCompletionProvider(for: file)
+        guard SettingsStore.shared.autocompleteEnabled, let tv = codeView, !tv.plainText || fromExtensions, tv.isFirstResponder,
               tv.markedTextRange == nil, tv.selectedRange.length == 0 else {
             hideCompletions()
             return
         }
         let ns = tv.textStorage.string as NSString
-        guard let result = Completer.complete(ns, tv.selectedRange.location) else {
+        let cursor = tv.selectedRange.location
+        let result = tv.plainText ? nil : Completer.complete(ns, cursor)
+        extCompletionToken += 1
+        if fromExtensions { askExtensions(ns, cursor, file: file, base: result) }
+        guard let result = result else {
             hideCompletions()
             return
         }
-        completionRange = result.0
-        if result.1.map(\.id) != completion.suggestions.map(\.id) {
-            completion.suggestions = result.1
+        show(result.0, result.1)
+    }
+
+    private func show(_ range: NSRange, _ list: [Suggestion]) {
+        guard let tv = codeView else { return }
+        completionRange = range
+        if list.map(\.id) != completion.suggestions.map(\.id) {
+            completion.suggestions = list
             completion.selected = 0
         }
         tv.completionVisible = true
         layoutPopup()
+    }
+
+    // the suggestions of the extensions: they arrive a moment later and join the ones already shown
+    private func askExtensions(_ ns: NSString, _ cursor: Int, file: String, base: (NSRange, [Suggestion])?) {
+        var start = cursor
+        while start > 0, let c = AutoPair.char(ns, start - 1), AutoPair.isWord(c) { start -= 1 }
+        let range = NSRange(location: start, length: cursor - start)
+        let prefix = ns.substring(with: range)
+        let lineRange = ns.lineRange(for: NSRange(location: cursor, length: 0))
+        let lineText = ns.substring(with: lineRange).trimmingCharacters(in: .newlines)
+        let line = ns.substring(to: cursor).components(separatedBy: "\n").count
+        let col = cursor - lineRange.location + 1
+        let token = extCompletionToken
+        let length = ns.length
+        ExtensionHost.shared.completions(file: file, line: line, col: col, prefix: prefix, lineText: lineText) { [weak self] items in
+            guard let self = self, token == self.extCompletionToken, let tv = self.codeView,
+                  tv.isFirstResponder, tv.selectedRange.location == cursor, tv.textStorage.length == length else { return }
+            let lower = prefix.lowercased()
+            let fresh = items.filter { lower.isEmpty || $0.name.lowercased().hasPrefix(lower) }.filter { $0.name != prefix }
+            guard !fresh.isEmpty else { return }
+            let shown = base?.1 ?? []
+            let known = Set(shown.map(\.name))
+            let merged = shown + fresh.filter { !known.contains($0.name) }
+            self.show(base?.0 ?? range, Array(merged.prefix(12)))
+        }
     }
     
     func hideCompletions() {
@@ -1631,9 +1669,9 @@ final class EditorController: ObservableObject {
         guard let tv = textView as? CodeTextView, let r = completionRange else { return }
         let ns = tv.textStorage.string as NSString
         guard r.location + r.length <= ns.length else { hideCompletions(); return }
-        var insert = s.name
+        var insert = s.insertText ?? s.name
         var back = 0
-        if s.isCall, AutoPair.char(ns, r.location + r.length) != "(" {
+        if s.insertText == nil, s.isCall, AutoPair.char(ns, r.location + r.length) != "(" {
             insert += "()"
             back = 1
         }

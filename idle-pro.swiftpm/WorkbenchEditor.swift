@@ -515,7 +515,7 @@ extension ContentView {
                    readOnly: py.debugFile == name || live.readOnly,
                    plainText: SyntaxLanguage.of(name) != .python,
                    language: SyntaxLanguage.of(name),
-                   inlineNotes: (settings.inlineProblems ? lint.notes(ws.fileKey(name)) : [:])
+                   inlineNotes: (settings.inlineProblems ? lint.notes(ws.fileKey(name)).merging(extensions.diagnosticNotes(name)) { l, e in l } : [:])
                        .merging(extensions.notes(for: name)) { _, e in e }
                        .merging(live.notes(for: name)) { a, _ in a }
                        .merging(claudeActivity.notes(for: name)) { _, c in c },
@@ -833,7 +833,8 @@ extension ContentView {
                                   role: "problem") { goToError() }
                 }
                 lintProblems
-                if py.errorLine == nil && lint.errorCount + lint.warningCount == 0 {
+                extProblems
+                if py.errorLine == nil && lint.errorCount + lint.warningCount == 0 && extensions.diagnostics.isEmpty {
                     Text("No problems have been detected in the workspace.")
                         .font(.system(size: 13))
                         .foregroundStyle(VS.fg)
@@ -877,6 +878,50 @@ extension ContentView {
                               role: "problem") { goTo(line: i.line, in: file) }
             }
         }
+    }
+
+    // the problems found by the extensions (idle.languages.createDiagnosticCollection), with their Quick Fixes
+    @ViewBuilder private var extProblems: some View {
+        ForEach(extensions.diagnosticFiles, id: \.self) { file in
+            let list = extensions.diagnostics(for: file)
+            HStack(spacing: 6) {
+                Codicon(.chevronDown, size: 16, color: VS.fg)
+                FileIcon(path: file)
+                Text(Workspace.displayName(file)).font(.system(size: 13)).foregroundStyle(VS.fg)
+                Text(Workspace.parent(file)).font(.system(size: 12)).foregroundStyle(VS.descFg)
+                Text("\(list.count)")
+                    .font(.system(size: 11)).foregroundStyle(Color(hex: 0xF8F8F8))
+                    .padding(.horizontal, 6)
+                    .background(Color(hex: 0x616161), in: Capsule())
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, 12)
+            .frame(height: VS.rowHeight)
+            ForEach(list) { d in extProblemRow(d, file) }
+        }
+    }
+
+    private func extProblemRow(_ d: ExtDiagnostic, _ file: String) -> some View {
+        let icon: CI = d.severity == "error" ? .error : (d.severity == "warning" ? .warning : .info)
+        let color: Color = d.severity == "error" ? VS.errorFg : (d.severity == "warning" ? Color(hex: 0xCCA700) : Color(hex: 0x3794FF))
+        return HStack(spacing: 6) {
+            Codicon(icon, size: 16, color: color)
+            Text(d.message).font(.system(size: 13)).foregroundStyle(VS.fg).lineLimit(1)
+            Text("\(d.source)  [Ln \(d.line), Col \(d.col)]").font(.system(size: 12)).foregroundStyle(VS.descFg).lineLimit(1)
+            Spacer(minLength: 0)
+            if !d.fixes.isEmpty {
+                ActionButton(icon: .lightbulb, help: "Quick Fix (\(d.fixes.count))", color: Color(hex: 0xFFCC00),
+                             agentID: "problems.fix:\(file):\(d.line)") { extensions.showFixes(file: file, line: d.line) }
+                    .padding(.trailing, 8)
+            }
+        }
+        .padding(.leading, 12 + 22)
+        .frame(height: VS.rowHeight)
+        .contentShape(Rectangle())
+        .listRow(selected: false)
+        .onTapGesture { goTo(line: d.line, in: file) }
+        .agentControl("problems.ext:\(file):\(d.line)", d.severity.capitalized + ": " + d.message + " (" + d.source + ") [Ln \(d.line)]",
+                      role: "problem") { goTo(line: d.line, in: file) }
     }
 
     // MARK: Secondary side bar: the Live Preview, or the PDF of the open file

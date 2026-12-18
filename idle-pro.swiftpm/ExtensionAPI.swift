@@ -387,6 +387,54 @@ enum ExtensionAPI {
         });
       }
 
+      // MARK: idle.languages (step 4)
+
+      var providers = {};      // provider id → function(ctx)
+      var nextProvider = 1;
+      function langs(l) { return (Array.isArray(l) ? l : [l == null ? "*" : l]).map(function (x) { return String(x).toLowerCase(); }); }
+      function provider(kind, languages, p, method) {
+        var fn = typeof p === "function" ? p : (p && typeof p[method] === "function" ? p[method].bind(p) : null);
+        if (!fn) throw new TypeError("a function (or an object with " + method + ") is needed");
+        var id = kind + "-" + (nextProvider++);
+        providers[id] = fn;
+        fire("registerProvider", [id, kind, langs(languages)]);
+        var d = new Disposable(function () { delete providers[id]; fire("unregisterProvider", [id]); });
+        subscriptions.push(d);
+        return d;
+      }
+      function provide(d) {
+        var id = String(d.provider || "");
+        id = id.slice(id.indexOf(":") + 1);
+        var fn = providers[id];
+        var answer = function (v) { var out = null; try { out = json(v); } catch (e) {} fire("provided", [d.rid, out]); };
+        if (!fn) { answer(null); return; }
+        try {
+          Promise.resolve(fn(d.args)).then(function (v) {
+            if (v && typeof v === "object" && !Array.isArray(v) && v.contents != null) v = v.contents;   // like VS Code's Hover
+            answer(v);
+          }, function (e) {
+            report("error", "provider: " + (e && e.message || e), lineOf(e), e && e.stack);
+            answer(null);
+          });
+        } catch (e) {
+          report("error", "provider: " + (e && e.message || e), lineOf(e), e && e.stack);
+          answer(null);
+        }
+      }
+      function cleanDiagnostics(list) {
+        return (Array.isArray(list) ? list : []).map(function (x) {
+          x = x || {};
+          return { line: Number(x.line) || 1, col: Number(x.col || x.column) || 1, message: String(x.message == null ? "" : x.message),
+                   severity: String(x.severity || "error").toLowerCase(), source: x.source == null ? undefined : String(x.source),
+                   fixes: (Array.isArray(x.fixes) ? x.fixes : []).map(function (f) {
+                     f = f || {};
+                     return { title: String(f.title || ""), line: f.line == null ? undefined : Number(f.line),
+                              text: f.text == null ? undefined : String(f.text), command: String(f.command || ""),
+                              args: Array.isArray(f.args) ? f.args.map(String) : [] };
+                   }) };
+        });
+      }
+
       var idle = {
         version: 2,
         Disposable: Disposable,
@@ -486,6 +534,30 @@ enum ExtensionAPI {
               dispose: function () { fire("outputDispose", [name]); }
             };
           }
+        },
+
+        // the editor: problems, completion, hover, formatter
+        languages: {
+          // createDiagnosticCollection(name) → set(file, [{line, col, message, severity: "error" | "warning" | "info",
+          //   fixes: [{title, line, text} | {title, command, args}]}]), delete(file), clear(), dispose()
+          createDiagnosticCollection: function (name) {
+            name = String(name || "");
+            var api = {
+              name: name,
+              set: function (file, list) { fire("setDiagnostics", [name, String(file), cleanDiagnostics(list)]); },
+              delete: function (file) { fire("clearDiagnostics", [name, String(file)]); },
+              clear: function () { fire("clearDiagnostics", [name, ""]); },
+              dispose: function () { fire("clearDiagnostics", [name, ""]); }
+            };
+            subscriptions.push(new Disposable(api.dispose));
+            return api;
+          },
+          // f({file, line, col, prefix, lineText, language}) → [{label, insertText, detail, documentation, kind}]
+          registerCompletionItemProvider: function (languages, p) { return provider("completion", languages, p, "provideCompletionItems"); },
+          // f({file, word, line, col, lineText, language}) → "text (Markdown)"
+          registerHoverProvider: function (languages, p) { return provider("hover", languages, p, "provideHover"); },
+          // f({file, text, language, tabSize}) → the new text
+          registerDocumentFormattingProvider: function (languages, p) { return provider("format", languages, p, "provideDocumentFormatting"); }
         },
 
         // menu items: addItem({id, location: "editor/more" | "explorer/context" | "view:<view id>", title, command}) → Disposable
@@ -661,6 +733,7 @@ enum ExtensionAPI {
         case "command":
           if (commands[d.id]) guarded(String(d.id), commands[d.id], Array.isArray(d.args) ? d.args : []);
           break;
+        case "provide": provide(d); break;
         case "viewEvent":
           var v = views[d.view];
           if (!v) break;

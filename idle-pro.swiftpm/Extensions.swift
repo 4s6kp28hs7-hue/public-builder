@@ -189,6 +189,7 @@ final class ExtensionHost: ObservableObject {
     @Published private(set) var errors: [String: [ExtError]] = [:]
     // Workspace Trust: the extensions of the open folder wait for the user's yes
     @Published var trustPrompt: [ExtensionManifest]?
+    @Published var newExtensionOpen = false            // the window of "Write your own extension…"
     @Published private(set) var permissionsVersion = 0
     // what the extensions add to the interface (ExtensionUI.swift)
     @Published private(set) var views: [ExtView] = []
@@ -205,6 +206,12 @@ final class ExtensionHost: ObservableObject {
     @Published private var toggledTree: Set<String> = []
     @Published private(set) var treeSelection: [String: String] = [:]
     private var webPanels: [String: ExtWebPanel] = [:]
+    // idle.languages (ExtensionLanguages.swift)
+    var providerList: [ExtProvider] = []
+    var provideCounter = 0
+    var provideWaiting: [Int: (Any?) -> Void] = [:]
+    @Published var diagnostics: [String: [String: [ExtDiagnostic]]] = [:]   // ext:collection → file → problems
+    @Published var hover: ExtHover?
     private var decorations: [String: [String: [Int: InlineNote]]] = [:]   // extension → file → line → note
     private var petBubbleWork: DispatchWorkItem?
 
@@ -574,6 +581,7 @@ final class ExtensionHost: ObservableObject {
         for v in views where v.ext == id { removeView(v.id) }
         if buttons.contains(where: { $0.ext == id }) { buttons.removeAll { $0.ext == id } }
         if menuEntries.contains(where: { $0.ext == id }) { menuEntries.removeAll { $0.ext == id } }
+        cleanUpLanguages(id)
     }
 
     private func name(_ id: String) -> String { running[id]?.name ?? manifest(id)?.name ?? id }
@@ -736,6 +744,28 @@ final class ExtensionHost: ObservableObject {
             menuEntries.append(e)
         case "removeMenuItem":
             menuEntries.removeAll { $0.id == ext + ":" + s(0) }
+
+        // idle.languages: providers (completion, hover, format) and diagnostics
+        case "registerProvider":
+            let kind = s(1)
+            guard ["completion", "hover", "format"].contains(kind), ExtensionHost.validID(s(0)) else { return nil }
+            let langs = (a.count > 2 ? a[2] as? [Any] : nil)?.compactMap { ($0 as? String)?.lowercased() } ?? ["*"]
+            let p = ExtProvider(id: ext + ":" + s(0), ext: ext, kind: kind, languages: langs.isEmpty ? ["*"] : langs)
+            providerList.removeAll { $0.id == p.id }
+            providerList.append(p)
+        case "unregisterProvider":
+            providerList.removeAll { $0.id == ext + ":" + s(0) }
+        case "provided":
+            provided(n(0), a.count > 1 ? a[1] : nil)
+        case "setDiagnostics":
+            guard let file = ExtensionHost.insideFolder(s(1)), !file.isEmpty else {
+                addError(ext, "Diagnostics: \(s(1)) is outside the open folder.", line: 0)
+                return nil
+            }
+            setDiagnostics(ext, collection: String(s(0).prefix(60)), file: file, a.count > 2 ? a[2] as? [Any] ?? [] : [])
+        case "clearDiagnostics":
+            let file = s(1).isEmpty || s(1) == "undefined" ? nil : ExtensionHost.insideFolder(s(1))
+            clearDiagnostics(ext, collection: s(0), file: file)
 
         // OUTPUT channels
         case "outputAppend":
@@ -1400,6 +1430,9 @@ enum ExtensionGallery {
     //   onDidSelect(f); idle.window.addButton({id, location: "editor" | "view:<view id>", icon, tooltip, command, language});
     //   idle.menus.addItem({id, location: "editor/more" | "explorer/context" | "view:<view id>", title, command});
     //   idle.window.createOutputChannel(name) → appendLine(t), clear(), show().
+    // Editor: idle.languages.createDiagnosticCollection(name).set(file, [{line, col, message, severity, fixes: [{title, line, text}]}]);
+    //   registerCompletionItemProvider("python", ctx => [{label, insertText, detail}]); registerHoverProvider(lang, ctx => "text");
+    //   registerDocumentFormattingProvider(lang, ctx => newText). Languages: "python", "javascript", "md", "*"…
     // deactivate() (optional) runs when it stops. Save, then run "Developer: Reload Extensions".
     """
     // the sources are in ExtensionLibrary.swift
