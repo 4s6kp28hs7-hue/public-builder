@@ -551,8 +551,10 @@ extension AgentTools {
             let rawArgs = (input["args"] as? String ?? "")
             let args: [Any] = rawArgs.isEmpty ? [] : rawArgs.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
             h.run(command: cmd, args: args)
-            let w = input["wait"] as? Int ?? 0
-            let secs: Double = w > 0 ? Double(min(10, w)) : 1.5
+            // a number, or text ("6"): some clients send what isn't in their copy of the schema as text
+            let raw = input["wait"]
+            let w: Double = (raw as? NSNumber)?.doubleValue ?? Double((raw as? String ?? "").trimmingCharacters(in: .whitespaces)) ?? 0
+            let secs: Double = w > 0 ? min(10, w) : 1.5
             try? await Task.sleep(nanoseconds: UInt64(secs * 1_000_000_000))
             let errs = h.errors[m.id] ?? []
             let new = max(0, errs.count - errorsBefore)
