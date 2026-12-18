@@ -1807,6 +1807,20 @@ struct ContentView: View {
                              lineText: ns.substring(with: lr).trimmingCharacters(in: .newlines))
     }
 
+    // Go to Definition: the extensions' definition providers, otherwise the def / class of that name (Python)
+    func goToDefinition() {
+        guard let n = ws.activeName, let tv = editor.textView else { return }
+        let ns = (tv.text ?? "") as NSString
+        let loc = min(tv.selectedRange.location, ns.length)
+        var a = loc, b = loc
+        while a > 0, let c = AutoPair.char(ns, a - 1), AutoPair.isWord(c) { a -= 1 }
+        while b < ns.length, let c = AutoPair.char(ns, b), AutoPair.isWord(c) { b += 1 }
+        let word = ns.substring(with: NSRange(location: a, length: b - a))
+        let lr = ns.lineRange(for: NSRange(location: loc, length: 0))
+        extensions.goToDefinition(file: n, word: word, line: editor.cursor.line, col: loc - lr.location + 1,
+                                  lineText: ns.substring(with: lr).trimmingCharacters(in: .newlines))
+    }
+
     // "Write your own extension…": the window that asks the name and what to start from
     func newExtension() {
         extensions.newExtensionOpen = true

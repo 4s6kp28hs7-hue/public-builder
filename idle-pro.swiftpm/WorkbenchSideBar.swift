@@ -837,6 +837,28 @@ struct OutlineSymbol: Hashable {
     let line: Int
     let isClass: Bool
     let indent: Int
+    var kind: String = ""          // from an extension: class, function, method, variable, constant, field, module…
+    var detail: String = ""
+
+    // the icon and its color, like VS Code's symbols
+    var icon: CI {
+        if isClass { return kind == "module" || kind == "namespace" ? .symbolModule : .symbolClass }
+        switch kind {
+        case "variable", "property": return .symbolVariable
+        case "field", "key": return .symbolField
+        case "constant", "enummember": return .symbolConstant
+        case "string", "number", "boolean": return .symbolKeyword
+        default: return .symbolMethod
+        }
+    }
+    var iconColor: Color {
+        if isClass { return Color(hex: 0xEE9D28) }
+        switch icon {
+        case .symbolVariable, .symbolField: return Color(hex: 0x75BEFF)
+        case .symbolConstant, .symbolKeyword: return Color(hex: 0xC5C5C5)
+        default: return Color(hex: 0xB180D7)
+        }
+    }
     
     static func parse(_ text: String) -> [OutlineSymbol] {
         var out: [OutlineSymbol] = []
@@ -872,9 +894,11 @@ struct OutlinePanel: View {
                 }
                 ForEach(symbols, id: \.self) { s in
                     HStack(spacing: 6) {
-                        Codicon(s.isClass ? .symbolClass : .symbolMethod, size: 16,
-                                color: s.isClass ? Color(hex: 0xEE9D28) : Color(hex: 0xB180D7))
+                        Codicon(s.icon, size: 16, color: s.iconColor)
                         Text(s.name).font(.system(size: 13)).foregroundStyle(VS.fg).lineLimit(1)
+                        if !s.detail.isEmpty {
+                            Text(s.detail).font(.system(size: 12)).foregroundStyle(VS.descFg).lineLimit(1)
+                        }
                         Spacer(minLength: 0)
                     }
                     .padding(.leading, 8 + 16 + CGFloat(s.indent) * 8)
@@ -892,9 +916,17 @@ struct OutlinePanel: View {
         // after typing: when the cursor changes line, half a second later
         .onReceive(cursor.$line.removeDuplicates()
             .debounce(for: .milliseconds(500), scheduler: RunLoop.main)) { _ in refresh() }
+        // the symbols of an extension (registerDocumentSymbolProvider) arrive a moment later
+        .onReceive(ExtensionHost.shared.$extSymbols) { all in
+            if let f = file, let s = all[f], s != symbols { symbols = s }
+        }
     }
     
     private func refresh() {
+        if let f = file, let s = ExtensionHost.shared.extSymbols[f] {
+            if s != symbols { symbols = s }
+            return
+        }
         guard let f = file, Workspace.isPython(f) else {
             if !symbols.isEmpty { symbols = [] }
             return

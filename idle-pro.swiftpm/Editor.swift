@@ -165,6 +165,7 @@ final class IndentGuideView: UIView {
     override func draw(_ rect: CGRect) {
         guard let tv = textView else { return }
         drawInlineNotes(tv)
+        drawExtHighlights(tv)
         drawFindMatches(tv)
         guard SettingsStore.shared.indentGuides else { return }
         let lm = tv.layoutManager
@@ -709,7 +710,17 @@ final class CodeTextView: UITextView, NSTextStorageDelegate {
     var folds: [NSRange] = []                    // hidden characters of the folded blocks (Folding.swift)
     // the notes of the extensions at the end of the lines (Error Lens…)
     var inlineNotes: [Int: InlineNote] = [:] {
-        didSet { if oldValue != inlineNotes { guides.setNeedsDisplay() } }
+        didSet { if oldValue != inlineNotes { guides.setNeedsDisplay(); lensKey = "" } }
+    }
+    // phase 5.1 (EditorLens.swift): CodeLens of the extensions above… at the end of their lines, and ranges tinted
+    var codeLenses: [Int: [ExtLens]] = [:] {
+        didSet { if oldValue != codeLenses { lensKey = ""; setNeedsLayout() } }
+    }
+    var lensFile = ""
+    var lensViews: [UIView] = []
+    var lensKey = ""
+    var extHighlights: [ExtHighlight] = [] {
+        didSet { if oldValue != extHighlights { guides.setNeedsDisplay() } }
     }
     private let foldLayout = FoldLayoutDelegate()
     // column selection (Selection › Column Selection Mode, or ⇧⌥ + drag)
@@ -1303,6 +1314,7 @@ final class CodeTextView: UITextView, NSTextStorageDelegate {
             updateHighlight()
         }
         layoutPower()
+        layoutLenses()
         if let pop = completionPopup, !pop.isHidden { bringSubviewToFront(pop) }
     }
     
@@ -1697,6 +1709,9 @@ struct CodeEditor: UIViewRepresentable {
     var plainText: Bool = false      // not a Python file: no colors, no autocomplete
     var language: SyntaxLanguage = .python   // the colors of HTML, CSS, JavaScript, JSON
     var inlineNotes: [Int: InlineNote] = [:]  // notes of the extensions next to the lines
+    var codeLenses: [Int: [ExtLens]] = [:]    // CodeLens of the extensions (EditorLens.swift)
+    var extHighlights: [ExtHighlight] = []    // ranges tinted by the extensions
+    var fileName = ""
     let controller: EditorController
     var onToggleBreakpoint: (Int) -> Void
     var onEditingChange: (Bool) -> Void
@@ -1769,6 +1784,9 @@ struct CodeEditor: UIViewRepresentable {
         }
         tv.language = language
         if tv.inlineNotes != inlineNotes { tv.inlineNotes = inlineNotes }
+        tv.lensFile = fileName
+        if tv.codeLenses != codeLenses { tv.codeLenses = codeLenses }
+        if tv.extHighlights != extHighlights { tv.extHighlights = extHighlights }
         tv.plainText = plainText
         // the text is compared with the last one exchanged (same string storage: instant),
         // not read back from the text view at every redraw

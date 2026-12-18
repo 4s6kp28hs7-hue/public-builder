@@ -230,6 +230,12 @@ final class ExtensionHost: ObservableObject {
     var workspaceSubs: [AnyCancellable] = []
     var appSubs: [AnyCancellable] = []
     var selectionWork: DispatchWorkItem?
+    // build B (ExtensionEditorMore.swift): symbols and CodeLens of the providers, ranges tinted
+    @Published var extSymbols: [String: [OutlineSymbol]] = [:]          // file → symbols (Outline, Go to Symbol)
+    @Published var lenses: [String: [Int: [ExtLens]]] = [:]             // file → line → links
+    @Published var highlights: [String: [String: [ExtHighlight]]] = [:] // extension → file → ranges
+    var documentWork: DispatchWorkItem?
+    var documentGeneration = 0
     var log: ((String, OutLine.Kind) -> Void)?
     var openFile: ((String, Int?) -> Void)?
     weak var py: PythonRunner? { didSet { watchPython() } }
@@ -869,13 +875,15 @@ final class ExtensionHost: ObservableObject {
         // idle.languages: providers (completion, hover, format) and diagnostics
         case "registerProvider":
             let kind = s(1)
-            guard ["completion", "hover", "format"].contains(kind), ExtensionHost.validID(s(0)) else { return nil }
+            guard ["completion", "hover", "format", "symbols", "definition", "codelens"].contains(kind), ExtensionHost.validID(s(0)) else { return nil }
             let langs = (a.count > 2 ? a[2] as? [Any] : nil)?.compactMap { ($0 as? String)?.lowercased() } ?? ["*"]
             let p = ExtProvider(id: ext + ":" + s(0), ext: ext, kind: kind, languages: langs.isEmpty ? ["*"] : langs)
             providerList.removeAll { $0.id == p.id }
             providerList.append(p)
+            if kind == "symbols" || kind == "codelens" { scheduleDocumentProviders(delay: 0.1) }
         case "unregisterProvider":
             providerList.removeAll { $0.id == ext + ":" + s(0) }
+            scheduleDocumentProviders(delay: 0.1)
         case "provided":
             provided(n(0), a.count > 1 ? a[1] : nil)
         case "setDiagnostics":
@@ -1216,6 +1224,7 @@ final class ExtensionHost: ObservableObject {
             self.changeWork?.cancel()
             let w = DispatchWorkItem { [weak self] in self?.emit("change", file) }
             self.changeWork = w
+            self.scheduleDocumentProviders()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: w)
         }
     }
@@ -1225,6 +1234,7 @@ final class ExtensionHost: ObservableObject {
         guard file != lastActive else { return }
         lastActive = file
         emit("active", file ?? "", full: true)
+        scheduleDocumentProviders(delay: 0.05)
     }
 
     func run(command id: String, args: [Any] = []) {
@@ -1407,6 +1417,15 @@ final class ExtensionHost: ObservableObject {
         if !menus.isEmpty { out.append("Menu items: " + menus.map { "“\($0.title)” in \($0.location)" }.joined(separator: ", ")) }
         let provs = providerList.filter { $0.ext == m.id }
         if !provs.isEmpty { out.append("Providers: " + provs.map { $0.kind + " for " + $0.languages.joined(separator: "/") }.joined(separator: ", ")) }
+        if let f = ws?.activeName {
+            let myLenses = lenses(for: f).flatMap { l in l.value.enumerated().filter { $0.element.ext == m.id }.map { "codelens:\(f):\(l.key):\($0.offset + 1) “\($0.element.title)”" } }
+            if !myLenses.isEmpty { out.append("CodeLens on \(f): " + myLenses.sorted().prefix(12).joined(separator: ", ")) }
+            if provs.contains(where: { $0.kind == "symbols" }), let syms = extSymbols[f] {
+                out.append("Symbols of \(f) (OUTLINE): \(syms.count)" + (syms.isEmpty ? "" : " — " + syms.prefix(8).map { "\($0.name):\($0.line)" }.joined(separator: ", ")))
+            }
+            let hl = (highlights[m.id] ?? [:])[f]?.count ?? 0
+            if hl > 0 { out.append("Highlights on \(f): \(hl)") }
+        }
         let mine = diagnostics.filter { $0.key.hasPrefix(m.id + ":") }
         let total = mine.values.reduce(0) { $0 + $1.values.reduce(0) { $0 + $1.count } }
         if total > 0 {

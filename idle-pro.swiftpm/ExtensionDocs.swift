@@ -14,7 +14,7 @@ enum ExtensionDocs {
         ("workspace", "idle.workspace (files)", workspace),
         ("window", "idle.window: messages, quick pick, input, status bar, effects", window),
         ("views", "Views, buttons, menus, OUTPUT channels", views),
-        ("languages", "idle.languages: problems, Quick Fix, completion, hover, formatter", languages),
+        ("languages", "idle.languages: problems, Quick Fix, completion, hover, formatter, symbols, definition, CodeLens", languages),
         ("overlays", "Overlays over the app (celebrations, indicators, animations)", overlays),
         ("secrets", "idle.secrets: API keys and tokens in the Keychain", secrets),
         ("other", "Commands, settings, storage, timers, audio, pet", other),
@@ -81,7 +81,7 @@ enum ExtensionDocs {
     the folder, a missing permission) reject their Promise with a message: catch them or they show up as errors.
 
     Limits: only the open folder (paths are relative to it, like "src/app.py"; "..", "~" and absolute paths are
-    refused); text files up to 10 MB; no other workers; no LSP, debug adapters, themes or Source Control providers.
+    refused); text files up to 10 MB (binaries as base64, see workspace); no other workers; no LSP, debug adapters, themes or Source Control providers.
     Old synchronous calls (idle.editor.getText(), idle.workspace.read(p)) still work; prefer the Promise ones.
     """
 
@@ -120,6 +120,16 @@ enum ExtensionDocs {
         idle.editor.goToLine(n)
         idle.editor.open(path, line)    opens a file of the folder (line optional)
         idle.editor.setDecorations(file, [{line, text, color: "#RRGGBB"}])   a note at the end of lines ([] removes them)
+    Precise changes (lines and columns from 1, columns in UTF-16 units like JavaScript strings; endCol excluded):
+        await idle.editor.edit([{line: 3, col: 5, endLine: 3, endCol: 9, text: "name"},
+                                {line: 10, col: 1, text: "# added\n"}])          // insert: no endLine/endCol
+          all in ONE step of Undo, on the open file; the cursor stays. Overlapping changes are refused.
+          edit(edits, file): another file → needs // @permission files.write and the file loaded (open it first).
+        await idle.editor.getSelections()  → [{line, col, endLine, endCol, text}] (the first is the main one, then the
+                                              extra cursors)
+        await idle.editor.setSelection({line, col, endLine, endCol})   selects (or puts the cursor) and scrolls there
+        idle.editor.setHighlights(file, [{line, col, endLine, endCol, color: "#FFD33D", alpha: 0.3}])
+          text tinted behind the characters, like the matches of Find ([] removes them)
     Old synchronous versions: getText(), getSelection(), getCursorLine().
     """
 
@@ -281,7 +291,23 @@ enum ExtensionDocs {
           ctx = {file, word, line, col, lineText, language}
         idle.languages.registerDocumentFormattingProvider("json", ctx => newText);       // "Format Document"
           ctx = {file, text, language, tabSize}
-    VS Code style objects work too: {provideCompletionItems(ctx)}, {provideHover(ctx)} returning {contents}.
+        idle.languages.registerDocumentSymbolProvider("python", ctx => [
+          { name: "Player", kind: "class", line: 3, detail: "dataclass",
+            children: [ { name: "move", kind: "method", line: 7 } ] } ]);
+          → the OUTLINE view and "Go to Symbol in Editor…" (@) of that file (instead of the built-in ones);
+          kinds: class, struct, interface, enum, module, function, method, variable, property, field, constant…
+          ctx = {file, text, language}; asked when the file opens and 0.4 s after every change (3 s to answer).
+        idle.languages.registerDefinitionProvider("python", ctx => ({ file: "src/models.py", line: 12 }));
+          → "Go to Definition" (palette, Go menu); null = not found (then the built-in search of def/class);
+          ctx = {file, word, line, col, lineText, language}
+        idle.languages.registerCodeLensProvider("python", ctx => [
+          { line: 5, title: "▶ Run test", command: "myext.runTest", args: ["test_add"] } ]);
+          → small grey links at the end of those lines (after the note of the line); tapping runs the command
+          (args, or [file, line] when there are none); ids codelens:<file>:<line>:<n> (n from 1).
+          ctx = {file, text, language}; asked like the symbols.
+        idle.languages.refresh()   asks the symbol and CodeLens providers again now (e.g. after your data changed)
+    VS Code style objects work too: {provideCompletionItems(ctx)}, {provideHover(ctx)} returning {contents},
+    {provideDocumentSymbols}, {provideDefinition}, {provideCodeLenses}.
     """
 
     static let other = """
@@ -360,6 +386,10 @@ enum ExtensionDocs {
         setText(t: string): void; insertText(t: string): void; replaceSelection(t: string): void;
         goToLine(line: number): void; open(path: string, line?: number): void;
         setDecorations(file: string, notes: { line: number; text: string; color?: string }[]): void;
+        edit(edits: { line: number; col: number; endLine?: number; endCol?: number; text: string }[], file?: string): Promise<void>;
+        getSelections(): Promise<{ line: number; col: number; endLine: number; endCol: number; text: string }[]>;
+        setSelection(r: { line: number; col: number; endLine?: number; endCol?: number }): Promise<void>;
+        setHighlights(file: string, ranges: { line: number; col: number; endLine?: number; endCol?: number; color?: string; alpha?: number }[]): void;
       };
       workspace: {
         name(): string; files(): string[];
@@ -403,6 +433,13 @@ enum ExtensionDocs {
           string | Promise<string>): Disposable;
         registerDocumentFormattingProvider(langs: string | string[], f: (ctx: { file: string; text: string; language: string; tabSize: number }) =>
           string | Promise<string>): Disposable;
+        registerDocumentSymbolProvider(langs: string | string[], f: (ctx: { file: string; text: string; language: string }) =>
+          DocumentSymbol[] | Promise<DocumentSymbol[]>): Disposable;
+        registerDefinitionProvider(langs: string | string[], f: (ctx: { file: string; word: string; line: number; col: number; lineText: string; language: string }) =>
+          { file: string; line: number } | null | Promise<{ file: string; line: number } | null>): Disposable;
+        registerCodeLensProvider(langs: string | string[], f: (ctx: { file: string; text: string; language: string }) =>
+          CodeLens[] | Promise<CodeLens[]>): Disposable;
+        refresh(): void;
       };
       menus: { addItem(m: { id: string; location: "editor/more" | "explorer/context" | string; title: string; command: string }): Disposable };
       commands: {
@@ -440,6 +477,8 @@ enum ExtensionDocs {
     interface Fix { title: string; line?: number; text?: string; command?: string; args?: string[] }
     interface Diagnostic { line: number; col?: number; message: string; severity?: "error" | "warning" | "info"; source?: string; fixes?: Fix[] }
     interface DiagnosticCollection { name: string; set(file: string, d: Diagnostic[]): void; delete(file: string): void; clear(): void; dispose(): void }
+    interface DocumentSymbol { name: string; kind?: string; line: number; detail?: string; children?: DocumentSymbol[] }
+    interface CodeLens { line: number; title: string; command: string; args?: string[] }
     interface CompletionItem { label: string; insertText?: string; detail?: string; documentation?: string; kind?: string }
     ```
     In a web panel page: acquireIdleApi(): { postMessage(m: any): void; setState(s: any): void; getState(): any }

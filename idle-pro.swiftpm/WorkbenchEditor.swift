@@ -542,6 +542,9 @@ extension ContentView {
                        .merging(extensions.notes(for: name)) { _, e in e }
                        .merging(live.notes(for: name)) { a, _ in a }
                        .merging(claudeActivity.notes(for: name)) { _, c in c },
+                   codeLenses: extensions.lenses(for: name),
+                   extHighlights: extensions.highlights(for: name),
+                   fileName: name,
                    controller: editor,
                    onToggleBreakpoint: { line in ws.toggleBreakpoint(name, line: line) },
                    onEditingChange: { editing in handleEditing(editing) },

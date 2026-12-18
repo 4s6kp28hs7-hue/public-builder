@@ -607,7 +607,15 @@ enum ExtensionAPI {
           // f({file, word, line, col, lineText, language}) → "text (Markdown)"
           registerHoverProvider: function (languages, p) { return provider("hover", languages, p, "provideHover"); },
           // f({file, text, language, tabSize}) → the new text
-          registerDocumentFormattingProvider: function (languages, p) { return provider("format", languages, p, "provideDocumentFormatting"); }
+          registerDocumentFormattingProvider: function (languages, p) { return provider("format", languages, p, "provideDocumentFormatting"); },
+          // f({file, text, language}) → [{name, kind, line, detail, children}]  (Outline, Go to Symbol in Editor)
+          registerDocumentSymbolProvider: function (languages, p) { return provider("symbols", languages, p, "provideDocumentSymbols"); },
+          // f({file, word, line, col, lineText, language}) → {file, line} (or null)  (Go to Definition)
+          registerDefinitionProvider: function (languages, p) { return provider("definition", languages, p, "provideDefinition"); },
+          // f({file, text, language}) → [{line, title, command, args}]  (links at the end of the lines)
+          registerCodeLensProvider: function (languages, p) { return provider("codelens", languages, p, "provideCodeLenses"); },
+          // asks the symbol and CodeLens providers again for the open file (e.g. after the results of a test run)
+          refresh: function () { fire("refreshProviders", []); }
         },
 
         // menu items: addItem({id, location: "editor/more" | "explorer/context" | "view:<view id>", title, command}) → Disposable
@@ -680,6 +688,34 @@ enum ExtensionAPI {
             fire("setDecorations", [String(file), clean]);
           },
           open: function (path, line) { fire("open", [String(path), Number(line) || 0]); },
+          // phase 5.1: precise changes and selections (lines and columns from 1; endCol is exclusive)
+          edit: function (edits, file) {
+            var list = (Array.isArray(edits) ? edits : [edits]).map(function (e) {
+              e = e || {};
+              var line = Number(e.line) || 1, col = Number(e.col || e.column) || 1;
+              return { line: line, col: col, endLine: e.endLine == null ? line : Number(e.endLine) || line,
+                       endCol: e.endCol == null ? col : Number(e.endCol) || col, text: e.text == null ? "" : String(e.text) };
+            });
+            return call("edit", [file == null ? "" : String(file), list]).then(function () {});
+          },
+          getSelections: function () { return call("getSelections", []); },
+          setSelection: function (r) {
+            r = r || {};
+            return call("setSelection", [{ line: Number(r.line) || 1, col: Number(r.col || r.column) || 1,
+                                           endLine: r.endLine == null ? undefined : Number(r.endLine),
+                                           endCol: r.endCol == null ? undefined : Number(r.endCol) }]).then(function () {});
+          },
+          // ranges tinted behind the text: [{line, col, endLine, endCol, color (hex, e.g. #FFD33D), alpha}] ([] removes them)
+          setHighlights: function (file, list) {
+            var clean = (Array.isArray(list) ? list : []).map(function (h) {
+              h = h || {};
+              var line = Number(h.line) || 1, col = Number(h.col || h.column) || 1;
+              return { line: line, col: col, endLine: h.endLine == null ? line : Number(h.endLine) || line,
+                       endCol: h.endCol == null ? col + 1 : Number(h.endCol) || col + 1,
+                       color: h.color ? String(h.color) : "", alpha: h.alpha == null ? 0.3 : Number(h.alpha) };
+            });
+            fire("setHighlights", [String(file), clean]);
+          },
           // new (Promises)
           text: function () { return call("getText", []); },
           selection: function () { return call("getSelection", []); },

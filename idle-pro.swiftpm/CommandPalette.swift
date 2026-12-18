@@ -296,7 +296,7 @@ struct CommandPaletteOverlay: View {
         let go = context.goToLine
         let items = context.symbols.map { s in
             PaletteItem(id: "sym:\(s.line)", title: String(repeating: "  ", count: s.indent / 4) + s.name,
-                        detail: "line \(s.line)", icon: s.isClass ? CI.symbolClass : CI.symbolMethod, shortcut: nil) { go(s.line) }
+                        detail: (s.detail.isEmpty ? "" : s.detail + " · ") + "line \(s.line)", icon: s.icon, shortcut: nil) { go(s.line) }
         }
         if items.isEmpty {
             return [PaletteItem(id: "sym.none", title: "No symbols found in this file", shortcut: nil) {}]
@@ -609,6 +609,7 @@ struct PaletteHost: ViewModifier {
         out.append(PaletteItem(id: "unfoldall", title: "Unfold All", shortcut: nil) { ctv()?.unfoldAll() })
         out.append(PaletteItem(id: "colsel", title: "Toggle Column Selection Mode", shortcut: nil) { ed.columnMode.toggle() })
         out.append(PaletteItem(id: "symbol", title: "Go to Symbol in Editor…", shortcut: nil) { ExtraCommand.goToSymbol.send() })
+        out.append(PaletteItem(id: "definition", title: "Go to Definition", shortcut: nil) { view.goToDefinition() })
         out.append(PaletteItem(id: "newnb", title: "Create: New Jupyter Notebook", shortcut: nil) { v.ws.newNotebook() })
         out.append(PaletteItem(id: "saveas", title: "File: Save As…", shortcut: nil) { v.startSaveAs() })
         out.append(PaletteItem(id: "restoreDeleted", title: "File: Restore Last Deleted", shortcut: nil) { v.ws.restoreLastDeleted() })
@@ -789,8 +790,9 @@ struct PaletteHost: ViewModifier {
         c.lineCount = (tv as? CodeTextView)?.lineStarts.count ?? 0
         c.cursorLine = v.editor.cursor.line
         c.cursorColumn = v.editor.cursor.column
-        if let n = v.ws.activeName, v.activeSpecial == nil, Workspace.isPython(n) {
-            c.symbols = OutlineSymbol.parse(v.ws.content(of: n))
+        if let n = v.ws.activeName, v.activeSpecial == nil {
+            if let s = ExtensionHost.shared.extSymbols[n] { c.symbols = s }        // an extension's symbols
+            else if Workspace.isPython(n) { c.symbols = OutlineSymbol.parse(v.ws.content(of: n)) }
         }
         return c
     }

@@ -102,7 +102,7 @@ extension ExtensionHost {
             ws.applyPythonWrites([p: GitHash.marker(data)])
             return (true, true)
         default:
-            return (false, nil)
+            return editorCall(ext, m, a)
         }
     }
 
@@ -228,6 +228,18 @@ extension ExtensionHost {
 
     func cleanUpMore(_ ext: String) {
         for o in overlays where o.ext == ext { removeOverlay(o.id, tellExtension: false) }
+        if highlights[ext] != nil { highlights[ext] = nil }
+        var l = lenses
+        var changed = false
+        for (f, lines) in l {
+            let kept = lines.mapValues { $0.filter { $0.ext != ext } }.filter { !$0.value.isEmpty }
+            if kept.count != lines.count || kept.values.map(\.count).reduce(0, +) != lines.values.map(\.count).reduce(0, +) {
+                l[f] = kept.isEmpty ? nil : kept
+                changed = true
+            }
+        }
+        if changed { lenses = l }
+        scheduleDocumentProviders(delay: 0.2)
     }
 
     // MARK: Secrets

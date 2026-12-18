@@ -359,6 +359,7 @@ extension ContentView {
         m.append(VSMenuItem.item("Go to File…", "⌘P") { ExtraCommand.quickOpen.send() })
         m.append(VSMenuItem.item("Go to Line…", "⌃G", enabled: hasFile) { ExtraCommand.goToLine.send() })
         m.append(VSMenuItem.item("Go to Symbol in Editor…", enabled: hasFile) { ExtraCommand.goToSymbol.send() })
+        m.append(VSMenuItem.item("Go to Definition", enabled: hasFile) { goToDefinition() })
         m.append(VSMenuItem.separator)
         m.append(VSMenuItem.item("Next Editor", "⇧⌘]", enabled: several) { cycleTab(1) })
         m.append(VSMenuItem.item("Previous Editor", "⇧⌘[", enabled: several) { cycleTab(-1) })
