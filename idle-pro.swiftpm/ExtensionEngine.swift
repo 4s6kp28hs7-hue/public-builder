@@ -73,6 +73,10 @@ final class ExtensionEngine: NSObject {
     }
 
     private func run(_ js: String, _ args: [String: Any]) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { self.run(js, args) }
+            return
+        }
         guard ready else {
             queue.append((js, args))
             return
@@ -97,7 +101,8 @@ final class ExtensionEngine: NSObject {
 
     // MARK: From the page
 
-    fileprivate func received(_ body: Any) async -> Any? {
+    // always on the main thread: it can call the web view (WebKit stops the app if it's called from elsewhere)
+    @MainActor fileprivate func received(_ body: Any) async -> Any? {
         guard let d = body as? [String: Any], let k = d["k"] as? String else { return nil }
         if k == "hostReady" {
             ready = true
@@ -111,7 +116,7 @@ final class ExtensionEngine: NSObject {
     }
 
     // the synchronous channel: { token, m, a } → { v } or { e }
-    fileprivate func sync(_ data: Data) async -> Data {
+    @MainActor fileprivate func sync(_ data: Data) async -> Data {
         func answer(_ o: [String: Any]) -> Data {
             (try? JSONSerialization.data(withJSONObject: o, options: [.fragmentsAllowed])) ?? Data("{}".utf8)
         }
