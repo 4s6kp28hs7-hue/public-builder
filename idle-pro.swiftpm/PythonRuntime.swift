@@ -1216,7 +1216,8 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
         importlib.invalidate_caches()
     
     # Files the program created or changed (open(..., "w") / "a" / "wb"): they go back to the folder.
-    # Text as text; anything else (a PNG, a PDF, a zip…) as "\\0idle-bin:" + base64 (GitHash.binPrefix)
+    # Text as text; anything else (a PNG, a PDF, a zip…) as chr(0) + "idle-bin:" + base64 (GitHash.binPrefix).
+    # No backslashes here: this Python is inside a JavaScript template string (a backslash-zero became a real NUL)
     def _ws_changes():
         import base64
         base = "/home/pyodide/ws"
@@ -1237,7 +1238,7 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
                     with open(full, "rb") as fh:
                         data = fh.read()
                     text = None
-                    if not known_bin and b"\\0" not in data:
+                    if not known_bin and bytes([0]) not in data:
                         try:
                             text = data.decode("utf-8")
                         except UnicodeDecodeError:
@@ -1248,7 +1249,7 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
                             _ws_snapshot[rel] = text
                     else:
                         _ws_bin_snap[rel] = stamp
-                        out[rel] = "\\0idle-bin:" + base64.b64encode(data).decode("ascii")
+                        out[rel] = chr(0) + "idle-bin:" + base64.b64encode(data).decode("ascii")
                 except Exception:
                     continue
         return json.dumps(out)
