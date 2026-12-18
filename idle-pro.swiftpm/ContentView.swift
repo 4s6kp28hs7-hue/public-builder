@@ -518,9 +518,12 @@ enum Traceback {
 
 // MARK: - Workbench state
 
-enum SideView: String { case explorer, search, scm, debug, extensions, liveShare }
+// .ext: a view of an extension (ExtensionHost.activeSide)
+enum SideView: String { case explorer, search, scm, debug, extensions, liveShare, ext }
 enum PanelTab: String, CaseIterable {
     case problems, output, debugConsole, terminal, ports
+    case ext                  // a view of an extension (ExtensionHost.activePanel): its tab is drawn apart
+    static var allCases: [PanelTab] { [.problems, .output, .debugConsole, .terminal, .ports] }
     var title: String {
         switch self {
         case .problems: return "PROBLEMS"
@@ -528,6 +531,7 @@ enum PanelTab: String, CaseIterable {
         case .debugConsole: return "DEBUG CONSOLE"
         case .terminal: return "TERMINAL"
         case .ports: return "PORTS"
+        case .ext: return ExtensionHost.shared.views.first { $0.id == ExtensionHost.shared.activePanel }?.title.uppercased() ?? "EXTENSION"
         }
     }
 }
@@ -1052,6 +1056,34 @@ struct ContentView: View {
         } else {
             sideView = v
             withAnimation(.easeInOut(duration: 0.15)) { showSidebar = true }
+        }
+    }
+
+    // a view of an extension: tapping its icon again hides the side bar (like the others)
+    func showExtView(_ id: String) {
+        if showSidebar && sideView == .ext && extensions.activeSide == id && !narrow {
+            withAnimation(.easeInOut(duration: 0.15)) { showSidebar = false }
+        } else {
+            extensions.activeSide = id
+            sideView = .ext
+            withAnimation(.easeInOut(duration: 0.15)) { showSidebar = true }
+        }
+    }
+
+    // an extension asked to show one of its views or an OUTPUT channel
+    func applyExtensionReveal() {
+        switch extensions.revealTarget {
+        case "sidebar":
+            sideView = .ext
+            withAnimation(.easeInOut(duration: 0.15)) { showSidebar = true }
+        case "panel":
+            panelTab = .ext
+            withAnimation(.easeInOut(duration: 0.15)) { showPanel = true }
+        case "output":
+            panelTab = .output
+            withAnimation(.easeInOut(duration: 0.15)) { showPanel = true }
+        default:
+            break
         }
     }
 
@@ -1911,6 +1943,7 @@ struct WorkbenchChanges: ViewModifier {
             .onChange(of: names) { _, _ in view.pruneGroups() }
             .onChange(of: scenePhase) { _, phase in view.handleScene(phase) }
             .modifier(GitHooks(view: view))
+            .onChange(of: view.extensions.revealTick) { _, _ in view.applyExtensionReveal() }
     }
     
     private func appeared() {

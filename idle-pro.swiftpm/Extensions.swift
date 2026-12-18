@@ -185,6 +185,21 @@ final class ExtensionHost: ObservableObject {
     // Workspace Trust: the extensions of the open folder wait for the user's yes
     @Published var trustPrompt: [ExtensionManifest]?
     @Published private(set) var permissionsVersion = 0
+    // what the extensions add to the interface (ExtensionUI.swift)
+    @Published private(set) var views: [ExtView] = []
+    @Published private(set) var buttons: [ExtButton] = []
+    @Published private(set) var menuEntries: [ExtMenuEntry] = []
+    @Published private(set) var trees: [String: [ExtTreeItem]] = [:]
+    @Published private(set) var outputs: [String: [ExtOutputLine]] = [:]      // OUTPUT channel → lines
+    @Published private(set) var outputNames: [String] = []
+    @Published var activeSide = ""                 // the view of an extension in the side bar
+    @Published var activePanel = ""                // the view of an extension in the bottom panel
+    @Published var activeOutput: String?           // the OUTPUT channel shown (nil: Python)
+    @Published private(set) var revealTick = 0     // ContentView shows `revealTarget`
+    private(set) var revealTarget = ""             // "sidebar", "panel" or "output"
+    @Published private var toggledTree: Set<String> = []
+    @Published private(set) var treeSelection: [String: String] = [:]
+    private var webPanels: [String: ExtWebPanel] = [:]
     private var decorations: [String: [String: [Int: InlineNote]]] = [:]   // extension → file → line → note
     private var petBubbleWork: DispatchWorkItem?
 
@@ -223,7 +238,9 @@ final class ExtensionHost: ObservableObject {
         nc.addObserver(self, selector: #selector(programFinished(_:)), name: .programFinished, object: nil)
         nc.addObserver(self, selector: #selector(saved(_:)), name: .workspaceSaved, object: nil)
         nc.addObserver(self, selector: #selector(textChanged(_:)), name: .workspaceTextChanged, object: nil)
-        engine.onMessage = { [weak self] ext, kind, body in await self?.received(ext, kind, body) }
+        // in order, on the main thread; only what has to wait (reading a file) answers later
+        engine.onMessage = { [weak self] ext, kind, body in self?.received(ext, kind, body) }
+        engine.onMessageLater = { [weak self] ext, kind, body in await self?.receivedLater(ext, kind, body) }
         engine.onRestart = { [weak self] in self?.restartAfterCrash() }
     }
 
@@ -430,6 +447,17 @@ final class ExtensionHost: ObservableObject {
         }
     }
 
+    // ids of views, buttons and menu items: letters, digits, . _ - (they end up in the ids of the computer use)
+    static func validID(_ id: String) -> Bool {
+        !id.isEmpty && id.count <= 80 && id.allSatisfy { $0.isLetter || $0.isNumber || $0 == "." || $0 == "_" || $0 == "-" }
+    }
+
+    private func ownView(_ ext: String, _ loc: String) -> Bool {
+        guard loc.hasPrefix("view:") else { return false }
+        let id = String(loc.dropFirst(5))
+        return views.contains { $0.id == id && $0.ext == ext }
+    }
+
     // MARK: Paths: an extension sees only the open folder
 
     // a path inside the folder, cleaned ("./a", "/a" → "a"), or nil (.., ~, a null byte)
@@ -517,6 +545,9 @@ final class ExtensionHost: ObservableObject {
         if statusItems.contains(where: { $0.id.hasPrefix(id + ":") }) { statusItems.removeAll { $0.id.hasPrefix(id + ":") } }
         if decorations.removeValue(forKey: id) != nil { mergeNotes() }
         if pet != nil, petOwner == id { pet = nil }
+        for v in views where v.ext == id { removeView(v.id) }
+        if buttons.contains(where: { $0.ext == id }) { buttons.removeAll { $0.ext == id } }
+        if menuEntries.contains(where: { $0.ext == id }) { menuEntries.removeAll { $0.ext == id } }
     }
 
     private func name(_ id: String) -> String { running[id]?.name ?? manifest(id)?.name ?? id }
@@ -534,13 +565,24 @@ final class ExtensionHost: ObservableObject {
     }
 
     // the engine: an extension said something
-    @MainActor private func received(_ ext: String, _ kind: String, _ body: [String: Any]) async -> Any? {
+    // the answer of a call comes later (ExtensionEngine then calls receivedLater)
+    static let later = NSObject()
+
+    @MainActor private func receivedLater(_ ext: String, _ kind: String, _ body: [String: Any]) async -> Any? {
+        guard kind == "call", running[ext] != nil, (body["m"] as? String) == "read" else { return nil }
+        let a = body["a"] as? [Any] ?? []
+        let raw = a.first as? String ?? ""
+        guard let p = ExtensionHost.insideFolder(raw), !p.isEmpty else { return "" }
+        return await readFile(p)
+    }
+
+    private func received(_ ext: String, _ kind: String, _ body: [String: Any]) -> Any? {
         switch kind {
         case "call":
             guard running[ext] != nil else { return nil }
             let m = body["m"] as? String ?? ""
             let a = body["a"] as? [Any] ?? []
-            return await call(ext, m, a)
+            return call(ext, m, a)
         case "ready":
             running[ext]?.ready = true
             running[ext]?.sync = body["sync"] as? Bool
@@ -568,7 +610,7 @@ final class ExtensionHost: ObservableObject {
 
     // MARK: The API of the extensions (what the "idle" object asks), with a check of every value
 
-    @MainActor private func call(_ ext: String, _ m: String, _ a: [Any]) async -> Any? {
+    private func call(_ ext: String, _ m: String, _ a: [Any]) -> Any? {
         func s(_ i: Int) -> String {
             guard i < a.count else { return "" }
             if let v = a[i] as? String { return v }
@@ -587,6 +629,90 @@ final class ExtensionHost: ObservableObject {
         case "unsubscribe":
             subscribers[s(0)]?.remove(ext)
             return nil
+
+        // views: a web panel or a tree in the side bar or in the panel
+        case "createView":
+            let id = s(0)
+            guard ExtensionHost.validID(id) else {
+                addError(ext, "createWebviewView / createTreeView: the id \"\(id)\" isn't valid (letters, digits, . _ - only).", line: 0)
+                return nil
+            }
+            if let other = views.first(where: { $0.id == id && $0.ext != ext }) {
+                addError(ext, "The view \(id) belongs to \(name(other.ext)): choose another id.", line: 0)
+                return nil
+            }
+            let kind = s(1) == "tree" ? "tree" : "web"
+            let location = s(3) == "panel" ? "panel" : "sidebar"
+            let v = ExtView(id: id, ext: ext, kind: kind, title: String((s(2).isEmpty ? id : s(2)).prefix(60)),
+                            location: location, icon: s(4))
+            if let i = views.firstIndex(where: { $0.id == id }) {
+                if views[i] != v { views[i] = v }
+            } else {
+                views.append(v)
+            }
+            if kind == "web" && webPanels[id] == nil, let m = manifest(ext) {
+                webPanels[id] = ExtWebPanel(id: id, ext: ext, location: location, allow: allowedDomains(m), host: self)
+            }
+        case "disposeView":
+            if views.contains(where: { $0.id == s(0) && $0.ext == ext }) { removeView(s(0)) }
+        case "setHtml":
+            guard views.contains(where: { $0.id == s(0) && $0.ext == ext }), let p = webPanels[s(0)] else { return nil }
+            p.setHTML(String(s(1).prefix(4_000_000)))
+        case "viewPost":
+            guard views.contains(where: { $0.id == s(0) && $0.ext == ext }), let p = webPanels[s(0)] else { return false }
+            p.post(ExtensionEngine.json(a.count > 1 ? a[1] : nil))
+            return true
+        case "revealView":
+            if views.contains(where: { $0.id == s(0) && $0.ext == ext }) { reveal(view: s(0)) }
+        case "setTreeItems":
+            guard views.contains(where: { $0.id == s(0) && $0.ext == ext && $0.kind == "tree" }) else { return nil }
+            var count = 0
+            let items = ExtTreeItem.parse(a.count > 1 ? a[1] as? [Any] ?? [] : [], count: &count)
+            if trees[s(0)] != items { trees[s(0)] = items }
+
+        // buttons and menu items
+        case "addButton":
+            let loc = s(1)
+            guard ExtensionHost.validID(s(0)), loc == "editor" || ownView(ext, loc) else {
+                addError(ext, "addButton: the location must be \"editor\" or \"view:<the id of one of your views>\".", line: 0)
+                return nil
+            }
+            let b = ExtButton(id: ext + ":" + s(0), ext: ext, location: loc, icon: s(2), tooltip: String(s(3).prefix(100)),
+                              command: s(4), language: s(5) == "undefined" ? "" : s(5))
+            buttons.removeAll { $0.id == b.id }
+            buttons.append(b)
+        case "removeButton":
+            buttons.removeAll { $0.id == ext + ":" + s(0) }
+        case "addMenuItem":
+            let loc = s(1)
+            guard ExtensionHost.validID(s(0)), loc == "editor/more" || loc == "explorer/context" || ownView(ext, loc) else {
+                addError(ext, "menus.addItem: the location must be \"editor/more\", \"explorer/context\" or \"view:<the id of one of your views>\".", line: 0)
+                return nil
+            }
+            let e = ExtMenuEntry(id: ext + ":" + s(0), ext: ext, location: loc, title: String(s(2).prefix(80)), command: s(3))
+            menuEntries.removeAll { $0.id == e.id }
+            menuEntries.append(e)
+        case "removeMenuItem":
+            menuEntries.removeAll { $0.id == ext + ":" + s(0) }
+
+        // OUTPUT channels
+        case "outputAppend":
+            let ch = String(s(0).prefix(60))
+            guard !ch.isEmpty, ch != "Python" else { return nil }
+            outputAppend(ch, String(s(1).prefix(200_000)))
+        case "outputClear":
+            if outputs[s(0)] != nil { outputs[s(0)] = [] }
+        case "outputShow":
+            let ch = s(0)
+            if outputs[ch] == nil { outputs[ch] = []; outputNames.append(ch) }
+            activeOutput = ch
+            revealTarget = "output"
+            revealTick += 1
+        case "outputDispose":
+            let ch = s(0)
+            outputs[ch] = nil
+            outputNames.removeAll { $0 == ch }
+            if activeOutput == ch { activeOutput = nil }
 
         // window
         case "notify": notify(String(s(0).prefix(500)))
@@ -684,7 +810,8 @@ final class ExtensionHost: ObservableObject {
                 addError(ext, "idle.workspace.read: \(s(0)) is outside the open folder.", line: 0)
                 return ""
             }
-            return await readFile(p)
+            if let t = ws?.cachedText(p) { return t }
+            return ExtensionHost.later
         case "hasFile":
             return mediaURL(s(0), ext: name(ext)) != nil
         case "misspelled":
@@ -858,9 +985,94 @@ final class ExtensionHost: ObservableObject {
         emit("active", file ?? "", full: true)
     }
 
-    func run(command id: String) {
-        guard let owner = commandOwner[id], running[owner] != nil else { return }
-        engine.send(owner, ["t": "command", "id": id])
+    func run(command id: String, args: [Any] = []) {
+        guard let owner = commandOwner[id], running[owner] != nil else {
+            // an app command (idle.run…) used by a button or a menu item
+            switch id {
+            case "idle.run": AppCommand.run.send()
+            case "idle.save": AppCommand.save.send()
+            case "idle.stop": AppCommand.stop.send()
+            case "idle.debug": AppCommand.debug.send()
+            default: break
+            }
+            return
+        }
+        engine.send(owner, ["t": "command", "id": id, "args": args.map { ExtensionEngine.json($0) }])
+    }
+
+    // MARK: Interface of the extensions: views, trees, web panels, buttons, menus, OUTPUT
+
+    func webPanel(_ id: String) -> ExtWebPanel? { webPanels[id] }
+
+    private func removeView(_ id: String) {
+        views.removeAll { $0.id == id }
+        trees[id] = nil
+        treeSelection[id] = nil
+        webPanels.removeValue(forKey: id)?.dispose()
+        buttons.removeAll { $0.location == "view:" + id }
+        menuEntries.removeAll { $0.location == "view:" + id }
+        if activeSide == id { activeSide = "" }
+        if activePanel == id { activePanel = "" }
+    }
+
+    func reveal(view id: String) {
+        guard let v = views.first(where: { $0.id == id }) else { return }
+        if v.location == "panel" { activePanel = id } else { activeSide = id }
+        revealTarget = v.location
+        revealTick += 1
+    }
+
+    private func treeKey(_ view: String, _ item: String) -> String { view + "\u{1}" + item }
+
+    func isExpanded(_ view: String, _ it: ExtTreeItem) -> Bool {
+        toggledTree.contains(treeKey(view, it.id)) ? it.collapsed : !it.collapsed
+    }
+
+    func tapTreeItem(_ view: String, _ it: ExtTreeItem) {
+        if !it.children.isEmpty {
+            let k = treeKey(view, it.id)
+            if toggledTree.contains(k) { toggledTree.remove(k) } else { toggledTree.insert(k) }
+        }
+        treeSelection[view] = it.id
+        guard let v = views.first(where: { $0.id == view }) else { return }
+        engine.send(v.ext, ["t": "viewEvent", "view": view, "kind": "select", "item": it.id])
+        if !it.command.isEmpty { run(command: it.command, args: [it.id]) }
+    }
+
+    // a message of a web panel → its extension
+    func panelMessage(_ view: String, ext: String, _ msg: Any) {
+        guard running[ext] != nil, views.contains(where: { $0.id == view && $0.ext == ext }) else { return }
+        let m = ExtensionEngine.json(msg)
+        if let d = try? JSONSerialization.data(withJSONObject: ["m": m]), d.count > 2_000_000 {
+            addError(ext, "A message of the view \(view) is too big (more than 2 MB): ignored.", line: 0)
+            return
+        }
+        engine.send(ext, ["t": "viewEvent", "view": view, "kind": "message", "msg": m])
+    }
+
+    func panelError(_ ext: String, view: String, _ text: String, line: Int) {
+        addError(ext, "View \(view): " + text, line: line)
+    }
+
+    private func outputAppend(_ name: String, _ text: String) {
+        if outputs[name] == nil {
+            outputs[name] = []
+            outputNames.append(name)
+        }
+        var lines = outputs[name] ?? []
+        for piece in text.components(separatedBy: "\n") { lines.append(ExtOutputLine(date: Date(), text: String(piece.prefix(5000)))) }
+        if lines.count > 5000 { lines.removeFirst(lines.count - 5000) }
+        outputs[name] = lines
+    }
+
+    func clearOutput(_ name: String) {
+        if outputs[name] != nil { outputs[name] = [] }
+    }
+
+    // the lines of an OUTPUT channel (for the AI)
+    func outputText(_ name: String, last: Int = 200) -> String? {
+        guard let lines = outputs[name] else { return nil }
+        return lines.suffix(last).map(\.text).joined(separator: "\n")
     }
 
     func notes(for file: String) -> [Int: InlineNote] { notes[file] ?? [:] }
@@ -893,6 +1105,10 @@ final class ExtensionHost: ObservableObject {
             out.append("• \(r.name) (\(id)): " + (r.ready ? "running" : "starting") + ", " + sync
                        + ", \(Int(Date().timeIntervalSince(r.started))) s")
         }
+        for v in views {
+            out.append("  view \(v.id) (\(v.kind), \(v.location)) of \(name(v.ext)): tap activity.ext:\(v.id) or panel.tab:ext:\(v.id)")
+        }
+        if !outputNames.isEmpty { out.append("OUTPUT channels: " + outputNames.joined(separator: ", ") + " (extensions output name)") }
         if let t = trustPrompt { out.append("Waiting for the user's trust: " + t.map(\.name).joined(separator: ", ")) }
         else if !local.isEmpty && !folderTrusted { out.append("The folder isn't trusted: its extensions don't run.") }
         return out.joined(separator: "\n")
@@ -1087,6 +1303,13 @@ enum ExtensionGallery {
     //   idle.storage.get(k) / set(k, v), idle.text.misspelled(text, "en"), idle.focus.name(),
     //   idle.config.get(key) for your settings:  // @setting key bool | number | text | choice:a,b,c = default | Description
     //   fetch(url) only for the domains of your // @permission network lines; setTimeout, setInterval.
+    // Interface: idle.window.createWebviewView(id, {title, location: "sidebar" | "panel", icon: "<SF Symbol>"}) →
+    //   view.html = "<h1>…</h1>", view.postMessage(m), view.onDidReceiveMessage(f); in the page: acquireIdleApi().postMessage(m),
+    //   window.addEventListener("message", e => e.data); colors of the theme: var(--idle-foreground), var(--idle-accent)…
+    //   idle.window.createTreeView(id, {title, location, icon}) → setItems([{id, label, description, icon, command, children}]),
+    //   onDidSelect(f); idle.window.addButton({id, location: "editor" | "view:<view id>", icon, tooltip, command, language});
+    //   idle.menus.addItem({id, location: "editor/more" | "explorer/context" | "view:<view id>", title, command});
+    //   idle.window.createOutputChannel(name) → appendLine(t), clear(), show().
     // deactivate() (optional) runs when it stops. Save, then run "Developer: Reload Extensions".
     """
     // the sources are in ExtensionLibrary.swift

@@ -344,6 +344,49 @@ enum ExtensionAPI {
         });
       }
 
+      // MARK: views, buttons, menus, OUTPUT (step 2)
+
+      var views = {};          // id → { message: [f], select: [f] }
+
+      function viewListener(id, kind) {
+        return function (fn) {
+          if (typeof fn !== "function") throw new TypeError("a function is needed");
+          var v = views[id];
+          if (!v) throw new Error("The view " + id + " was disposed.");
+          v[kind].push(fn);
+          var d = new Disposable(function () { var l = v[kind], i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); });
+          subscriptions.push(d);
+          return d;
+        };
+      }
+      function json(m) { try { return JSONparse(JSONstr(m === undefined ? null : m)); } catch (e) { throw new TypeError("postMessage: the message must be JSON (no functions or cycles)."); } }
+
+      function makeView(kind, id, opts) {
+        id = String(id);
+        opts = opts || {};
+        fire("createView", [id, kind, String(opts.title || id), opts.location === "panel" ? "panel" : "sidebar", String(opts.icon || "")]);
+        views[id] = { message: [], select: [] };
+        var api = {
+          id: id,
+          reveal: function () { fire("revealView", [id]); },
+          dispose: function () { if (views[id]) { delete views[id]; fire("disposeView", [id]); } }
+        };
+        subscriptions.push(new Disposable(api.dispose));
+        return api;
+      }
+
+      function cleanItems(list, depth) {
+        if (!Array.isArray(list) || depth > 8) return [];
+        return list.map(function (it) {
+          if (typeof it === "string") it = { label: it };
+          it = it || {};
+          return { id: it.id == null ? String(it.label == null ? "" : it.label) : String(it.id),
+                   label: String(it.label == null ? "" : it.label), description: String(it.description || ""),
+                   tooltip: String(it.tooltip || ""), icon: String(it.icon || ""), command: String(it.command || ""),
+                   collapsed: it.collapsed !== false, children: cleanItems(it.children, depth + 1) };
+        });
+      }
+
       var idle = {
         version: 2,
         Disposable: Disposable,
@@ -395,7 +438,67 @@ enum ExtensionAPI {
           petSay: function (t) { fire("petSay", [String(t)]); },
           petJump: function () { fire("petJump", []); },
           petReact: function (mood) { fire("petReact", [String(mood)]); },
-          petThrowBall: function () { fire("petReact", ["ball"]); }
+          petThrowBall: function () { fire("petReact", ["ball"]); },
+
+          // a web panel: createWebviewView(id, {title, location: "sidebar" | "panel", icon: "<SF Symbol>", html})
+          createWebviewView: function (id, opts) {
+            var api = makeView("web", id, opts);
+            id = api.id;
+            var html = "";
+            api.setHtml = function (h) { html = String(h); fire("setHtml", [id, html]); };
+            api.postMessage = function (m) { return call("viewPost", [id, json(m)]); };
+            api.onDidReceiveMessage = viewListener(id, "message");
+            Object.defineProperty(api, "html", { get: function () { return html; }, set: api.setHtml, enumerable: true });
+            api.webview = api;                    // like VS Code: view.webview.html = …
+            if (opts && opts.html != null) api.setHtml(opts.html);
+            return api;
+          },
+          // a native tree: createTreeView(id, {title, location, icon, items}); items: [{id, label, description, icon,
+          // tooltip, command, collapsed, children}]
+          createTreeView: function (id, opts) {
+            var api = makeView("tree", id, opts);
+            id = api.id;
+            api.setItems = function (items) { fire("setTreeItems", [id, cleanItems(items, 0)]); };
+            api.onDidSelect = viewListener(id, "select");
+            if (opts && opts.items) api.setItems(opts.items);
+            return api;
+          },
+          // a button: addButton({id, location: "editor" | "view:<view id>", icon, tooltip, command, language}) → Disposable
+          addButton: function (o) {
+            o = o || {};
+            var id = String(o.id || o.command || "");
+            fire("addButton", [id, String(o.location || "editor"), String(o.icon || ""), String(o.tooltip || o.title || id),
+                               String(o.command || ""), String(o.language || "")]);
+            var d = new Disposable(function () { fire("removeButton", [id]); });
+            subscriptions.push(d);
+            return d;
+          },
+          // a channel of the OUTPUT panel
+          createOutputChannel: function (name) {
+            name = String(name);
+            return {
+              name: name,
+              append: function (t) { fire("outputAppend", [name, String(t)]); },
+              appendLine: function (t) { fire("outputAppend", [name, String(t)]); },
+              clear: function () { fire("outputClear", [name]); },
+              show: function () { fire("outputShow", [name]); },
+              hide: function () {},
+              dispose: function () { fire("outputDispose", [name]); }
+            };
+          }
+        },
+
+        // menu items: addItem({id, location: "editor/more" | "explorer/context" | "view:<view id>", title, command}) → Disposable
+        // (the command gets the file: the active one, or the long-pressed one in the Explorer)
+        menus: {
+          addItem: function (o) {
+            o = o || {};
+            var id = String(o.id || o.command || "");
+            fire("addMenuItem", [id, String(o.location || "editor/more"), String(o.title || id), String(o.command || "")]);
+            var d = new Disposable(function () { fire("removeMenuItem", [id]); });
+            subscriptions.push(d);
+            return d;
+          }
         },
 
         config: {
@@ -547,7 +650,13 @@ enum ExtensionAPI {
           break;
         case "state": applyState(d.state); if (d.config) config = d.config; break;
         case "command":
-          if (commands[d.id]) guarded(String(d.id), commands[d.id], []);
+          if (commands[d.id]) guarded(String(d.id), commands[d.id], Array.isArray(d.args) ? d.args : []);
+          break;
+        case "viewEvent":
+          var v = views[d.view];
+          if (!v) break;
+          if (d.kind === "message") v.message.slice().forEach(function (fn) { guarded("onDidReceiveMessage", fn, [d.msg]); });
+          if (d.kind === "select") v.select.slice().forEach(function (fn) { guarded("onDidSelect", fn, [d.item]); });
           break;
         case "cb":
           var f = callbacks[d.cb];

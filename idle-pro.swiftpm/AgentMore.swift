@@ -42,8 +42,8 @@ extension AgentTools {
              description: "Notifications of Idle Pro: list, clear, dnd_on / dnd_off (Do Not Disturb), post (message: tell the user something, like when a long job is done).",
              schema: schema(["action": choice(["list", "clear", "dnd_on", "dnd_off", "post"]), "message": str()], ["action"])),
         Spec(name: "extensions",
-             description: "Extensions: list (gallery, installed, enabled), info (id: description, settings, permissions), install / uninstall / enable / disable (id), set_setting (id, key, value), create (name, source: JavaScript with the // @name, // @id header and function activate(idle), like the gallery ones; // @permission network <domain> for fetch) writes extensions/<name>.js and loads it (the user must trust the folder the first time), reload, errors (id optional: the errors of the extensions with their line; clear: true empties them), status (the engine: which extensions run, in their Web Worker). Every extension runs in its own Web Worker (a loop that never ends stops only it); it sees only the open folder.",
-             schema: schema(["action": choice(["list", "info", "install", "uninstall", "enable", "disable", "set_setting", "create", "reload", "errors", "status"]),
+             description: "Extensions: list (gallery, installed, enabled), info (id: description, settings, permissions), install / uninstall / enable / disable (id), set_setting (id, key, value), create (name, source: JavaScript with the // @name, // @id header and function activate(idle), like the gallery ones; // @permission network <domain> for fetch) writes extensions/<name>.js and loads it (the user must trust the folder the first time), reload, errors (id optional: the errors of the extensions with their line; clear: true empties them), status (the engine: which extensions run, their views and OUTPUT channels), output (name: the last lines of an OUTPUT channel of an extension). Extensions can add views (idle.window.createWebviewView / createTreeView, in the side bar or the panel: tap activity.ext:<view> or panel.tab:ext:<view>; inside, extWeb:<view>:<control> and extTree:<view>:<item>), buttons (editor.ext:<ext>:<id>, extView:<view>.<id>), menu items (editor/more, explorer/context) and OUTPUT channels (output.channel). Every extension runs in its own Web Worker (a loop that never ends stops only it); it sees only the open folder.",
+             schema: schema(["action": choice(["list", "info", "install", "uninstall", "enable", "disable", "set_setting", "create", "reload", "errors", "status", "output"]),
                              "id": str(), "key": str(), "value": str(), "name": str(), "source": str(), "clear": bool("errors: empty them")], ["action"])),
         Spec(name: "pet",
              description: "The pet over the status bar (Pets extension): say (text), jump, react (mood: happy, sad, sleep, wake, love), ball (throw it the ball), treat (give it a bone biscuit).",
@@ -544,6 +544,13 @@ extension AgentTools {
             return AgentTools.ok(out.joined(separator: "\n"))
         case "status":
             return AgentTools.ok(h.engineReport())
+        case "output":
+            let n = input["name"] as? String ?? ""
+            guard let text = h.outputText(n) else {
+                return AgentTools.fail(h.outputNames.isEmpty ? "No extension has an OUTPUT channel." :
+                                       "No channel \"\(n)\". Channels: " + h.outputNames.joined(separator: ", "))
+            }
+            return AgentTools.ok(text.isEmpty ? "(the channel is empty)" : text)
         default:
             return AgentTools.fail("Unknown action \(action).")
         }

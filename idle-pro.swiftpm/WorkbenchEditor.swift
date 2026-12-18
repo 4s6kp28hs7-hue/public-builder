@@ -326,6 +326,13 @@ extension ContentView {
                     perform(.togglePDF)
                 }
             }
+            if focused && activeSpecial == nil, let n = ws.activeName {
+                ForEach(extEditorButtons(n)) { b in
+                    ExtIconButton(agentID: "editor.ext:" + b.id, icon: b.icon, help: b.tooltip) {
+                        extensions.run(command: b.command, args: [n])
+                    }
+                }
+            }
             MenuButton(id: "editor.more.\(i)", alignRight: true, agentLabel: "More Actions… of the editor", items: { editorMoreMenu(i) }) { open in
                 Codicon(.ellipsis, size: 16)
                     .frame(width: 22, height: 22)
@@ -397,6 +404,13 @@ extension ContentView {
         list.append(.separator)
         list.append(.item("Symbol Bar (touch)", checked: showSymbols) { perform(.toggleSymbols) })
         list.append(.separator)
+        // items of the extensions (they get the active file)
+        let extItems = extensions.menuEntries.filter { $0.location == "editor/more" }
+        if !extItems.isEmpty {
+            let file = ws.activeName ?? ""
+            for e in extItems { list.append(.item(e.title) { extensions.run(command: e.command, args: [file]) }) }
+            list.append(.separator)
+        }
         let names = openNames(of: i)
         let canClose = !names.isEmpty || hasSpecials(i)
         list.append(.item("Close All", enabled: canClose) {
@@ -404,6 +418,22 @@ extension ContentView {
             closeTabs(names, in: i)
         })
         return list
+    }
+
+    private func outputChannels() -> [VSMenuItem] {
+        [VSMenuItem.item("Python", checked: extensions.activeOutput == nil) { extensions.activeOutput = nil }]
+            + extensions.outputNames.map { n in
+                VSMenuItem.item(n, checked: extensions.activeOutput == n) { extensions.activeOutput = n }
+            }
+    }
+
+    // the buttons of the extensions in the editor title bar (only for their language, if they said one)
+    private func extEditorButtons(_ file: String) -> [ExtButton] {
+        let lang = SyntaxLanguage.of(file).rawValue
+        let ext = Workspace.ext(file)
+        return extensions.buttons.filter { b in
+            b.location == "editor" && (b.language.isEmpty || b.language == lang || b.language == ext)
+        }
     }
 
     // MARK: Breadcrumbs (22 pt)
@@ -592,10 +622,15 @@ extension ContentView {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 0) {
                         ForEach(PanelTab.allCases, id: \.self) { t in panelTabLabel(t) }
+                        ForEach(extPanelViews) { v in extPanelTabLabel(v) }
                     }
                     .fixedSize()
                     HStack(spacing: 0) {
-                        panelTabLabel(panelTab)
+                        if panelTab == .ext, let v = extPanelViews.first(where: { $0.id == extensions.activePanel }) {
+                            extPanelTabLabel(v)
+                        } else {
+                            panelTabLabel(panelTab)
+                        }
                         MenuButton(id: "panel.more", agentLabel: "More Views of the panel", items: { panelOverflow() }) { open in
                             Codicon(.ellipsis, size: 16)
                                 .frame(width: 22, height: 22)
@@ -629,7 +664,23 @@ extension ContentView {
     private func panelOverflow() -> [VSMenuItem] {
         PanelTab.allCases.filter { $0 != panelTab }.map { t in
             VSMenuItem.item(t.title.capitalized) { panelTab = t }
+        } + extPanelViews.filter { !(panelTab == .ext && extensions.activePanel == $0.id) }.map { v in
+            VSMenuItem.item(v.title) { showExtPanel(v.id) }
         }
+    }
+
+    // the views of the extensions in the bottom panel
+    private var extPanelViews: [ExtView] { extensions.views.filter { $0.location == "panel" } }
+
+    private func showExtPanel(_ id: String) {
+        extensions.activePanel = id
+        panelTab = .ext
+    }
+
+    private func extPanelTabLabel(_ v: ExtView) -> some View {
+        let active = panelTab == .ext && extensions.activePanel == v.id
+        return PanelTabLabel(title: v.title.uppercased(), active: active, badge: nil) { showExtPanel(v.id) }
+            .agentControl("panel.tab:ext:" + v.id, v.title + " (extension)", role: "tab", selected: active) { showExtPanel(v.id) }
     }
     
     @ViewBuilder private var panelActions: some View {
@@ -641,12 +692,22 @@ extension ContentView {
                                      onNew: { newTerminal() }, onSplit: { splitTerminal() },
                                      onKill: { killActiveTerminal() }, onClear: { clearActiveTerminal() })
             case .output:
-                HStack(spacing: 4) {
-                    Codicon(.output, size: 14, color: VS.fg)
-                    Text("Python").font(.system(size: 12)).foregroundStyle(VS.fg)
+                // the channel shown: Python (the app) or one of the extensions, like the menu of VS Code
+                MenuButton(id: "output.channel", alignRight: true, agentLabel: "OUTPUT channel: " + (extensions.activeOutput ?? "Python"),
+                           items: { outputChannels() }) { open in
+                    HStack(spacing: 4) {
+                        Codicon(.output, size: 14, color: VS.fg)
+                        Text(extensions.activeOutput ?? "Python").font(.system(size: 12)).foregroundStyle(VS.fg).lineLimit(1)
+                        if !extensions.outputNames.isEmpty { Codicon(.chevronDown, size: 12, color: VS.fg) }
+                    }
+                    .padding(.horizontal, 6).frame(height: 22)
+                    .background(open ? Color(hex: 0x5A5D5E).opacity(0.31) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
                 }
-                .padding(.horizontal, 6)
-                ActionButton(icon: .clearAll, help: "Clear Output", agentID: "panel.clearOutput") { py.clearOutput() }
+                ActionButton(icon: .clearAll, help: "Clear Output", agentID: "panel.clearOutput") {
+                    if let ch = extensions.activeOutput { extensions.clearOutput(ch) } else { py.clearOutput() }
+                }
+            case .ext:
+                ExtViewActions(viewID: extensions.activePanel, host: extensions)
             case .debugConsole:
                 ActionButton(icon: .clearAll, help: "Clear Console", agentID: "panel.clearConsole") { py.console.lines.removeAll() }
             case .problems, .ports:
@@ -676,7 +737,18 @@ extension ContentView {
                 }
             }
         case .output:
-            OutputPanel(term: py.term, fontSize: CGFloat(max(11, settings.editorFontSize - 2)))
+            if let ch = extensions.activeOutput, extensions.outputs[ch] != nil {
+                ExtOutputView(channel: ch, host: extensions, fontSize: CGFloat(max(11, settings.editorFontSize - 2)))
+            } else {
+                OutputPanel(term: py.term, fontSize: CGFloat(max(11, settings.editorFontSize - 2)))
+            }
+        case .ext:
+            if let v = extPanelViews.first(where: { $0.id == extensions.activePanel }) {
+                ExtViewContent(view: v, host: extensions)
+            } else {
+                Text("The extension of this view isn't running.").font(.system(size: 13)).foregroundStyle(VS.descFg)
+                    .padding(.leading, 20).padding(.top, 8)
+            }
         case .debugConsole:
             DebugConsolePanel(console: py.console, paused: py.debug != nil,
                               fontSize: CGFloat(max(11, settings.editorFontSize - 1))) { e in py.debugEval(e) }

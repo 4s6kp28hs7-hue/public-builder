@@ -476,6 +476,11 @@ extension ContentView {
                 bindLive()
                 showView(.liveShare)
             }
+            // the views of the extensions in the side bar (one icon each)
+            ForEach(extensions.views.filter { $0.location == "sidebar" }) { v in
+                ExtActivityItem(view: v, active: showSidebar && sideView == .ext && extensions.activeSide == v.id,
+                                indicator: activeBorder) { showExtView(v.id) }
+            }
             if settings.cheatEnabled {
                 ActivityItem(icon: .book, help: "Python Cheat Sheet (⌥⌘C)", active: activeSpecial == .cheatSheet,
                              indicator: Color.clear, agentID: "activity.cheatSheet") { openSpecial(.cheatSheet) }

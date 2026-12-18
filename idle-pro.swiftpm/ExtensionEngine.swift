@@ -18,7 +18,8 @@ final class ExtensionEngine: NSObject {
     private var tasks: Set<ObjectIdentifier> = []            // requests of the page still open
     private(set) var restarts = 0
     // something the page said: ExtensionHost answers
-    var onMessage: ((String, String, [String: Any]) async -> Any?)?
+    var onMessage: ((String, String, [String: Any]) -> Any?)?                  // at once, in order
+    var onMessageLater: ((String, String, [String: Any]) async -> Any?)?       // when onMessage said ExtensionHost.later
     var onRestart: (() -> Void)?
 
     override init() {
@@ -102,7 +103,7 @@ final class ExtensionEngine: NSObject {
     // MARK: From the page
 
     // always on the main thread: it can call the web view (WebKit stops the app if it's called from elsewhere)
-    @MainActor fileprivate func received(_ body: Any) async -> Any? {
+    fileprivate func received(_ body: Any) -> Any? {
         guard let d = body as? [String: Any], let k = d["k"] as? String else { return nil }
         if k == "hostReady" {
             ready = true
@@ -112,8 +113,15 @@ final class ExtensionEngine: NSObject {
             return nil
         }
         guard let ext = d["ext"] as? String, !ext.isEmpty else { return nil }
-        return await onMessage?(ext, k, d)
+        return onMessage?(ext, k, d)
     }
+
+    @MainActor fileprivate func receivedLater(_ body: Any) async -> Any? {
+        guard let d = body as? [String: Any], let k = d["k"] as? String, let ext = d["ext"] as? String else { return nil }
+        return await onMessageLater?(ext, k, d)
+    }
+
+    static func isLater(_ v: Any?) -> Bool { (v as? NSObject) === ExtensionHost.later }
 
     // the synchronous channel: { token, m, a } → { v } or { e }
     @MainActor fileprivate func sync(_ data: Data) async -> Data {
@@ -126,7 +134,9 @@ final class ExtensionEngine: NSObject {
         }
         guard let ext = tokens[token] else { return answer(["e": "unknown extension"]) }
         if m == "ping" { return answer(["v": "pong"]) }
-        let v = await onMessage?(ext, "call", ["m": m, "a": o["a"] ?? []])
+        let body: [String: Any] = ["m": m, "a": o["a"] ?? []]
+        var v = onMessage?(ext, "call", body)
+        if ExtensionEngine.isLater(v) { v = await onMessageLater?(ext, "call", body) }
         return answer(["v": ExtensionEngine.json(v)])
     }
 
@@ -216,9 +226,15 @@ private final class ReplyHandler: NSObject, WKScriptMessageHandlerWithReply {
     func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
         let body = message.body
-        Task { @MainActor [weak engine] in
-            guard let engine = engine else { replyHandler(nil, "The engine stopped."); return }
-            let v = await engine.received(body)
+        // on the main thread and in order (create a view, then put its HTML)
+        guard let engine = engine else { replyHandler(nil, "The engine stopped."); return }
+        let v = engine.received(body)
+        if ExtensionEngine.isLater(v) {
+            Task { @MainActor [weak engine] in
+                let r = await engine?.receivedLater(body)
+                replyHandler(ExtensionEngine.json(r), nil)
+            }
+        } else {
             replyHandler(ExtensionEngine.json(v), nil)
         }
     }

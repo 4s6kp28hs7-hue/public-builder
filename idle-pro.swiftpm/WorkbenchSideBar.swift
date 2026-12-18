@@ -17,6 +17,8 @@ extension ContentView {
             case .debug: debugView
             case .liveShare:
                 LiveSharePanel(live: live)
+            case .ext:
+                extSideView
             case .extensions:
                 ExtensionsPanel(host: extensions, onNew: { newExtension() },
                                 onDetails: { m in extensionDetails = m },
@@ -28,6 +30,19 @@ extension ContentView {
         .frame(maxHeight: .infinity, alignment: .top)
         .background(VS.sideBar)
         .overlay(alignment: .trailing) { if !VS.modern { VS.border.frame(width: 1) } }
+    }
+
+    // a view of an extension in the side bar: its title with its buttons, then its content
+    @ViewBuilder var extSideView: some View {
+        if let v = extensions.views.first(where: { $0.id == extensions.activeSide && $0.location == "sidebar" }) {
+            viewTitle(v.title.uppercased()) { ExtViewActions(viewID: v.id, host: extensions) }
+            ExtViewContent(view: v, host: extensions)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        } else {
+            viewTitle("EXTENSION") { EmptyView() }
+            Text("The extension of this view isn't running.").font(.system(size: 13)).foregroundStyle(VS.descFg)
+                .padding(.leading, 20).padding(.top, 8)
+        }
     }
 
     // "EXPLORER  ···" — the 35 pt title of a view
@@ -326,6 +341,12 @@ extension ContentView {
         }
         for f in ws.folders where f != here {
             list.append(.item("Move to \(f)") { ws.move(path, to: f) })
+        }
+        // items of the extensions (they get the path of the file)
+        let extItems = extensions.menuEntries.filter { $0.location == "explorer/context" }
+        if !extItems.isEmpty {
+            list.append(.separator)
+            for e in extItems { list.append(.item(e.title) { extensions.run(command: e.command, args: [path]) }) }
         }
         list += [.separator, .item("Delete", destructive: true) { fileToDelete = path }]
         return list
