@@ -611,16 +611,22 @@ extension ContentView {
                    inlineNotes: (settings.inlineProblems ? lint.notes(ws.fileKey(name)).merging(extensions.diagnosticNotes(name)) { l, e in l } : [:])
                        .merging(extensions.notes(for: name)) { _, e in e }
                        .merging(live.notes(for: name)) { a, _ in a }
-                       .merging(claudeActivity.notes(for: name)) { _, c in c },
+                       .merging(claudeActivity.notes(for: name)) { _, c in c }
+                       .merging(settings.inlineProblems ? tests.notes(for: name) : [:]) { _, t in t },
                    codeLenses: extensions.lenses(for: name),
+                   testMarks: tests.marks(for: name),
                    extHighlights: extensions.highlights(for: name),
                    fileName: name,
                    controller: editor,
-                   onToggleBreakpoint: { line in ws.toggleBreakpoint(name, line: line) },
+                   // the margin: on the ▶ of a test it runs that test (like VS Code), elsewhere a breakpoint
+                   onToggleBreakpoint: { line in
+                       if let id = tests.testID(atLine: line, in: name) { tests.run([id]) } else { ws.toggleBreakpoint(name, line: line) }
+                   },
                    onEditingChange: { editing in handleEditing(editing) },
                    onEdit: {
             if py.errorFile == name { py.clearError() }
             if Workspace.isPython(name) { lint.schedule(ws.fileKey(name), ws.content(of: name), py) }
+            if TestScanner.isTestFile(name) { tests.scheduleScan() }
             let w = ws
             LocalHistory.shared.noteEdit(w.fileKey(name)) { w.content(of: name) }
             CodingStats.shared.noteActivity()
@@ -753,7 +759,8 @@ extension ContentView {
 
     private func panelTabLabel(_ t: PanelTab) -> some View {
         PanelTabLabel(title: t.title, active: panelTab == t,
-                      badge: t == .problems && py.errorLine != nil ? "1" : nil) { panelTab = t }
+                      badge: t == .problems && py.errorLine != nil ? "1"
+                        : (t == .testResults && tests.failedCount > 0 ? "\(tests.failedCount)" : nil)) { panelTab = t }
             .agentControl("panel.tab:" + t.rawValue, t.title, role: "tab", selected: panelTab == t) { panelTab = t }
     }
     
@@ -806,6 +813,8 @@ extension ContentView {
                 ExtViewActions(viewID: extensions.activePanel, host: extensions)
             case .debugConsole:
                 ActionButton(icon: .clearAll, help: "Clear Console", agentID: "panel.clearConsole") { py.console.lines.removeAll() }
+            case .testResults:
+                TestResultsActions(store: tests)
             case .problems, .ports:
                 EmptyView()
             }
@@ -850,6 +859,8 @@ extension ContentView {
                               fontSize: CGFloat(max(11, settings.editorFontSize - 1))) { e in py.debugEval(e) }
         case .ports:
             PortsPanel()
+        case .testResults:
+            TestResultsPanel(store: tests, fontSize: CGFloat(max(11, settings.editorFontSize - 2))) { f, l in goTo(line: l, in: f) }
         case .problems:
             problemsView
         }

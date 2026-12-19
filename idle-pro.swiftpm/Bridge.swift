@@ -86,6 +86,11 @@ final class BridgeClient: ObservableObject {
     theme (create color themes), focus, profiles, notifications, extensions (install, settings, write new ones — read extensions docs first (topic example, then the others), create returns a report, editing extensions/*.js restarts it by itself, extensions test runs and checks it: each runs in its own Web Worker, sees only the open folder, fetch only with // @permission network <domain>; read their errors with extensions errors; their views have ids activity.ext:<view>, panel.tab:ext:<view>, editor.tab:ext:<view> (web panels in the editor area), extWeb:<view>:<control> inside web panels, extTree:<view>:<item>; overlays over the app (extensions docs topic overlays; extOverlay:<id>.close); API keys go in idle.secrets (ask() lets only the user type them); their OUTPUT channels: output.channel or extensions output), pet,
     git (commit with a message, branches, push…), python_env, keybindings, browser_manage, local_history, visualize,
     pdf, live_preview, live_share, remote.
+    Testing like VS Code: the tool tests (list, run with ids / path / failed: true, results) runs pytest inside the app
+    (unittest classes too, also offline) and returns every failure with its line and traceback: write tests in
+    test_*.py, run them, fix the code, run failed: true again. The user sees the Testing view (activity.testing:
+    testing.item:<id>, testing.item:<id>/run, testing.runAll, testing.filter), ✓/✗ in the margin (editor.test:<file>:<line>)
+    and the TEST RESULTS panel (panel.tab:testResults, testResults.item:<id>).
     Computer use: you can also use the interface like the user. get_ui_tree lists the controls on screen with ids
     (activity.explorer, editor.run, panel.tab:terminal, explorer.file:main.py, debug.stepOver…); tap_element taps one
     (the user sees an orange pointer); type_text and press_key type in fields (terminal.input, search.query…);

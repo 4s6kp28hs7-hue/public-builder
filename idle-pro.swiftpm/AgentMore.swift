@@ -78,6 +78,13 @@ extension AgentTools {
              schema: schema(["action": choice(["list", "new", "split", "focus", "kill", "clear", "read", "run"]),
                              "terminal": int("The number of the terminal (from list; default: the active one)"),
                              "command": str("For run: the line to type"), "lines": int("For read: how many lines (default 80)")], ["action"])),
+        Spec(name: "tests",
+             description: "Testing, like VS Code (pytest inside Idle Pro, also offline; unittest classes too). Tests are files test_*.py / *_test.py with functions test_… and classes Test… or unittest.TestCase. list: the tree of the tests with the state of each (not run / passed / failed / skipped) and their ids (like pytest: file.py::Class::test_x[param]); run: ids (comma-separated tests, classes, files or folders like tests/; empty = all), or path (every test of that file), or failed: true (the ones that failed last time) — waits for the end (up to 120 s) and returns the summary, every failure with its message, line and traceback, and the captured output; results (output: true adds pytest's report); refresh; stop (a run that never ends); clear. The user sees the Testing view, ✓/✗ in the margin and TEST RESULTS. To make code pass: write the tests, run, read the failures, fix the code (edit_file), run failed: true again.",
+             schema: schema(["action": choice(["list", "run", "results", "refresh", "stop", "clear"]),
+                             "ids": str("For run: comma-separated test ids, classes, files or folders (from list); empty = all"),
+                             "path": str("For run: a test file (all its tests)"),
+                             "failed": bool("For run: only the tests that failed in the last run"),
+                             "output": bool("For results: add the whole report of pytest")], ["action"])),
         Spec(name: "remote",
              description: "Remote - SSH: hosts (the saved computers), connect (host: user@host; works if the password is saved, otherwise the user types it), run (command, in the remote terminal), status, disconnect.",
              schema: schema(["action": choice(["hosts", "connect", "run", "status", "disconnect"]), "host": str(), "command": str()], ["action"])),
@@ -87,7 +94,7 @@ extension AgentTools {
         let a = input["action"] as? String ?? ""
         switch name {
         case "folder", "editor", "layout", "theme", "keybindings", "browser_manage", "focus", "profiles", "notifications",
-             "extensions", "pet", "python_env", "local_history", "git", "live_preview", "visualize", "pdf", "live_share", "remote", "terminals":
+             "extensions", "pet", "python_env", "local_history", "git", "live_preview", "visualize", "pdf", "live_share", "remote", "terminals", "tests":
             return name.replacingOccurrences(of: "_", with: " ").capitalized + (a.isEmpty ? "" : ": " + a.replacingOccurrences(of: "_", with: " "))
         default:
             return nil

@@ -519,11 +519,11 @@ enum Traceback {
 // MARK: - Workbench state
 
 // .ext: a view of an extension (ExtensionHost.activeSide)
-enum SideView: String { case explorer, search, scm, debug, extensions, liveShare, ext }
+enum SideView: String { case explorer, search, scm, debug, extensions, testing, liveShare, ext }
 enum PanelTab: String, CaseIterable {
-    case problems, output, debugConsole, terminal, ports
+    case problems, output, debugConsole, terminal, ports, testResults
     case ext                  // a view of an extension (ExtensionHost.activePanel): its tab is drawn apart
-    static var allCases: [PanelTab] { [.problems, .output, .debugConsole, .terminal, .ports] }
+    static var allCases: [PanelTab] { [.problems, .output, .debugConsole, .terminal, .ports, .testResults] }
     var title: String {
         switch self {
         case .problems: return "PROBLEMS"
@@ -531,6 +531,7 @@ enum PanelTab: String, CaseIterable {
         case .debugConsole: return "DEBUG CONSOLE"
         case .terminal: return "TERMINAL"
         case .ports: return "PORTS"
+        case .testResults: return "TEST RESULTS"
         case .ext: return ExtensionHost.shared.views.first { $0.id == ExtensionHost.shared.activePanel }?.title.uppercased() ?? "EXTENSION"
         }
     }
@@ -615,6 +616,8 @@ struct ContentView: View {
     @ObservedObject var claudeActivity = ClaudeActivity.shared
     // the linter of Python (notes at the end of the lines, PROBLEMS)
     @ObservedObject var lint = LintStore.shared
+    // the tests of the folder: Testing view, TEST RESULTS, icons in the margin (Testing.swift)
+    @StateObject var tests = TestStore()
     @State var showChat = false
     // the local AI (Apple Intelligence), in the same place as the Chat
     @State var showLocalAI = false
@@ -2102,6 +2105,12 @@ struct WorkbenchChanges: ViewModifier {
         let binaries: () -> (URL, [String: String])? = { [weak w] in w.map { ($0.rootURL, $0.binaryFilesForPython()) } }
         view.py.workspace = binaries
         view.terms.workspace = binaries
+        // Testing: the tests of the folder; a run shows TEST RESULTS (like VS Code)
+        view.tests.attach(ws: w, py: view.py)
+        do {
+            let tv = view
+            view.tests.onRunStart = { tv.showTestResults() }
+        }
         // Claude: the folder, Python, the editor, and how to run a file for it
         view.chat.ws = w
         view.chat.py = view.py

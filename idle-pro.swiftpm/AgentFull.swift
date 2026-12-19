@@ -47,7 +47,7 @@ enum AgentAccess: String, CaseIterable, Identifiable {
 
     static let normalTools: Set<String> = ["write_file", "edit_file", "delete_file", "run_file", "run_python", "browser_run_js", "browser_devtools",
                                            "rename_file", "create_folder", "notebook_edit", "notebook_run",
-                                           "folder", "editor", "live_preview", "pet", "visualize", "local_history", "pdf", "scroll"]
+                                           "folder", "editor", "live_preview", "pet", "visualize", "local_history", "pdf", "scroll", "tests"]
     static let fullTools: Set<String> = ["tap_element", "tap_point", "type_text", "press_key", "long_press", "drag", "press_shortcut",
                                          "run_command", "update_settings", "terminal_run", "debug",
                                          "theme", "keybindings", "browser_manage", "focus", "profiles", "notifications",

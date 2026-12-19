@@ -50,6 +50,12 @@ jobs:
           python3 tools/bridge_embed.py --check | tee bridge.txt
           { echo '### Bridge nell app'; echo '```'; cat bridge.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Python dei test nell'app (TestRunner.swift aggiornato)
+        continue-on-error: true
+        run: |
+          python3 tools/test_runner_embed.py --check | tee testrunner.txt
+          { echo '### Runner dei test'; echo '```'; cat testrunner.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Versione Xcode
         run: |
           # on the older runners, the newest Xcode 26 installed

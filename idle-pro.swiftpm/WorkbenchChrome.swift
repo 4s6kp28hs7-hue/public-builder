@@ -286,6 +286,7 @@ extension ContentView {
         m.append(VSMenuItem.item("Search", "⇧⌘F", checked: searchOn) { showView(.search) })
         m.append(VSMenuItem.item("Source Control", "⌃⇧G", checked: showSidebar && sideView == .scm) { showView(.scm) })
         m.append(VSMenuItem.item("Extensions", "⇧⌘X", checked: showSidebar && sideView == .extensions) { showView(.extensions) })
+        m.append(VSMenuItem.item("Testing", checked: showSidebar && sideView == .testing) { showView(.testing) })
         m.append(VSMenuItem.item("Aula live", checked: showSidebar && sideView == .liveShare) { showView(.liveShare) })
         m.append(VSMenuItem.item("Chat", "⌃⌘I", checked: showChat && chat.source == .api) { toggleAPIChat() })
         m.append(VSMenuItem.item("Browser", "⌥⌘/", checked: activeSpecial == .browser) { openBrowser() })
@@ -294,6 +295,7 @@ extension ContentView {
         m.append(VSMenuItem.item("Problems", "⇧⌘M", checked: problemsOn) { togglePanel(.problems) })
         m.append(VSMenuItem.item("Output", checked: outputOn) { togglePanel(.output) })
         m.append(VSMenuItem.item("Debug Console", checked: consoleOn) { togglePanel(.debugConsole) })
+        m.append(VSMenuItem.item("Test Results", checked: showPanel && panelTab == .testResults) { togglePanel(.testResults) })
         m.append(VSMenuItem.item("Terminal", "⌘J", checked: terminalOn) { togglePanel(.terminal) })
         m.append(VSMenuItem.separator)
         m.append(VSMenuItem.item("Primary Side Bar", "⌘B", checked: showSidebar) { toggleSidebar() })
@@ -467,6 +469,9 @@ extension ContentView {
                          indicator: activeBorder, badge: py.debug != nil ? "1" : nil, agentID: "activity.debug") { showView(.debug) }
             ActivityItem(icon: .extensions, help: "Extensions (⇧⌘X)", active: showSidebar && sideView == .extensions,
                          indicator: activeBorder, agentID: "activity.extensions") { showView(.extensions) }
+            ActivityItem(icon: .beaker, help: "Testing", active: showSidebar && sideView == .testing,
+                         indicator: activeBorder, badge: tests.failedCount > 0 ? "\(tests.failedCount)" : nil,
+                         agentID: "activity.testing") { showView(.testing) }
             ActivityItem(icon: .liveShare, help: "Aula live (Live Share)", active: showSidebar && sideView == .liveShare,
                          indicator: activeBorder, badge: live.isActive ? "\(live.participants.count)" : nil, agentID: "activity.liveShare") {
                 bindLive()

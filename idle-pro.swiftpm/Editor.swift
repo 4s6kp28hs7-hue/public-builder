@@ -385,7 +385,9 @@ final class GutterView: UIView {
         
         func drawNum(_ n: Int, _ yInText: CGFloat, _ h: CGFloat) {
             let mid = yInText + topInset - originY + h / 2
-            if tv.breakpoints.contains(n) || tv.hoverLine == n {
+            if let t = tv.testMarks[n], !tv.breakpoints.contains(n), tv.currentLine != n {
+                CodeTextView.drawTestMark(t, midY: mid)
+            } else if tv.breakpoints.contains(n) || tv.hoverLine == n {
                 let d: CGFloat = 10
                 let c = UIColor(hex: 0xE51400).withAlphaComponent(tv.breakpoints.contains(n) ? 1 : 0.45)
                 c.setFill()
@@ -719,6 +721,12 @@ final class CodeTextView: UITextView, NSTextStorageDelegate {
     var lensFile = ""
     var lensViews: [UIView] = []
     var lensKey = ""
+    // phase 6 (Testing.swift): the tests of this file in the margin (▶ ✓ ✗), tap = run that test
+    var testMarks: [Int: TestState] = [:] {
+        didSet { if oldValue != testMarks { gutter.setNeedsDisplay(); testAnchorKey = ""; setNeedsLayout() } }
+    }
+    var testAnchorViews: [UIView] = []
+    var testAnchorKey = ""
     var extHighlights: [ExtHighlight] = [] {
         didSet { if oldValue != extHighlights { guides.setNeedsDisplay() } }
     }
@@ -1315,6 +1323,7 @@ final class CodeTextView: UITextView, NSTextStorageDelegate {
         }
         layoutPower()
         layoutLenses()
+        layoutTestAnchors()
         if let pop = completionPopup, !pop.isHidden { bringSubviewToFront(pop) }
     }
     
@@ -1710,6 +1719,7 @@ struct CodeEditor: UIViewRepresentable {
     var language: SyntaxLanguage = .python   // the colors of HTML, CSS, JavaScript, JSON
     var inlineNotes: [Int: InlineNote] = [:]  // notes of the extensions next to the lines
     var codeLenses: [Int: [ExtLens]] = [:]    // CodeLens of the extensions (EditorLens.swift)
+    var testMarks: [Int: TestState] = [:]     // the tests of the file in the margin (Testing.swift)
     var extHighlights: [ExtHighlight] = []    // ranges tinted by the extensions
     var fileName = ""
     let controller: EditorController
@@ -1786,6 +1796,7 @@ struct CodeEditor: UIViewRepresentable {
         if tv.inlineNotes != inlineNotes { tv.inlineNotes = inlineNotes }
         tv.lensFile = fileName
         if tv.codeLenses != codeLenses { tv.codeLenses = codeLenses }
+        if tv.testMarks != testMarks { tv.testMarks = testMarks }
         if tv.extHighlights != extHighlights { tv.extHighlights = extHighlights }
         tv.plainText = plainText
         // the text is compared with the last one exchanged (same string storage: instant),

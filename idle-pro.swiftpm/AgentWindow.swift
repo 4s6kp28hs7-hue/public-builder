@@ -16,6 +16,7 @@ extension ContentView {
         case "live_share": return await liveShareTool(action, input)
         case "remote": return await remoteTool(action, input)
         case "terminals": return await terminalsTool(action, input)
+        case "tests": return await testsTool(action, input)
         default: return nil
         }
     }
@@ -28,14 +29,14 @@ extension ContentView {
         let value = input["value"] as? String ?? ""
         switch action {
         case "view":
-            guard let v = SideView(rawValue: value) else { return AgentTools.fail("value must be explorer, search, scm, debug, extensions or liveShare.") }
+            guard let v = SideView(rawValue: value) else { return AgentTools.fail("value must be explorer, search, scm, debug, extensions, testing or liveShare.") }
             if !(showSidebar && sideView == v) { showView(v) }
             return AgentTools.ok("Showing \(value).")
         case "hide_side_bar":
             if showSidebar { toggleSidebar() }
             return AgentTools.ok("Side bar hidden.")
         case "panel":
-            guard let t = PanelTab(rawValue: value) else { return AgentTools.fail("value must be problems, output, debugConsole, terminal or ports.") }
+            guard let t = PanelTab(rawValue: value) else { return AgentTools.fail("value must be problems, output, debugConsole, terminal, ports or testResults.") }
             if !(showPanel && panelTab == t) { togglePanel(t) }
             return AgentTools.ok("Panel: \(t.title).")
         case "hide_panel":

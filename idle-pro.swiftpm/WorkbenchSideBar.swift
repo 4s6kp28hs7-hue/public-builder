@@ -15,6 +15,9 @@ extension ContentView {
             case .search: searchView
             case .scm: scmView
             case .debug: debugView
+            case .testing:
+                TestingView(store: tests, onOpen: { f, l in goTo(line: l, in: f) },
+                            onCreateSample: { createSampleTest() }, onShowResults: { showTestResults() })
             case .liveShare:
                 LiveSharePanel(live: live)
             case .ext:

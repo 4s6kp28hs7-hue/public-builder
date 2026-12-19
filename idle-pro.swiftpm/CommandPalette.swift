@@ -610,6 +610,21 @@ struct PaletteHost: ViewModifier {
         out.append(PaletteItem(id: "colsel", title: "Toggle Column Selection Mode", shortcut: nil) { ed.columnMode.toggle() })
         out.append(PaletteItem(id: "symbol", title: "Go to Symbol in Editor…", shortcut: nil) { ExtraCommand.goToSymbol.send() })
         out.append(PaletteItem(id: "definition", title: "Go to Definition", shortcut: nil) { view.goToDefinition() })
+        // Testing (Testing.swift)
+        let ts = v.tests
+        out.append(PaletteItem(id: "test.view", title: "View: Show Testing", shortcut: nil) {
+            if !(v.showSidebar && v.sideView == .testing) { v.showView(.testing) }
+        })
+        out.append(PaletteItem(id: "test.runAll", title: "Test: Run All Tests", shortcut: nil) { ts.runAll() })
+        out.append(PaletteItem(id: "test.runFile", title: "Test: Run Tests in Current File", shortcut: nil) { v.runTestsInCurrentFile() })
+        out.append(PaletteItem(id: "test.runCursor", title: "Test: Run Test at Cursor", shortcut: nil) { v.runTestAtCursor() })
+        out.append(PaletteItem(id: "test.rerunFailed", title: "Test: Rerun Failed Tests", shortcut: nil) { ts.runFailed() })
+        out.append(PaletteItem(id: "test.refresh", title: "Test: Refresh Tests", shortcut: nil) { ts.scan() })
+        out.append(PaletteItem(id: "test.output", title: "Test: Show Output", shortcut: nil) { v.showTestResults() })
+        out.append(PaletteItem(id: "test.clear", title: "Test: Clear All Results", shortcut: nil) { ts.clearResults() })
+        if ts.isRunning {
+            out.append(PaletteItem(id: "test.cancel", title: "Test: Cancel Test Run", shortcut: nil) { ts.stop() })
+        }
         out.append(PaletteItem(id: "newnb", title: "Create: New Jupyter Notebook", shortcut: nil) { v.ws.newNotebook() })
         out.append(PaletteItem(id: "saveas", title: "File: Save As…", shortcut: nil) { v.startSaveAs() })
         out.append(PaletteItem(id: "restoreDeleted", title: "File: Restore Last Deleted", shortcut: nil) { v.ws.restoreLastDeleted() })
