@@ -5,7 +5,7 @@ enum AppInfo {
     static let version = "2.0.0 Pro"
     // The version of GitHub: the IPA gets it from the build workflow (Info.plist "IdleBuild"); a Swift
     // Playgrounds zip shows the build it will become and the commit it starts from
-    static let playgroundsBuild = "build-80 · cba571b (non-store)"
+    static let playgroundsBuild = "build-81 · a7468da (non-store)"
     static var build: String { (Bundle.main.object(forInfoDictionaryKey: "IdleBuild") as? String) ?? playgroundsBuild }
     static let author = "Tommaso Lancaster"
     static let year = "2026"

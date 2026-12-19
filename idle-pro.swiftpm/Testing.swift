@@ -366,7 +366,13 @@ final class TestStore: ObservableObject {
     private func inScope(_ id: String) -> Bool {
         guard isRunning else { return false }
         if scope.isEmpty { return true }
-        return scope.contains { s in id == s || id.hasPrefix(s + "::") || id.hasPrefix(s + "[") || (s.hasSuffix("/") && id.hasPrefix(s)) }
+        for s in scope {
+            if id == s { return true }
+            if id.hasPrefix(s + "::") { return true }
+            if id.hasPrefix(s + "[") { return true }
+            if s.hasSuffix("/") && id.hasPrefix(s) { return true }
+        }
+        return false
     }
 
     private func recompute() {
@@ -533,11 +539,15 @@ final class TestStore: ObservableObject {
         }
         for t in o["tests"] as? [[String: Any]] ?? [] {
             guard let id = t["id"] as? String, !id.isEmpty else { continue }
-            let outcome = TestOutcome(rawValue: t["outcome"] as? String ?? "") ?? .errored
-            results[id] = TestResult(outcome: outcome, duration: t["duration"] as? Double ?? 0,
-                                     message: t["message"] as? String ?? "", details: t["details"] as? String ?? "",
-                                     output: t["output"] as? String ?? "", errorLine: t["errorLine"] as? Int ?? 0,
-                                     errorFile: t["errorFile"] as? String ?? "")
+            let outcome: TestOutcome = TestOutcome(rawValue: t["outcome"] as? String ?? "") ?? .errored
+            let duration: Double = t["duration"] as? Double ?? 0
+            let message: String = t["message"] as? String ?? ""
+            let details: String = t["details"] as? String ?? ""
+            let captured: String = t["output"] as? String ?? ""
+            let errorLine: Int = t["errorLine"] as? Int ?? 0
+            let errorFile: String = t["errorFile"] as? String ?? ""
+            results[id] = TestResult(outcome: outcome, duration: duration, message: message, details: details,
+                                     output: captured, errorLine: errorLine, errorFile: errorFile)
             if id.contains("::") { extra[id] = extra[id] ?? (t["line"] as? Int ?? 0) }
             order.append(id)
             switch outcome {
@@ -578,7 +588,8 @@ final class TestStore: ObservableObject {
         if let n = notice { lines.append(n) }
         for id in ids {
             guard let r = results[id], r.outcome == .failed || r.outcome == .errored else { continue }
-            let at = r.errorLine > 0 ? " (\(r.errorFile.isEmpty ? id.components(separatedBy: "::")[0] : r.errorFile):\(r.errorLine))" : ""
+            let fileOfError: String = r.errorFile.isEmpty ? (id.components(separatedBy: "::").first ?? id) : r.errorFile
+            let at: String = r.errorLine > 0 ? " (" + fileOfError + ":" + String(r.errorLine) + ")" : ""
             lines.append("")
             lines.append((r.outcome == .failed ? "FAILED " : "ERROR ") + id + at)
             lines.append("  " + r.message.replacingOccurrences(of: "\n", with: "\n  "))
@@ -589,7 +600,12 @@ final class TestStore: ObservableObject {
         let skipped = ids.filter { results[$0]?.outcome == .skipped }
         if !skipped.isEmpty {
             lines.append("")
-            lines.append("Skipped: " + skipped.map { id in id + (results[id].map { $0.message.isEmpty ? "" : " (" + $0.message + ")" } ?? "") }.joined(separator: ", "))
+            var names: [String] = []
+            for id in skipped {
+                let why: String = results[id]?.message ?? ""
+                names.append(why.isEmpty ? id : id + " (" + why + ")")
+            }
+            lines.append("Skipped: " + names.joined(separator: ", "))
         }
         return lines.joined(separator: "\n")
     }
@@ -828,51 +844,88 @@ struct TestingView: View {
         return out
     }
 
+    // split in small pieces: one long expression was too slow for the compiler (runner Intel)
     private func row(_ id: String, _ depth: Int) -> some View {
+        let n: TestNode? = store.nodes[id]
+        let s: TestState = store.state(id)
+        let hasChildren: Bool = !(n?.children.isEmpty ?? true)
+        let open: Bool = !store.collapsed.contains(id)
+        let selected: Bool = store.selected == id
+        let label: String = rowLabel(id, n, s)
+        let value: String? = hasChildren ? (open ? "expanded" : "collapsed") : nil
+        let tap: () -> Void = { tapRow(id) }
+        let body: AnyView = AnyView(rowContent(id, n, s, hasChildren, open))
+        return body
+            .padding(.leading, CGFloat(12 + depth * 8))
+            .padding(.trailing, 8)
+            .frame(height: 22)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: tap)
+            .listRow(selected: selected)
+            .help(rowHelp(id, n, s))
+            .vsContextMenu(agent: "testing.item:" + id) { menu(id, n) }
+            .agentControl("testing.item:" + id, label, role: "treeitem", value: value, selected: selected, action: tap)
+    }
+
+    private func tapRow(_ id: String) {
+        store.selected = id
         let n = store.nodes[id]
-        let s = store.state(id)
-        let hasChildren = !(n?.children.isEmpty ?? true)
-        let open = !store.collapsed.contains(id)
-        let selected = store.selected == id
-        let result = store.results[id]
-        let tap: () -> Void = {
-            store.selected = id
-            if let n = n, !n.file.isEmpty, n.kind != .file && n.kind != .folder { onOpen(n.file, max(1, n.line)) }
-            else if hasChildren { toggle(id) }
+        if let n = n, !n.file.isEmpty, n.kind != .file, n.kind != .folder {
+            onOpen(n.file, max(1, n.line))
+        } else if !(n?.children.isEmpty ?? true) {
+            toggle(id)
         }
-        return HStack(spacing: 4) {
-            Group {
-                if hasChildren {
-                    Button { toggle(id) } label: {
-                        Codicon(open ? .chevronDown : .chevronRight, size: 14, color: VS.fg)
-                            .frame(width: 16, height: 22).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .agentControl("testing.item:\(id)/toggle", (open ? "Collapse " : "Expand ") + (n?.name ?? id), action: { toggle(id) })
-                } else {
-                    Color.clear
-                }
+    }
+
+    private func rowLabel(_ id: String, _ n: TestNode?, _ s: TestState) -> String {
+        var t: String = (n?.name ?? id) + " — " + s.word
+        if let r = store.results[id], !r.message.isEmpty {
+            t += ": " + (r.message.components(separatedBy: "\n").first ?? "")
+        }
+        return t
+    }
+
+    private func rowHelp(_ id: String, _ n: TestNode?, _ s: TestState) -> String {
+        if let r = store.results[id] { return r.message.isEmpty ? s.word : r.message }
+        return n?.id ?? id
+    }
+
+    @ViewBuilder private func chevron(_ id: String, _ n: TestNode?, _ hasChildren: Bool, _ open: Bool) -> some View {
+        if hasChildren {
+            let icon: CI = open ? .chevronDown : .chevronRight
+            let label: String = (open ? "Collapse " : "Expand ") + (n?.name ?? id)
+            Button { toggle(id) } label: {
+                Codicon(icon, size: 14, color: VS.fg)
+                    .frame(width: 16, height: 22)
+                    .contentShape(Rectangle())
             }
-            .frame(width: 16)
-            stateIcon(s, n?.kind ?? .function)
-            Text(n?.name ?? id).font(.system(size: 13)).foregroundStyle(VS.fg).lineLimit(1)
-            if let r = result, n?.children.isEmpty ?? true {
-                Text(TestStore.time(r.duration)).font(.system(size: 12)).foregroundStyle(VS.descFg).lineLimit(1)
+            .buttonStyle(.plain)
+            .agentControl("testing.item:" + id + "/toggle", label, action: { toggle(id) })
+        } else {
+            Color.clear
+        }
+    }
+
+    private func rowContent(_ id: String, _ n: TestNode?, _ s: TestState, _ hasChildren: Bool, _ open: Bool) -> some View {
+        let name: String = n?.name ?? id
+        let kind: TestKind = n?.kind ?? .function
+        let leaf: Bool = n?.children.isEmpty ?? true
+        let time: String? = leaf ? store.results[id].map { TestStore.time($0.duration) } : nil
+        let running: Bool = store.isRunning
+        return HStack(spacing: 4) {
+            chevron(id, n, hasChildren, open).frame(width: 16)
+            stateIcon(s, kind)
+            Text(name).font(.system(size: 13)).foregroundStyle(VS.fg).lineLimit(1)
+            if let t = time {
+                Text(t).font(.system(size: 12)).foregroundStyle(VS.descFg).lineLimit(1)
             }
             Spacer(minLength: 0)
-            if !store.isRunning {
-                ActionButton(icon: .play, help: "Run Test", size: 20, iconSize: 14, agentID: "testing.item:\(id)/run") { store.run([id]) }
+            if !running {
+                ActionButton(icon: .play, help: "Run Test", size: 20, iconSize: 14, agentID: "testing.item:" + id + "/run") {
+                    store.run([id])
+                }
             }
         }
-        .padding(.leading, CGFloat(12 + depth * 8)).padding(.trailing, 8)
-        .frame(height: 22)
-        .contentShape(Rectangle())
-        .onTapGesture(perform: tap)
-        .listRow(selected: selected)
-        .help(result.map { $0.message.isEmpty ? s.word : $0.message } ?? (n?.id ?? id))
-        .vsContextMenu(agent: "testing.item:\(id)") { menu(id, n) }
-        .agentControl("testing.item:\(id)", (n?.name ?? id) + " — " + s.word + (result.map { $0.message.isEmpty ? "" : ": " + ($0.message.components(separatedBy: "\n").first ?? "") } ?? ""),
-                      role: "treeitem", value: hasChildren ? (open ? "expanded" : "collapsed") : nil, selected: selected, action: tap)
     }
 
     @ViewBuilder private func stateIcon(_ s: TestState, _ kind: TestKind) -> some View {
@@ -939,13 +992,12 @@ struct TestResultsPanel: View {
     }
 
     private var header: some View {
-        let s = store.summary
-        let title = store.isRunning ? "Running tests…" : (s.map { $0.text } ?? (store.notice ?? ""))
-        let on = store.selected == nil
+        let title: String = store.isRunning ? "Running tests…" : (store.summary?.text ?? (store.notice ?? ""))
+        let on: Bool = store.selected == nil
+        let bad: Bool = store.failedCount > 0
         return Button { store.selected = nil } label: {
             HStack(spacing: 4) {
-                if store.isRunning { ProgressView().controlSize(.mini) }
-                else { Codicon(store.failedCount > 0 ? .error : .pass, size: 14, color: Color(hex: store.failedCount > 0 ? 0xF14C4C : 0x73C991)) }
+                headerIcon(bad)
                 Text(title).font(.system(size: 12)).foregroundStyle(VS.fg).lineLimit(2)
                 Spacer(minLength: 0)
             }
@@ -955,6 +1007,19 @@ struct TestResultsPanel: View {
         }
         .buttonStyle(.plain)
         .agentControl("testResults.run", "The whole run: " + title, role: "treeitem", selected: on) { store.selected = nil }
+    }
+
+    @ViewBuilder private func headerIcon(_ bad: Bool) -> some View {
+        if store.isRunning {
+            ProgressView().controlSize(.mini)
+        } else {
+            Codicon(bad ? .error : .pass, size: 14, color: Color(hex: bad ? 0xF14C4C : 0x73C991))
+        }
+    }
+
+    static func shortName(_ id: String) -> String {
+        let parts = id.components(separatedBy: "::")
+        return parts.count > 1 ? parts.dropFirst().joined(separator: " › ") : id
     }
 
     private func resultRow(_ id: String) -> some View {
@@ -972,8 +1037,7 @@ struct TestResultsPanel: View {
         return Button { store.selected = id } label: {
             HStack(spacing: 4) {
                 Codicon(s.icon, size: 14, color: Color(hex: s.color))
-                Text(id.components(separatedBy: "::").dropFirst().joined(separator: " › ").isEmpty ? id
-                     : id.components(separatedBy: "::").dropFirst().joined(separator: " › "))
+                Text(TestResultsPanel.shortName(id))
                     .font(.system(size: 12)).foregroundStyle(VS.fg).lineLimit(1)
                 Spacer(minLength: 0)
                 if let r = r { Text(TestStore.time(r.duration)).font(.system(size: 11)).foregroundStyle(VS.descFg) }
@@ -987,47 +1051,68 @@ struct TestResultsPanel: View {
         .agentControl("testResults.item:\(id)", id + " — " + s.word, role: "treeitem", selected: on) { store.selected = id }
     }
 
-    @ViewBuilder private var detail: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 6) {
-                if let id = store.selected, let r = store.results[id] {
-                    HStack(spacing: 6) {
-                        Text(id).font(.system(size: 12, weight: .semibold)).foregroundStyle(VS.fg).textSelection(.enabled)
-                        if let n = store.nodes[id], !n.file.isEmpty {
-                            let line = r.errorLine > 0 && r.errorFile == n.file ? r.errorLine : max(1, n.line)
-                            Button("Go to Test") { onOpen(n.file, line) }
-                                .font(.system(size: 12)).foregroundStyle(VS.accent).buttonStyle(.plain)
-                                .agentControl("testResults.goTo", "Go to the test \(id) (line \(line))") { onOpen(n.file, line) }
-                        }
-                    }
-                    if !r.message.isEmpty {
-                        Text(r.message).font(MonoFont.font(fontSize)).foregroundStyle(Color(hex: r.outcome == .skipped ? 0xCCCCCC : 0xF14C4C))
-                            .textSelection(.enabled)
-                    }
-                    if !r.details.isEmpty {
-                        Text(r.details).font(MonoFont.font(fontSize)).foregroundStyle(VS.fg).textSelection(.enabled)
-                    }
-                    if !r.output.isEmpty {
-                        Text("Captured output").font(.system(size: 11, weight: .semibold)).foregroundStyle(VS.descFg).padding(.top, 4)
-                        Text(r.output).font(MonoFont.font(fontSize)).foregroundStyle(VS.fg).textSelection(.enabled)
-                    }
-                    if r.message.isEmpty && r.details.isEmpty && r.output.isEmpty {
-                        Text(r.outcome == .passed ? "Passed in \(TestStore.time(r.duration))." : r.outcome.rawValue.capitalized + ".")
-                            .font(.system(size: 12)).foregroundStyle(VS.descFg)
-                    }
-                } else {
-                    if !store.engine.isEmpty {
-                        Text(store.engine).font(.system(size: 11)).foregroundStyle(VS.descFg)
-                    }
-                    Text(store.output.isEmpty ? (store.isRunning ? "Running…" : "") : store.output)
-                        .font(MonoFont.font(fontSize)).foregroundStyle(VS.fg)
-                        .textSelection(.enabled)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 12).padding(.vertical, 6)
+    private var detail: some View {
+        let label: String = "Output of " + (store.selected ?? "the last test run")
+        return ScrollView {
+            detailBody
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12).padding(.vertical, 6)
         }
-        .agentControl("testResults.output", "Output of " + (store.selected ?? "the last test run"), role: "text", enabled: false, action: nil)
+        .agentControl("testResults.output", label, role: "text", enabled: false, action: nil)
+    }
+
+    private var detailBody: AnyView {
+        if let id = store.selected, let r = store.results[id] {
+            return AnyView(selectedDetail(id, r))
+        }
+        return AnyView(runDetail)
+    }
+
+    private var runDetail: some View {
+        let text: String = store.output.isEmpty ? (store.isRunning ? "Running…" : "") : store.output
+        return VStack(alignment: .leading, spacing: 6) {
+            if !store.engine.isEmpty {
+                Text(store.engine).font(.system(size: 11)).foregroundStyle(VS.descFg)
+            }
+            Text(text).font(MonoFont.font(fontSize)).foregroundStyle(VS.fg).textSelection(.enabled)
+        }
+    }
+
+    private func selectedDetail(_ id: String, _ r: TestResult) -> some View {
+        let n: TestNode? = store.nodes[id]
+        let file: String = n?.file ?? ""
+        let line: Int = (r.errorLine > 0 && r.errorFile == file) ? r.errorLine : max(1, n?.line ?? 1)
+        let messageColor: Color = Color(hex: r.outcome == .skipped ? 0xCCCCCC : 0xF14C4C)
+        let nothing: Bool = r.message.isEmpty && r.details.isEmpty && r.output.isEmpty
+        let plain: String = r.outcome == .passed ? "Passed in " + TestStore.time(r.duration) + "." : r.outcome.rawValue.capitalized + "."
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(id).font(.system(size: 12, weight: .semibold)).foregroundStyle(VS.fg).textSelection(.enabled)
+                if !file.isEmpty { goToButton(file, line, id) }
+            }
+            if !r.message.isEmpty {
+                Text(r.message).font(MonoFont.font(fontSize)).foregroundStyle(messageColor).textSelection(.enabled)
+            }
+            if !r.details.isEmpty {
+                Text(r.details).font(MonoFont.font(fontSize)).foregroundStyle(VS.fg).textSelection(.enabled)
+            }
+            if !r.output.isEmpty {
+                Text("Captured output").font(.system(size: 11, weight: .semibold)).foregroundStyle(VS.descFg).padding(.top, 4)
+                Text(r.output).font(MonoFont.font(fontSize)).foregroundStyle(VS.fg).textSelection(.enabled)
+            }
+            if nothing {
+                Text(plain).font(.system(size: 12)).foregroundStyle(VS.descFg)
+            }
+        }
+    }
+
+    private func goToButton(_ file: String, _ line: Int, _ id: String) -> some View {
+        let label: String = "Go to the test " + id + " (line " + String(line) + ")"
+        return Button("Go to Test") { onOpen(file, line) }
+            .font(.system(size: 12))
+            .foregroundStyle(VS.accent)
+            .buttonStyle(.plain)
+            .agentControl("testResults.goTo", label) { onOpen(file, line) }
     }
 }
 
