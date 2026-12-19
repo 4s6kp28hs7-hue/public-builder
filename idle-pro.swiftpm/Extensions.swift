@@ -241,6 +241,8 @@ final class ExtensionHost: ObservableObject {
     var log: ((String, OutLine.Kind) -> Void)?
     var openFile: ((String, Int?) -> Void)?
     weak var py: PythonRunner? { didSet { watchPython() } }
+    weak var tests: TestStore? { didSet { watchTests() } }     // idle.tests (TestingMore.swift)
+    var testsSub: AnyCancellable?
 
     let engine = ExtensionEngine()
     private(set) var running: [String: RunInfo] = [:]                       // extension → its worker
@@ -594,6 +596,7 @@ final class ExtensionHost: ObservableObject {
         }
         switch permission {
         case "files.write": return "Change, create and rename files of the folder"
+        case "python": return "Run Python code and the tests of the folder (they can change its files)"
         case "files.read": return "Read the files of the folder"
         default: return permission
         }

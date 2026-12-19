@@ -254,6 +254,10 @@ extension ContentView {
         let selected = ws.activeName == path && activeSpecial == nil
         // like VS Code: errors in red, then the Git colors (modified / untracked) with their letter
         let color: Color = errorFile(path) ? VS.errorFg : (gitKind?.color ?? VS.fg)
+        let cov: FileCoverage? = tests.coverage[path]
+        let covText: String = cov?.percentText ?? ""
+        let label: String = cov == nil ? row.name : row.name + " — coverage " + covText
+        let covPad: CGFloat = errorFile(path) || gitKind != nil ? 2 : 12
         return HStack(spacing: 6) {
             Color.clear.frame(width: 16)
             FileIcon(path: path)
@@ -262,6 +266,11 @@ extension ContentView {
                 .foregroundStyle(color)
                 .lineLimit(1)
             Spacer(minLength: 0)
+            // like VS Code (testing.showCoverageInExplorer): the coverage of the last run with coverage
+            if let c = cov {
+                Text(covText).font(.system(size: 11)).foregroundStyle(Color(hex: c.color)).monospacedDigit()
+                    .padding(.trailing, covPad)
+            }
             if errorFile(path) {
                 Text("1").font(.system(size: 11)).foregroundStyle(VS.errorFg).padding(.trailing, 12)
             } else if let k = gitKind {
@@ -277,7 +286,7 @@ extension ContentView {
             activate(path)
             if narrow { withAnimation(.easeInOut(duration: 0.2)) { showSidebar = false } }
         }
-        .agentControl("explorer.file:" + path, row.name, role: "file",
+        .agentControl("explorer.file:" + path, label, role: "file",
                       value: errorFile(path) ? String("has an error") : gitKind.map { "Git: " + $0.rawValue },
                       selected: selected, drag: "file:" + path) {
             activate(path)

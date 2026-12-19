@@ -19,6 +19,7 @@ enum ExtensionDocs {
         ("secrets", "idle.secrets: API keys and tokens in the Keychain", secrets),
         ("other", "Commands, settings, storage, timers, audio, pet", other),
         ("network", "fetch and the network permission", network),
+        ("python", "idle.python.run and idle.tests: the user's Python and the Testing view", python),
         ("testing", "Writing, reloading and testing an extension (for the AI)", testing),
         ("types", "TypeScript declarations of the whole API", types),
         ("example", "A complete example: side panel + files + web API + PROBLEMS", example)
@@ -60,6 +61,7 @@ enum ExtensionDocs {
         // @color #5B6CFF
         // @permission network pypi.org, *.example.org     (fetch only to these domains; "network *" = any)
         // @permission files.write            (writeFile, createFile, rename, createFolder, deleteFile)
+        // @permission python                 (idle.python.run, idle.tests.run: they run the user's Python)
         // @setting strict bool = false | Report warnings as errors
         // @setting level choice:low,high = low | How much to check     (types: bool, number, text, choice:a,b)
 
@@ -350,6 +352,49 @@ enum ExtensionDocs {
     Offline: fetch rejects (TypeError): catch it and say so in your panel instead of failing.
     """
 
+    static let python = """
+    Two parts of Idle Pro for extensions that work with Python code. Running code needs a line in the header:
+        // @permission python        (idle.python.run and idle.tests.run; the user can turn it off in its page)
+    Reading the tests, their results and the coverage needs nothing.
+
+    idle.python.run(code) → Promise of {output, result, error, errorName, line}
+        Runs Python in the app's Pyodide (also offline), in its own variables: they stay between calls (like a notebook
+        whose kernel is the extension), apart from the user's programs. output = what it printed, result = repr of the
+        last line if it's an expression, error = the message (errorName "ZeroDivisionError"…, line in the code).
+        The files of the folder are there (open("data.csv")); files it writes are saved in the folder.
+        If Python is busy (a program, the debugger, a test run) the Promise is rejected: try again later.
+            const r = await idle.python.run("import sys; sys.version.split()[0]");   // r.result == "'3.12.1'"
+
+    idle.tests — the Testing view (pytest inside the app; unittest classes too)
+        await idle.tests.list()       every test: {id, name, file, line, kind, state ("not run", "passed", "failed",
+                                      "error", "skipped", "running"), and after a run outcome, duration, message,
+                                      errorLine, errorFile, output}. Ids like pytest: "tests/test_a.py::TestX::test_y[1]".
+        await idle.tests.run(ids?, {coverage, debug})
+                                      runs them (ids: tests, classes, files, folders like "tests/"; none = all) and
+                                      resolves when the run ends with the results (below). The user sees it in the
+                                      Testing view and TEST RESULTS. coverage: true also measures the coverage;
+                                      debug: true runs them under the debugger (tests of one file; it pauses at the
+                                      breakpoints). Rejected if a run is already going on.
+        await idle.tests.results()    {running, kind, engine, passed, failed, errored, skipped, duration, notice,
+                                      tests: [the tests of the last run, as in list()]}
+        await idle.tests.coverage()   {engine, percent, covered, total, files: {"calc.py": {percent, covered: [lines],
+                                      missing: [lines]}}} of the last run with coverage (empty files: none yet)
+        idle.tests.onDidFinishRun(f(results))   after every run (also the ones the user starts)
+
+    Example — a status bar item with the result of the last run, and a command that runs the failed tests:
+        // @permission python
+        function activate(idle) {
+          const show = (r) => idle.window.setStatusBarItem("tests",
+            r.failed || r.errored ? "✗ " + (r.failed + r.errored) + " failing" : "✓ " + (r.passed || 0) + " passing",
+            "Click: run the failed tests", "ext.rerun");
+          idle.tests.onDidFinishRun(show);
+          idle.commands.registerCommand("ext.rerun", "Rerun Failed Tests", async () => {
+            const failed = (await idle.tests.list()).filter(t => t.state === "failed" || t.state === "error").map(t => t.id);
+            if (failed.length) show(await idle.tests.run(failed));
+          });
+        }
+    """
+
     static let testing = """
     For the AI, the loop is: read the docs → write → it starts by itself → read errors → test with computer use → fix.
       1. extensions create (name, source) writes extensions/<name>.js, waits for the start and returns the report
@@ -457,6 +502,15 @@ enum ExtensionDocs {
         executeCommand(id: string): Promise<any>;
       };
       config: { get(key: string): string; onDidChange(f: () => void): Disposable };
+      python: { run(code: string): Promise<{ output: string; result: string | null; error: string | null; errorName?: string; line?: number }> };
+      tests: {
+        list(): Promise<TestInfo[]>;
+        run(ids?: string | string[], opts?: { coverage?: boolean; debug?: boolean }): Promise<TestRunResults>;
+        results(): Promise<TestRunResults>;
+        coverage(): Promise<{ engine: string; percent: number; covered: number; total: number;
+                              files: { [path: string]: { percent: number; covered: number[]; missing: number[] } } }>;
+        onDidFinishRun(f: (r: TestRunResults) => void): Disposable;
+      };
       storage: { get(key: string): string; set(key: string, value: string): void };
       secrets: { get(key: string): Promise<string | undefined>; set(key: string, value: string): Promise<void>;
                  delete(key: string): Promise<void>; keys(): Promise<string[]>;
@@ -467,6 +521,11 @@ enum ExtensionDocs {
       haptic(kind?: string): void;
       Disposable: { new (f: () => void): Disposable; from(...d: Disposable[]): Disposable };
     }
+    interface TestInfo { id: string; name: string; file: string; line: number; kind: "function" | "param";
+      state: "not run" | "passed" | "failed" | "error" | "skipped" | "running"; outcome?: "passed" | "failed" | "errored" | "skipped";
+      duration?: number; message?: string; errorLine?: number; errorFile?: string; output?: string }
+    interface TestRunResults { running: boolean; kind: "run" | "coverage" | "debug"; engine: string; passed?: number; failed?: number;
+      errored?: number; skipped?: number; duration?: number; notice?: string; tests: TestInfo[] }
     interface WebviewView extends Disposable {
       id: string; html: string; webview: WebviewView; setHtml(html: string): void;
       postMessage(m: any): Promise<void>; onDidReceiveMessage(f: (m: any) => void): Disposable; reveal(): void;

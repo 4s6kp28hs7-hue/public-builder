@@ -615,6 +615,7 @@ extension ContentView {
                        .merging(settings.inlineProblems ? tests.notes(for: name) : [:]) { _, t in t },
                    codeLenses: extensions.lenses(for: name),
                    testMarks: tests.marks(for: name),
+                   coverage: tests.coverageMarks(for: name),
                    extHighlights: extensions.highlights(for: name),
                    fileName: name,
                    controller: editor,
@@ -627,6 +628,7 @@ extension ContentView {
             if py.errorFile == name { py.clearError() }
             if Workspace.isPython(name) { lint.schedule(ws.fileKey(name), ws.content(of: name), py) }
             if TestScanner.isTestFile(name) { tests.scheduleScan() }
+            tests.fileEdited(name)
             let w = ws
             LocalHistory.shared.noteEdit(w.fileKey(name)) { w.content(of: name) }
             CodingStats.shared.noteActivity()

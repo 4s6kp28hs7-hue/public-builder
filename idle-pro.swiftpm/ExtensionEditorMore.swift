@@ -32,7 +32,7 @@ extension ExtensionHost {
             scheduleDocumentProviders(delay: 0.05)
             return (true, nil)
         default:
-            return (false, nil)
+            return testsCall(ext, m, a)
         }
     }
 

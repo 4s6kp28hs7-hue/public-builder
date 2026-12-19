@@ -1429,7 +1429,7 @@ struct ContentView: View {
     }
 
     // Run / Debug: the terminal comes back so the output is visible
-    private func revealTerminal() {
+    func revealTerminal() {
         hiddenByTyping = false
         panelTab = .terminal
         terms.focusPrimary()        // Run and the debugger write in terminal 1
@@ -1734,6 +1734,7 @@ struct ContentView: View {
         h.ws = ws
         h.editor = editor
         h.py = py
+        h.tests = tests
         let p = py
         h.log = { [weak p] text, kind in p?.log("[ext] " + text, kind, output: true) }
         let v = self
@@ -2110,6 +2111,7 @@ struct WorkbenchChanges: ViewModifier {
         do {
             let tv = view
             view.tests.onRunStart = { tv.showTestResults() }
+            view.tests.onDebugStart = { tv.showTestDebugging() }
         }
         // Claude: the folder, Python, the editor, and how to run a file for it
         view.chat.ws = w

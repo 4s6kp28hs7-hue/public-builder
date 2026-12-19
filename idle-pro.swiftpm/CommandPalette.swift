@@ -11,6 +11,8 @@ enum ExtraCommand {
     case sourceControl, goToSymbol
     // the terminals (split terminal) and the Chat with an API key
     case newTerminal, splitTerminal, killTerminal, focusNextTerminal, focusPreviousTerminal, toggleChat
+    // ⌘;: Step Into while the debugger is paused, otherwise the first key of a Testing chord (TestingMore.swift)
+    case testChord
 
     func send() { NotificationCenter.default.post(name: .extraCommand, object: self) }
 }
@@ -615,12 +617,31 @@ struct PaletteHost: ViewModifier {
         out.append(PaletteItem(id: "test.view", title: "View: Show Testing", shortcut: nil) {
             if !(v.showSidebar && v.sideView == .testing) { v.showView(.testing) }
         })
-        out.append(PaletteItem(id: "test.runAll", title: "Test: Run All Tests", shortcut: nil) { ts.runAll() })
-        out.append(PaletteItem(id: "test.runFile", title: "Test: Run Tests in Current File", shortcut: nil) { v.runTestsInCurrentFile() })
-        out.append(PaletteItem(id: "test.runCursor", title: "Test: Run Test at Cursor", shortcut: nil) { v.runTestAtCursor() })
-        out.append(PaletteItem(id: "test.rerunFailed", title: "Test: Rerun Failed Tests", shortcut: nil) { ts.runFailed() })
+        // the shortcuts are the ⌘; chords of VS Code (TestChord)
+        let key: (String) -> String? = { TestChord.label($0) }
+        out.append(PaletteItem(id: "test.runAll", title: "Test: Run All Tests", shortcut: key("runAll")) { ts.runAll() })
+        out.append(PaletteItem(id: "test.debugAll", title: "Test: Debug All Tests", shortcut: key("debugAll")) { ts.runAll(kind: .debug) })
+        out.append(PaletteItem(id: "test.coverageAll", title: "Test: Run All Tests with Coverage", shortcut: key("coverageAll")) { ts.runAll(kind: .coverage) })
+        out.append(PaletteItem(id: "test.runFile", title: "Test: Run Tests in Current File", shortcut: key("runFile")) { v.runTestsInCurrentFile() })
+        out.append(PaletteItem(id: "test.debugFile", title: "Test: Debug Tests in Current File", shortcut: key("debugFile")) { v.runTestsInCurrentFile(kind: .debug) })
+        out.append(PaletteItem(id: "test.coverageFile", title: "Test: Run Tests in Current File with Coverage", shortcut: key("coverageFile")) { v.runTestsInCurrentFile(kind: .coverage) })
+        out.append(PaletteItem(id: "test.runCursor", title: "Test: Run Test at Cursor", shortcut: key("runCursor")) { v.runTestAtCursor() })
+        out.append(PaletteItem(id: "test.debugCursor", title: "Test: Debug Test at Cursor", shortcut: key("debugCursor")) { v.runTestAtCursor(kind: .debug) })
+        out.append(PaletteItem(id: "test.coverageCursor", title: "Test: Run Test at Cursor with Coverage", shortcut: key("coverageCursor")) { v.runTestAtCursor(kind: .coverage) })
+        out.append(PaletteItem(id: "test.rerunFailed", title: "Test: Rerun Failed Tests", shortcut: key("rerunFailed")) { ts.runFailed() })
+        out.append(PaletteItem(id: "test.debugFailed", title: "Test: Debug Failed Tests", shortcut: key("debugFailed")) { ts.runFailed(kind: .debug) })
+        out.append(PaletteItem(id: "test.rerunLast", title: "Test: Rerun Last Run", shortcut: key("rerunLast")) { ts.rerunLast() })
+        out.append(PaletteItem(id: "test.debugLast", title: "Test: Debug Last Run", shortcut: key("debugLast")) { ts.rerunLast(debug: true) })
+        out.append(PaletteItem(id: "test.continuous", title: ts.continuousRun ? "Test: Turn Off Continuous Run" : "Test: Turn On Continuous Run (run on save)",
+                               shortcut: key("toggleContinuous")) { ts.continuousRun.toggle() })
+        if !ts.coverage.isEmpty {
+            out.append(PaletteItem(id: "test.inlineCoverage", title: ts.inlineCoverage ? "Test: Hide Inline Coverage" : "Test: Show Inline Coverage", shortcut: nil) {
+                ts.inlineCoverage.toggle()
+            })
+            out.append(PaletteItem(id: "test.closeCoverage", title: "Test: Close Coverage", shortcut: nil) { ts.clearCoverage() })
+        }
         out.append(PaletteItem(id: "test.refresh", title: "Test: Refresh Tests", shortcut: nil) { ts.scan() })
-        out.append(PaletteItem(id: "test.output", title: "Test: Show Output", shortcut: nil) { v.showTestResults() })
+        out.append(PaletteItem(id: "test.output", title: "Test: Show Output", shortcut: key("showOutput")) { v.showTestResults() })
         out.append(PaletteItem(id: "test.clear", title: "Test: Clear All Results", shortcut: nil) { ts.clearResults() })
         if ts.isRunning {
             out.append(PaletteItem(id: "test.cancel", title: "Test: Cancel Test Run", shortcut: nil) { ts.stop() })
@@ -868,6 +889,9 @@ struct PaletteHost: ViewModifier {
         case .focusNextTerminal: view.focusTerminal(1)
         case .focusPreviousTerminal: view.focusTerminal(-1)
         case .toggleChat: view.toggleAPIChat()
+        case .testChord:
+            palette = nil
+            view.beginTestChord()
         }
     }
     

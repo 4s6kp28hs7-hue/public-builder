@@ -576,6 +576,12 @@ extension ContentView {
                 Codicon(.warning, size: 14, color: fg).padding(.leading, 2)
                 Text("\(lint.warningCount + extensions.diagnosticWarnings)")
             } action: { togglePanel(.problems) }
+            if tests.chordPending {
+                StatusItem(fg: fg, help: "⌘; A run all · F current file · C at cursor · E failed · L last run (⌘ debug, ⇧⌘ coverage)",
+                           agentID: "status.chord", agentText: "(⌘;) was pressed. Waiting for second key of chord…", usable: false) {
+                    Text("(⌘;) was pressed. Waiting for second key of chord…")
+                } action: {}
+            }
             if py.running {
                 StatusItem(fg: fg, help: "", agentID: "status.running", agentText: runningLabel) {
                     Codicon(py.debug != nil ? .debugPause : .play, size: 14, color: fg)

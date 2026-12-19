@@ -183,7 +183,7 @@ extension ExtensionHost {
             }
             return true
         default:
-            return nil
+            return await testsLater(ext, m, a)
         }
     }
 

@@ -3,10 +3,16 @@
 // Generated from tools/test_runner.py (edit that file, then run: python3 tools/test_runner_embed.py).
 // It prints pytest's report, then one line "@@IDLE-TESTS@@{json}" with every test (outcome, duration, message,
 // traceback, line of the failure, captured output) and what was collected. Without pytest it uses unittest.
+// Modes: run, collect, coverage (+ the lines run of the folder's code: coverage.py or a tracer of ours) and
+// debug (under the debugger of the app: the results go to /tmp/idle_tests_debug.json, read by TestStore).
 
 extension TestStore {
     static let runner = #"""
-import sys, os, json, time, traceback, importlib, importlib.util, io
+import sys, os, json, time, traceback, importlib, importlib.util, io, types
+
+# mode: "run", "collect", "coverage" (the lines of the folder's code that the tests ran) or "debug" (inside the
+# debugger of Idle Pro: the output goes to the terminal, the results to a file read afterwards by the app)
+_IDLE_DEBUG_RESULTS = "/tmp/idle_tests_debug.json"
 
 def _idle_tests_main(ws, args, mode):
     os.chdir(ws)
@@ -19,19 +25,128 @@ def _idle_tests_main(ws, args, mode):
         if f.startswith(ws + os.sep) or n == "conftest" or n.startswith("conftest."):
             del sys.modules[n]
     res = {"engine": "", "mode": mode, "tests": [], "collected": [], "error": None, "exit": 0}
+    if mode == "debug":
+        try:
+            os.remove(_IDLE_DEBUG_RESULTS)
+        except Exception:
+            pass
     try:
         import pytest
         have = True
     except Exception:
         have = False
+    cov = _cov_start(ws) if mode == "coverage" else None
     t0 = time.time()
-    if have:
-        _with_pytest(pytest, ws, args, mode, res)
-    else:
-        _with_unittest(ws, args, mode, res)
+    try:
+        if have:
+            _with_pytest(pytest, ws, args, mode, res)
+        else:
+            _with_unittest(ws, args, mode, res)
+    finally:
+        if cov is not None:
+            res["coverage"] = _cov_stop(ws, cov)
     res["duration"] = time.time() - t0
+    if mode == "debug":
+        with open(_IDLE_DEBUG_RESULTS, "w") as f:
+            f.write(json.dumps(res, ensure_ascii=True))
+        return
     print()
     print("@@IDLE-TESTS@@" + json.dumps(res, ensure_ascii=True))
+
+
+# --- coverage: coverage.py when Pyodide has it, otherwise a small tracer of our own (lines run / lines that can run)
+def _is_test_path(p):
+    n = os.path.basename(p)
+    return n.startswith("test_") or n.endswith("_test.py") or n == "conftest.py"
+
+def _source_files(ws):
+    out = []
+    for root, dirs, names in os.walk(ws):
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in ("__pycache__", "node_modules", "venv", ".venv", "extensions"))
+        for n in sorted(names):
+            if n.endswith(".py") and not _is_test_path(n):
+                out.append(os.path.join(root, n))
+    return out
+
+class _LineTracer:
+    def __init__(self, ws):
+        self.prefix = ws + os.sep
+        self.hits = {}
+        self.old = None
+
+    def call(self, frame, event, arg):
+        f = frame.f_code.co_filename
+        if not f.startswith(self.prefix) or _is_test_path(f):
+            return None
+        self.hits.setdefault(f, set()).add(frame.f_lineno)
+        return self.line
+
+    def line(self, frame, event, arg):
+        if event == "line":
+            self.hits.setdefault(frame.f_code.co_filename, set()).add(frame.f_lineno)
+        return self.line
+
+def _code_lines(path):
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        src = fh.read()
+    code = compile(src, path, "exec")
+    lines, stack = set(), [code]
+    while stack:
+        c = stack.pop()
+        for _, _, ln in c.co_lines():
+            if ln:
+                lines.add(ln)
+        stack.extend(k for k in c.co_consts if isinstance(k, types.CodeType))
+    # a docstring alone isn't a line to run (coverage.py doesn't count it either)
+    try:
+        import ast
+        for node in ast.walk(ast.parse(src)):
+            body = getattr(node, "body", None)
+            if isinstance(body, list) and body and isinstance(body[0], ast.Expr) and isinstance(getattr(body[0], "value", None), ast.Constant) and isinstance(body[0].value.value, str):
+                for ln in range(body[0].lineno, (body[0].end_lineno or body[0].lineno) + 1):
+                    lines.discard(ln)
+    except Exception:
+        pass
+    return lines
+
+def _cov_start(ws):
+    try:
+        import coverage
+        c = coverage.Coverage(data_file=None, source=[ws], config_file=False,
+                              omit=["*/test_*.py", "*/*_test.py", "*/conftest.py"])
+        c.start()
+        return ("coverage " + coverage.__version__, c)
+    except Exception:
+        t = _LineTracer(ws)
+        t.old = sys.gettrace()
+        sys.settrace(t.call)
+        return ("built-in line tracer (coverage.py isn't available offline yet)", t)
+
+def _cov_stop(ws, cov):
+    engine, c = cov
+    files = {}
+    if isinstance(c, _LineTracer):
+        sys.settrace(c.old)
+        for full in _source_files(ws):
+            try:
+                can = _code_lines(full)
+            except Exception:
+                continue
+            hit = c.hits.get(full, set()) & can
+            files[_rel(ws, full)] = [sorted(hit), sorted(can - hit)]
+    else:
+        try:
+            c.stop()
+        except Exception:
+            pass
+        for full in _source_files(ws):
+            try:
+                _, stmts, _, missing, _ = c.analysis2(full)
+            except Exception:
+                continue
+            miss = set(missing)
+            files[_rel(ws, full)] = [sorted(s for s in stmts if s not in miss), sorted(miss)]
+    return {"engine": engine, "files": files}
 
 def _rel(ws, p):
     p = str(p or "")
@@ -68,6 +183,10 @@ def _with_pytest(pytest, ws, args, mode, res):
                     "message": "", "details": "", "file": report.nodeid.split("::")[0], "line": 0, "errorLine": 0,
                     "errorFile": "", "output": ""})
                 text = str(report.longrepr)
+                if "_DebugStop" in text:
+                    r["outcome"] = "skipped"
+                    r["message"] = "stopped in the debugger"
+                    return
                 r["details"] = text
                 lines = [l for l in text.splitlines() if l.strip()]
                 r["message"] = (lines[-1] if lines else "Collection error").strip()[:300]
@@ -92,6 +211,11 @@ def _with_pytest(pytest, ws, args, mode, res):
                 out[report.nodeid] = r
             r["duration"] += report.duration or 0.0
             xf = getattr(report, "wasxfail", None)
+            if report.outcome == "failed" and "_DebugStop" in str(report.longrepr):
+                # Stop pressed in the debugger: not a failure of the test
+                r["outcome"] = "skipped"
+                r["message"] = "stopped in the debugger"
+                return
             if report.outcome == "failed":
                 r["outcome"] = "failed" if report.when == "call" else "errored"
                 r["details"] = (r["details"] + "\n" if r["details"] else "") + str(report.longrepr)
@@ -119,8 +243,10 @@ def _with_pytest(pytest, ws, args, mode, res):
                 if report.when in name and ("stdout" in name or "stderr" in name):
                     r["output"] += text
 
+    # in the debugger print() goes straight to the terminal (like the debugger of VS Code)
     argv = list(args) + ["-p", "no:cacheprovider", "-p", "no:faulthandler", "--color=no",
-                         "--capture=sys", "--continue-on-collection-errors", "-o", "console_output_style=classic", "-rfE"]
+                         "--capture=no" if mode == "debug" else "--capture=sys",
+                         "--continue-on-collection-errors", "-o", "console_output_style=classic", "-rfE"]
     if mode == "collect":
         argv += ["--collect-only", "-q"]
     else:
@@ -207,7 +333,8 @@ def _with_unittest(ws, args, mode, res):
                  "line": line, "errorLine": 0, "errorFile": "", "output": ""}
             buf = io.StringIO()
             old = (sys.stdout, sys.stderr)
-            sys.stdout = sys.stderr = buf
+            if mode != "debug":
+                sys.stdout = sys.stderr = buf
             t = time.time()
             try:
                 if how[0] == "func":
@@ -227,7 +354,10 @@ def _with_unittest(ws, args, mode, res):
                     if tr.skipped:
                         raise unittest.SkipTest(tr.skipped[0][1])
                     bad = tr.failures + tr.errors
-                    if bad:
+                    if bad and "_DebugStop" in bad[0][1]:
+                        r["outcome"] = "skipped"
+                        r["message"] = "stopped in the debugger"
+                    elif bad:
                         r["outcome"] = "failed" if tr.failures else "errored"
                         r["details"] = bad[0][1]
                         lines = [l for l in bad[0][1].splitlines() if l.strip()]
@@ -244,6 +374,12 @@ def _with_unittest(ws, args, mode, res):
                 r["outcome"] = "skipped"
                 r["message"] = str(e)
             except BaseException as e:
+                if type(e).__name__ == "_DebugStop":
+                    r["outcome"] = "skipped"
+                    r["message"] = "stopped in the debugger"
+                    sys.stdout, sys.stderr = old
+                    out.append(r)
+                    break
                 r["outcome"] = "failed"
                 r["message"] = "".join(traceback.format_exception_only(type(e), e)).strip()
                 r["details"] = "".join(traceback.format_exception(type(e), e, e.__traceback__))

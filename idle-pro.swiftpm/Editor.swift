@@ -164,6 +164,7 @@ final class IndentGuideView: UIView {
     
     override func draw(_ rect: CGRect) {
         guard let tv = textView else { return }
+        drawCoverage(tv)
         drawInlineNotes(tv)
         drawExtHighlights(tv)
         drawFindMatches(tv)
@@ -406,6 +407,9 @@ final class GutterView: UIView {
                 p.close()
                 UIColor(hex: 0xFFCC00).setFill()
                 p.fill()
+            }
+            if let run = tv.coverageLines[n] {
+                GutterView.drawCoverageBar(run, top: yInText + topInset - originY, height: h, numbersRight: numbersRight)
             }
             if let m = tv.changeMarks[n] {
                 // the Source Control bar between the numbers and the code
@@ -727,6 +731,10 @@ final class CodeTextView: UITextView, NSTextStorageDelegate {
     }
     var testAnchorViews: [UIView] = []
     var testAnchorKey = ""
+    // phase 6 build B (TestingMore.swift): coverage of the last run with coverage — line → run / not run
+    var coverageLines: [Int: Bool] = [:] {
+        didSet { if oldValue != coverageLines { gutter.setNeedsDisplay(); guides.setNeedsDisplay() } }
+    }
     var extHighlights: [ExtHighlight] = [] {
         didSet { if oldValue != extHighlights { guides.setNeedsDisplay() } }
     }
@@ -1720,6 +1728,7 @@ struct CodeEditor: UIViewRepresentable {
     var inlineNotes: [Int: InlineNote] = [:]  // notes of the extensions next to the lines
     var codeLenses: [Int: [ExtLens]] = [:]    // CodeLens of the extensions (EditorLens.swift)
     var testMarks: [Int: TestState] = [:]     // the tests of the file in the margin (Testing.swift)
+    var coverage: [Int: Bool] = [:]           // lines run / not run by the tests (TestingMore.swift)
     var extHighlights: [ExtHighlight] = []    // ranges tinted by the extensions
     var fileName = ""
     let controller: EditorController
@@ -1797,6 +1806,7 @@ struct CodeEditor: UIViewRepresentable {
         tv.lensFile = fileName
         if tv.codeLenses != codeLenses { tv.codeLenses = codeLenses }
         if tv.testMarks != testMarks { tv.testMarks = testMarks }
+        if tv.coverageLines != coverage { tv.coverageLines = coverage }
         if tv.extHighlights != extHighlights { tv.extHighlights = extHighlights }
         tv.plainText = plainText
         // the text is compared with the last one exchanged (same string storage: instant),

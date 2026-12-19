@@ -641,6 +641,27 @@ enum ExtensionAPI {
           }
         },
 
+        // phase 6 build B: the user's Python and the tests of the folder (run needs // @permission python)
+        python: {
+          // run(code) → Promise of {output, result, error, errorName, line}: in its own variables (kept between calls)
+          run: function (code) { return call("pythonRun", [String(code == null ? "" : code)]); }
+        },
+        tests: {
+          // [{id, name, file, line, kind, state, outcome, duration, message, errorLine, errorFile, output}]
+          list: function () { return call("testsList", []); },
+          // run(ids?, {coverage, debug}) → Promise of the results when the run ends (like results())
+          run: function (ids, opts) {
+            var a = ids == null ? [] : (Array.isArray(ids) ? ids : [ids]);
+            opts = opts || {};
+            return call("testsRun", [a.map(String), opts.debug ? "debug" : (opts.coverage ? "coverage" : "run")]);
+          },
+          // {running, kind, engine, passed, failed, errored, skipped, duration, notice, tests: [...]}
+          results: function () { return call("testsResults", []); },
+          // {engine, percent, covered, total, files: {path: {percent, covered: [lines], missing: [lines]}}}
+          coverage: function () { return call("testsCoverage", []); },
+          onDidFinishRun: on("testsFinished")      // f(results): every run of the Testing view (also the user's)
+        },
+
         config: {
           get: function (key) { return config[key]; },
           onDidChange: on("config")

@@ -88,9 +88,14 @@ final class BridgeClient: ObservableObject {
     pdf, live_preview, live_share, remote.
     Testing like VS Code: the tool tests (list, run with ids / path / failed: true, results) runs pytest inside the app
     (unittest classes too, also offline) and returns every failure with its line and traceback: write tests in
-    test_*.py, run them, fix the code, run failed: true again. The user sees the Testing view (activity.testing:
-    testing.item:<id>, testing.item:<id>/run, testing.runAll, testing.filter), ✓/✗ in the margin (editor.test:<file>:<line>)
-    and the TEST RESULTS panel (panel.tab:testResults, testResults.item:<id>).
+    test_*.py, run them, fix the code, run failed: true again. run with coverage: true also gives the coverage of the
+    folder's code (percent per file and the lines not run: write tests for those); tests debug runs tests of one file
+    under the debugger (pauses at breakpoints or the first line of the test; then the tool debug); tests continuous on
+    reruns them when a file is saved. The user sees the Testing view (activity.testing: testing.item:<id>,
+    testing.item:<id>/run, testing.item:<id>/debug, testing.runAll, testing.debugAll, testing.coverageAll, testing.filter,
+    testing.more), ✓/✗ in the margin (editor.test:<file>:<line>), TEST COVERAGE (testing.coverage.file:<path>, green/red
+    bars in the margin, percentages in the Explorer) and the TEST RESULTS panel (panel.tab:testResults,
+    testResults.item:<id>). Extensions can use idle.python.run and idle.tests (extensions docs topic python).
     Computer use: you can also use the interface like the user. get_ui_tree lists the controls on screen with ids
     (activity.explorer, editor.run, panel.tab:terminal, explorer.file:main.py, debug.stepOver…); tap_element taps one
     (the user sees an orange pointer); type_text and press_key type in fields (terminal.input, search.query…);

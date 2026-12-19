@@ -842,12 +842,18 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
             self.depth = 0
             self.target = 0
             self.hist = []
+            # the file followed: the program of Run ("<main>") or, for Debug Test, the test file run by pytest
+            self.fname = "<main>"
+            self.entry = set()        # Debug Test with no breakpoints: it stops at the first line of these functions
+            self.stopped = False
 
         def trace(self, frame, event, arg):
-            if frame.f_code.co_filename != "<main>":
+            if self.stopped or frame.f_code.co_filename != self.fname:
                 return None
             if event == "call":
                 self.depth += 1
+                if frame.f_code.co_name in self.entry:
+                    self.mode = "into"
             elif event == "return":
                 self.depth -= 1
             elif event == "line":
@@ -858,7 +864,7 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
             stack = []
             f = frame
             while f is not None:
-                if f.f_code.co_filename == "<main>":
+                if f.f_code.co_filename == self.fname:
                     stack.append([f.f_code.co_name, f.f_lineno])
                 f = f.f_back
             at_module = frame.f_locals is frame.f_globals
@@ -947,6 +953,7 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
                         ev = [src, type(e).__name__ + ": " + str(e), True]
                     continue
                 if cmd == "stop":
+                    self.stopped = True
                     raise _DebugStop()
                 if cmd == "back":
                     if pos > 0:
@@ -1020,6 +1027,20 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
         finally:
             sys.settrace(None)
     
+    # Debug Test: the runner of the Testing view (pytest) runs under the debugger, which follows the test file
+    def _run_debug_file(code, bps_json, first, fname, entry_json):
+        d = _Dbg(json.loads(bps_json), first)
+        d.fname = fname
+        d.entry = set(json.loads(entry_json or "[]"))
+        g = {"__name__": "__idle_tests__", "__builtins__": builtins}
+        sys.settrace(d.trace)
+        try:
+            exec(compile(code, "<idle-tests>", "exec"), g)
+        except _DebugStop:
+            pass
+        finally:
+            sys.settrace(None)
+
     # --- Interactive mode (python3 with no file): the >>> prompt of the terminal
     import codeop, traceback
     _repl_state = {"ns": None, "buf": []}
@@ -1667,14 +1688,20 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
       post('done', '');
     }
 
-    async function runDebug(code, bps, first, files, dir) {
+    async function runDebug(code, bps, first, files, dir, fname, entry) {
       try {
         await syncFiles(files, dir);
         await pyodide.loadPackagesFromImports(code);
         pyodide.globals.set("_dbg_code", code);
         pyodide.globals.set("_dbg_bps", JSON.stringify(bps));
         pyodide.globals.set("_dbg_first", first);
-        await pyodide.runPythonAsync("_run_debug(_dbg_code, _dbg_bps, _dbg_first)");
+        if (fname) {
+          pyodide.globals.set("_dbg_fname", fname);
+          pyodide.globals.set("_dbg_entry", JSON.stringify(entry || []));
+          await pyodide.runPythonAsync("_run_debug_file(_dbg_code, _dbg_bps, _dbg_first, _dbg_fname, _dbg_entry)");
+        } else {
+          await pyodide.runPythonAsync("_run_debug(_dbg_code, _dbg_bps, _dbg_first)");
+        }
       } catch (e) { report(e); }
       collectFiles();
       post('done', '');
@@ -1823,12 +1850,15 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
         log("Run cancelled.", .info)
     }
     
-    func run(_ code: String, name: String, debugBreakpoints: [Int]? = nil, files: [String: String] = [:]) {
+    // traceFile / entry: Debug Test (Testing.swift) — the debugger follows that file (the absolute path in Python)
+    // instead of the program, and with no breakpoints it stops at the first line of the functions in `entry`
+    func run(_ code: String, name: String, debugBreakpoints: [Int]? = nil, files: [String: String] = [:],
+             traceFile: String? = nil, entry: [String] = []) {
         guard !running else { return }
         guard ready else {
             if !loadFailed {
                 queueUntilReady(name) { [weak self] in
-                    self?.run(code, name: name, debugBreakpoints: debugBreakpoints, files: files)
+                    self?.run(code, name: name, debugBreakpoints: debugBreakpoints, files: files, traceFile: traceFile, entry: entry)
                 }
             }
             return
@@ -1848,10 +1878,17 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
             debugFile = name
             let sorted = bps.sorted()
             let list = "[" + sorted.map { String($0) }.joined(separator: ",") + "]"
-            let first = sorted.isEmpty ? "true" : "false"
+            let first = sorted.isEmpty && traceFile == nil ? "true" : "false"
             console.lines.append(ConsoleLine(text: "Debugging \(name)", kind: .result))
-            webView.evaluateJavaScript("(function(a){ runDebug(a[0], \(list), \(first), a[1], a[2]); })(\(json))",
-                                       completionHandler: nil)
+            if let tf = traceFile,
+               let td = try? JSONSerialization.data(withJSONObject: [tf, entry], options: [.withoutEscapingSlashes]),
+               let tj = String(data: td, encoding: .utf8) {
+                webView.evaluateJavaScript("(function(a, t){ runDebug(a[0], \(list), \(first), a[1], a[2], t[0], t[1]); })(\(json), \(tj))",
+                                           completionHandler: nil)
+            } else {
+                webView.evaluateJavaScript("(function(a){ runDebug(a[0], \(list), \(first), a[1], a[2]); })(\(json))",
+                                           completionHandler: nil)
+            }
         } else {
             webView.evaluateJavaScript("(function(a){ run(a[0], a[1], a[2]); })(\(json))", completionHandler: nil)
         }

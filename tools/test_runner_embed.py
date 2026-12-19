@@ -10,6 +10,8 @@ out = '''// MARK: - The Python that runs the tests (Testing.swift), in the kerne
 // Generated from tools/test_runner.py (edit that file, then run: python3 tools/test_runner_embed.py).
 // It prints pytest's report, then one line "@@IDLE-TESTS@@{json}" with every test (outcome, duration, message,
 // traceback, line of the failure, captured output) and what was collected. Without pytest it uses unittest.
+// Modes: run, collect, coverage (+ the lines run of the folder's code: coverage.py or a tracer of ours) and
+// debug (under the debugger of the app: the results go to /tmp/idle_tests_debug.json, read by TestStore).
 
 extension TestStore {
     static let runner = #"""

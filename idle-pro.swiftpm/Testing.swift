@@ -2,7 +2,8 @@ import SwiftUI
 import UIKit
 import Combine
 
-// MARK: - Testing like VS Code (phase 6, build A)
+// MARK: - Testing like VS Code (phase 6: build A = the view, the runs, the margin; build B = Debug Test,
+// coverage, continuous run, the API for the extensions, the ⌘; chords — see TestingMore.swift)
 //
 // • The tests of the folder: files test_*.py / *_test.py with functions test_…, classes Test… and
 //   unittest.TestCase. A quick scan of the code (TestScanner) shows them at once in the Testing view and
@@ -186,10 +187,28 @@ final class TestStore: ObservableObject {
     @Published var collapsed: Set<String> = []
     @Published var filter = ""
     @Published var selected: String?                   // the test shown in TEST RESULTS / selected in the tree
+    // build B
+    @Published private(set) var runKind: TestRunKind = .run          // what the run going on (or the last one) is
+    @Published private(set) var coverage: [String: FileCoverage] = [:]   // file → lines run / not run (last coverage run)
+    @Published private(set) var coverageEngine = ""
+    @Published var inlineCoverage: Bool = UserDefaults.standard.object(forKey: "testing.inlineCoverage") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(inlineCoverage, forKey: "testing.inlineCoverage") }
+    }
+    // Continuous Run: the tests run again by themselves when a Python file of the folder is saved
+    @Published var continuousRun: Bool = UserDefaults.standard.bool(forKey: "testing.continuousRun") {
+        didSet { UserDefaults.standard.set(continuousRun, forKey: "testing.continuousRun") }
+    }
+    @Published var chordPending = false                // ⌘; was pressed: waiting for the second key
+    private(set) var lastRequest: (ids: [String], kind: TestRunKind)?   // Rerun Last Run / Debug Last Run
+    private var continuousWork: DispatchWorkItem?
+    private var continuousAgain = false                // a file was saved during a run: one more run at the end
+    private var pendingSaved: Set<String> = []
+    private var debugWatch: AnyCancellable?
 
     weak var ws: Workspace?
     weak var py: PythonRunner?
     var onRunStart: (() -> Void)?                      // the window shows TEST RESULTS
+    var onDebugStart: (() -> Void)?                    // the window shows the terminal and the Run and Debug view
 
     private var scanned: [String: [TestScanner.Item]] = [:]   // file → what the scan found
     private var extra: [String: Int] = [:]                    // ids only pytest knows (parametrized…) → line
@@ -225,7 +244,10 @@ final class TestStore: ObservableObject {
         for name in [Notification.Name.workspaceSaved, .workspaceFilesWritten] {
             NotificationCenter.default.publisher(for: name)
                 .receive(on: RunLoop.main)
-                .sink { [weak self] _ in self?.scheduleScan() }
+                .sink { [weak self] n in
+                    self?.scheduleScan()
+                    if n.name == .workspaceSaved { self?.savedForContinuousRun(n.userInfo?["files"] as? [String] ?? []) }
+                }
                 .store(in: &subs)
         }
         scan()
@@ -451,7 +473,9 @@ final class TestStore: ObservableObject {
     }
 
     // ids: tests, classes, files or folders ("tests/"); empty = every test of the folder
-    func run(_ ids: [String], done: ((String) -> Void)? = nil) {
+    // kind .coverage: also the lines of the folder's code that the tests ran (coverage.py, or a tracer of ours)
+    func run(_ ids: [String], kind: TestRunKind = .run, done: ((String) -> Void)? = nil) {
+        if kind == .debug { debug(ids, done: done); return }
         if let d = done { waiting.append(d) }
         guard !isRunning else { return }
         guard let py = py, let ws = ws else { finishWaiting("Testing isn't ready yet."); return }
@@ -462,6 +486,8 @@ final class TestStore: ObservableObject {
         }
         notice = nil
         scope = ids
+        runKind = kind
+        lastRequest = (ids, kind)
         isRunning = true
         // the old results of what runs again are cleared (the rows show "running")
         for k in results.keys where inScope(k) { results[k] = nil }
@@ -472,7 +498,9 @@ final class TestStore: ObservableObject {
         // without "\/": the list goes into the Python code as it is (build-81 wrote prova\/test.py and no test matched)
         let argsJSON = (try? JSONSerialization.data(withJSONObject: args, options: [.withoutEscapingSlashes]))
             .flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
-        let code = TestStore.runner + "\n_idle_tests_main(\"/home/pyodide/ws\", " + argsJSON + ", \"run\")\n"
+        // "import coverage" in the code: Pyodide loads the package (saved on the iPad after the first time)
+        let prefix = kind == .coverage ? "try:\n    import coverage\nexcept Exception:\n    pass\n" : ""
+        let code = prefix + TestStore.runner + "\n_idle_tests_main(\"/home/pyodide/ws\", " + argsJSON + ", \"" + kind.rawValue + "\")\n"
         ws.loadTextFiles(forFile: nil) { [weak self] files in
             py.runCell(id: "tests-" + UUID().uuidString, notebook: "__tests__", code: code, files: files) { r in
                 self?.finish(r)
@@ -480,17 +508,189 @@ final class TestStore: ObservableObject {
         }
     }
 
-    func runAll(done: ((String) -> Void)? = nil) { run([], done: done) }
+    func runAll(kind: TestRunKind = .run, done: ((String) -> Void)? = nil) { run([], kind: kind, done: done) }
 
-    func runFailed(done: ((String) -> Void)? = nil) {
+    func runFailed(kind: TestRunKind = .run, done: ((String) -> Void)? = nil) {
         let f = failedIDs
         guard !f.isEmpty else { done?("No test failed in the last run."); return }
-        run(f, done: done)
+        run(f, kind: kind, done: done)
+    }
+
+    // Test: Rerun Last Run (⌘; L) / Debug Last Run (⌘; ⌘L)
+    func rerunLast(debug: Bool = false, done: ((String) -> Void)? = nil) {
+        guard let last = lastRequest else { done?("No test has run yet."); return }
+        run(last.ids, kind: debug ? .debug : (last.kind == .debug ? .run : last.kind), done: done)
     }
 
     func stop() {
         guard isRunning else { return }
-        py?.stop()      // the kernel restarts: the run ends with "stopped"
+        // a paused debugger stops cleanly (the debug run ends); otherwise the kernel restarts: the run ends "stopped"
+        py?.stop()
+    }
+
+    var isDebugging: Bool { isRunning && runKind == .debug }
+
+    // MARK: Debug Test — the runner under the debugger of the app (breakpoints, steps, variables, WATCH)
+    //
+    // The debugger follows one file: the tests asked must be in the same file (Debug All: the open test file,
+    // or the first one). With breakpoints in that file it stops there; without, at the first line of each test.
+    func debug(_ ids: [String], done: ((String) -> Void)? = nil) {
+        if let d = done { waiting.append(d) }
+        guard !isRunning else { return }
+        guard let py = py, let ws = ws else { finishWaiting("Testing isn't ready yet."); return }
+        guard py.ready else {
+            notice = "Python is still loading: debug the tests again in a moment."
+            finishWaiting(notice!)
+            return
+        }
+        guard !py.running else {
+            notice = "Python is busy with another program: stop it first (⌘.)."
+            finishWaiting(notice!)
+            return
+        }
+        var wanted = ids
+        if wanted.isEmpty {
+            let files = nodes.values.filter { $0.kind == .file }.map(\.id).sorted()
+            let pick = ws.activeName.flatMap { a in files.contains(a) ? a : nil } ?? files.first
+            guard let f = pick else { notice = "No tests found to debug."; finishWaiting(notice!); return }
+            wanted = [f]
+        }
+        let files = Set(wanted.map { fileOf($0) })
+        guard files.count == 1, let file = files.first, !file.hasSuffix("/"), !file.isEmpty else {
+            notice = "The debugger follows one file at a time: debug the tests of one file (or one test)."
+            finishWaiting(notice!)
+            return
+        }
+        let bps = Array(ws.bps(for: file)).sorted()
+        // no breakpoints: stop at the first line of the tests asked (their functions' names)
+        var entry: [String] = []
+        if bps.isEmpty {
+            for n in nodes.values where n.file == file && n.kind == .function {
+                if TestStore.asked(n.id, by: wanted) { entry.append(n.name) }
+            }
+        }
+        notice = nil
+        scope = wanted
+        runKind = .debug
+        lastRequest = (wanted, .debug)
+        isRunning = true
+        for k in results.keys where inScope(k) { results[k] = nil }
+        selected = nil
+        recompute()
+        onDebugStart?()
+        let args = wanted.map { $0.hasSuffix("/") ? String($0.dropLast()) : $0 }
+        let argsJSON = (try? JSONSerialization.data(withJSONObject: args, options: [.withoutEscapingSlashes]))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+        let code = TestStore.runner + "\n_idle_tests_main(\"/home/pyodide/ws\", " + argsJSON + ", \"debug\")\n"
+        // the end of the debug run: Python stops running (done, Stop, or Python restarted)
+        let started = TestOnce()
+        debugWatch = py.$running.receive(on: RunLoop.main).sink { [weak self] on in
+            if on { started.done = true; return }
+            guard started.done else { return }
+            self?.debugWatch = nil
+            DispatchQueue.main.async { self?.finishDebug(ran: true) }
+        }
+        ws.loadTextFiles(forFile: file) { files in
+            py.run(code, name: file, debugBreakpoints: bps, files: files,
+                   traceFile: "/home/pyodide/ws/" + file, entry: Array(Set(entry)).sorted())
+        }
+        // it never started (a library being installed…): the run doesn't stay "running" for ever
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+            guard let self = self, !started.done, self.isRunning, self.runKind == .debug, !py.running else { return }
+            self.debugWatch = nil
+            self.finishDebug(ran: false)
+        }
+    }
+
+    private func finishDebug(ran: Bool) {
+        guard isRunning, runKind == .debug else { return }
+        guard ran else {
+            finish(NotebookCellResult(text: "", result: nil, images: [], error: "The debug run couldn't start (Python is busy).",
+                                      ename: "Stopped", line: 0))
+            return
+        }
+        let read = "(lambda p: open(p).read() if __import__('os').path.exists(p) else '')('/tmp/idle_tests_debug.json')"
+        py?.evalPython(read) { [weak self] text in
+            guard let self = self else { return }
+            let t = text ?? ""
+            if t.isEmpty || t.hasPrefix("ERR:") {
+                self.finish(NotebookCellResult(text: "", result: nil, images: [], error: "The debug run was stopped.",
+                                               ename: "Stopped", line: 0))
+            } else {
+                self.finish(NotebookCellResult(text: "The output of the debug run is in the TERMINAL.\n" + TestStore.marker + t,
+                                               result: nil, images: [], error: nil, ename: "", line: 0))
+            }
+        }
+    }
+
+    // a test of the tree is part of what was asked (a file, a class, the test, or one of its parameters)
+    static func asked(_ id: String, by wanted: [String]) -> Bool {
+        for w in wanted {
+            if id == w || id.hasPrefix(w + "::") || w.hasPrefix(id + "[") { return true }
+            if w.hasSuffix("/") && id.hasPrefix(w) { return true }
+        }
+        return false
+    }
+
+    func fileOf(_ id: String) -> String {
+        if id.hasSuffix("/") { return id }
+        return id.components(separatedBy: "::").first ?? id
+    }
+
+    // MARK: Continuous Run (like the eye of VS Code): a saved Python file runs the tests again
+
+    private func savedForContinuousRun(_ files: [String]) {
+        guard continuousRun else { return }
+        let py = files.filter { Workspace.ext($0) == "py" }
+        guard !py.isEmpty else { return }
+        pendingSaved.formUnion(py)
+        if isRunning { continuousAgain = true; return }
+        continuousWork?.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.continuousFire() }
+        continuousWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: w)
+    }
+
+    private func continuousFire() {
+        guard continuousRun, !isRunning else { return }
+        let saved = pendingSaved
+        pendingSaved = []
+        guard !saved.isEmpty, !roots.isEmpty else { return }
+        // only test files saved: their tests; code saved: every test (it may be used anywhere)
+        let ids: [String] = saved.allSatisfy(TestScanner.isTestFile) ? saved.filter { nodes[$0] != nil }.sorted() : []
+        if !saved.allSatisfy(TestScanner.isTestFile) || !ids.isEmpty {
+            run(ids, kind: coverage.isEmpty ? .run : .coverage)
+        }
+    }
+
+    // MARK: Coverage
+
+    // the margin of a file: line → run (true) / not run (false)
+    func coverageMarks(for file: String) -> [Int: Bool] {
+        guard inlineCoverage, let c = coverage[file] else { return [:] }
+        var out: [Int: Bool] = [:]
+        for l in c.covered { out[l] = true }
+        for l in c.missing { out[l] = false }
+        return out
+    }
+
+    var coverageTotal: FileCoverage {
+        var t = FileCoverage(covered: [], missing: [])
+        var cov = 0, all = 0
+        for c in coverage.values { cov += c.covered.count; all += c.covered.count + c.missing.count }
+        t.coveredCount = cov
+        t.totalCount = all
+        return t
+    }
+
+    func clearCoverage() {
+        coverage = [:]
+        coverageEngine = ""
+    }
+
+    // a file changed in the editor: its coverage would mark the wrong lines
+    func fileEdited(_ file: String) {
+        if coverage[file] != nil { coverage[file] = nil }
     }
 
     func clearResults() {
@@ -507,6 +707,13 @@ final class TestStore: ObservableObject {
 
     private func finish(_ r: NotebookCellResult) {
         isRunning = false
+        defer {
+            NotificationCenter.default.post(name: .testsFinished, object: self)
+            if continuousAgain {
+                continuousAgain = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.continuousFire() }
+            }
+        }
         let text = r.text
         guard let range = text.range(of: TestStore.marker, options: .backwards) else {
             // the run didn't get to the end: Python busy, kernel restarted (Stop), an error of ours
@@ -514,6 +721,7 @@ final class TestStore: ObservableObject {
             switch r.ename {
             case "Busy", "NotReady": why = r.error ?? "Python is busy."
             case "KernelRestart": why = "The run was stopped (Python restarted)."
+            case "Stopped": why = r.error ?? "The debug run was stopped."
             default: why = r.error ?? "The tests couldn't run."
             }
             notice = why
@@ -564,6 +772,17 @@ final class TestStore: ObservableObject {
             }
         }
         if let e = o["error"] as? String, !e.isEmpty { notice = "pytest stopped: " + e }
+        if let c = o["coverage"] as? [String: Any] {
+            coverageEngine = c["engine"] as? String ?? ""
+            var files: [String: FileCoverage] = [:]
+            for (f, v) in c["files"] as? [String: Any] ?? [:] {
+                guard let pair = v as? [Any], pair.count == 2 else { continue }
+                let run: [Int] = (pair[0] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.intValue }
+                let miss: [Int] = (pair[1] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.intValue }
+                files[f] = FileCoverage(covered: Set(run), missing: Set(miss))
+            }
+            coverage = files
+        }
         if order.isEmpty && notice == nil {
             notice = scope.isEmpty ? "No tests found. Tests are files named test_*.py or *_test.py with functions test_…"
                                    : "No test matched what was asked."
@@ -592,6 +811,7 @@ final class TestStore: ObservableObject {
         var lines: [String] = []
         if let s = summary { lines.append((engine.isEmpty ? "" : engine + " · ") + s.text) }
         if let n = notice { lines.append(n) }
+        if runKind == .coverage && !coverage.isEmpty { lines.append(coverageReport()) }
         for id in ids {
             guard let r = results[id], r.outcome == .failed || r.outcome == .errored else { continue }
             let fileOfError: String = r.errorFile.isEmpty ? (id.components(separatedBy: "::").first ?? id) : r.errorFile
@@ -637,7 +857,9 @@ final class TestStore: ObservableObject {
         }
         for r in roots { walk(r, 0) }
         out.append("")
-        out.append("Tap ids: testing.item:<id> (opens it), testing.item:<id>/run, testing.runAll, testing.refresh; margin: editor.test:<file>:<line>.")
+        out.append("Tap ids: testing.item:<id> (opens it), testing.item:<id>/run, testing.item:<id>/debug, testing.runAll, testing.debugAll, testing.coverageAll, testing.refresh; margin: editor.test:<file>:<line>.")
+        if !coverage.isEmpty { out.append(coverageReport()) }
+        if continuousRun { out.append("Continuous run is on (the tests run again when a Python file is saved).") }
         return out.joined(separator: "\n")
     }
 
@@ -694,6 +916,9 @@ struct TestingView: View {
                 }
             }
             Spacer(minLength: 0)
+            if !store.coverage.isEmpty {
+                TestCoverageSection(store: store, onOpen: onOpen)
+            }
         }
     }
 
@@ -707,6 +932,10 @@ struct TestingView: View {
                 ActionButton(icon: .debugStop, help: "Cancel Test Run", agentID: "testing.stop") { store.stop() }
             } else {
                 ActionButton(icon: .runAll, help: "Run Tests", enabled: !store.roots.isEmpty, agentID: "testing.runAll") { store.runAll() }
+                ActionButton(icon: .debugAlt, help: "Debug Tests", enabled: !store.roots.isEmpty, agentID: "testing.debugAll") { store.runAll(kind: .debug) }
+                ActionButton(icon: .runAllCoverage, help: "Run Tests with Coverage", enabled: !store.roots.isEmpty, agentID: "testing.coverageAll") {
+                    store.runAll(kind: .coverage)
+                }
             }
             ActionButton(icon: .collapseAll, help: "Collapse All", agentID: "testing.collapseAll") {
                 store.collapsed = Set(store.nodes.values.filter { !$0.children.isEmpty && $0.kind != .folder }.map(\.id))
@@ -723,15 +952,30 @@ struct TestingView: View {
     }
 
     private func moreMenu() -> [VSMenuItem] {
-        [
-            .item("Run All Tests", enabled: !store.isRunning && !store.roots.isEmpty) { store.runAll() },
-            .item("Rerun Failed Tests", enabled: !store.isRunning && store.failedCount > 0) { store.runFailed() },
+        let idle: Bool = !store.isRunning
+        let some: Bool = !store.roots.isEmpty
+        var m: [VSMenuItem] = [
+            .item("Run All Tests", enabled: idle && some) { store.runAll() },
+            .item("Debug All Tests", enabled: idle && some) { store.runAll(kind: .debug) },
+            .item("Run All Tests with Coverage", enabled: idle && some) { store.runAll(kind: .coverage) },
+            .item("Rerun Failed Tests", enabled: idle && store.failedCount > 0) { store.runFailed() },
+            .item("Rerun Last Run", enabled: idle && store.lastRequest != nil) { store.rerunLast() },
+            .item("Debug Last Run", enabled: idle && store.lastRequest != nil) { store.rerunLast(debug: true) },
+            .separator,
+            .item("Continuous Run (run on save)", checked: store.continuousRun) { store.continuousRun.toggle() },
+        ]
+        if !store.coverage.isEmpty {
+            m.append(.item("Show Inline Coverage", checked: store.inlineCoverage) { store.inlineCoverage.toggle() })
+            m.append(.item("Close Coverage") { store.clearCoverage() })
+        }
+        m += [
             .separator,
             .item("Show Test Output") { onShowResults() },
-            .item("Clear All Results", enabled: !store.isRunning && (store.summary != nil || !store.results.isEmpty)) { store.clearResults() },
+            .item("Clear All Results", enabled: idle && (store.summary != nil || !store.results.isEmpty)) { store.clearResults() },
             .separator,
             .item("Expand All") { store.collapsed = [] },
         ]
+        return m
     }
 
     private var filterBox: some View {
@@ -756,14 +1000,18 @@ struct TestingView: View {
 
     // "Running 6 tests…" or "✓ 5 ✗ 1 · 6 tests · 32 ms"
     @ViewBuilder private var status: some View {
+        if store.continuousRun {
+            continuousBadge
+        }
         if store.isRunning {
+            let what: String = store.isDebugging ? "Debugging tests…" : (store.runKind == .coverage ? "Running tests with coverage…" : "Running tests…")
             HStack(spacing: 6) {
                 ProgressView().controlSize(.small)
-                Text("Running tests…").font(.system(size: 12)).foregroundStyle(VS.descFg)
+                Text(what).font(.system(size: 12)).foregroundStyle(VS.descFg)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 20).frame(height: 22)
-            .agentControl("testing.status", "Running tests", role: "text", enabled: false, action: nil)
+            .agentControl("testing.status", what, role: "text", enabled: false, action: nil)
         } else if let n = store.notice {
             Text(n).font(.system(size: 12)).foregroundStyle(Color(hex: 0xCCA700))
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -784,6 +1032,25 @@ struct TestingView: View {
             .buttonStyle(.plain)
             .help("Show Test Output")
             .agentControl("testing.status", "Last run: " + s.text + " — opens TEST RESULTS", role: "button", action: onShowResults)
+        }
+    }
+
+    // "◉ Continuous run: tests run again when you save" (tap: turn it off)
+    private var continuousBadge: some View {
+        Button { store.continuousRun = false } label: {
+            HStack(spacing: 5) {
+                Codicon(.eye, size: 13, color: VS.accent)
+                Text("Continuous run: tests run again when a file is saved").font(.system(size: 11)).foregroundStyle(VS.descFg).lineLimit(1)
+                Spacer(minLength: 0)
+                Codicon(.close, size: 12, color: VS.descFg)
+            }
+            .padding(.horizontal, 20).frame(height: 20)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Turn Off Continuous Run")
+        .agentControl("testing.continuousRun", "Continuous run is on — tap to turn it off", role: "button", value: "on") {
+            store.continuousRun = false
         }
     }
 
@@ -930,6 +1197,11 @@ struct TestingView: View {
                 ActionButton(icon: .play, help: "Run Test", size: 20, iconSize: 14, agentID: "testing.item:" + id + "/run") {
                     store.run([id])
                 }
+                if kind != .folder {
+                    ActionButton(icon: .debugAltSmall, help: "Debug Test", size: 20, iconSize: 14, agentID: "testing.item:" + id + "/debug") {
+                        store.run([id], kind: .debug)
+                    }
+                }
             }
         }
     }
@@ -949,7 +1221,10 @@ struct TestingView: View {
     }
 
     private func menu(_ id: String, _ n: TestNode?) -> [VSMenuItem] {
+        let folder: Bool = n?.kind == .folder
         var m: [VSMenuItem] = [.item("Run Test", enabled: !store.isRunning) { store.run([id]) }]
+        if !folder { m.append(.item("Debug Test", enabled: !store.isRunning) { store.run([id], kind: .debug) }) }
+        m.append(.item("Run Test with Coverage", enabled: !store.isRunning) { store.run([id], kind: .coverage) })
         if let n = n, !n.file.isEmpty, n.kind != .folder {
             m.append(.item("Go to Test") { onOpen(n.file, max(1, n.line)) })
         }
@@ -1157,7 +1432,7 @@ extension CodeTextView {
     }
 }
 
-private final class TestOnce { var done = false }
+final class TestOnce { var done = false }
 
 // MARK: - The buttons of TEST RESULTS
 
@@ -1171,6 +1446,9 @@ struct TestResultsActions: View {
             } else {
                 ActionButton(icon: .runAll, help: "Run All Tests", enabled: !store.roots.isEmpty, agentID: "testResults.runAll") { store.runAll() }
                 ActionButton(icon: .debugRestart, help: "Rerun Failed Tests", enabled: store.failedCount > 0, agentID: "testResults.rerunFailed") { store.runFailed() }
+            }
+            ActionButton(icon: .debugAlt, help: "Debug Last Run", enabled: !store.isRunning && store.lastRequest != nil, agentID: "testResults.debugLast") {
+                store.rerunLast(debug: true)
             }
             ActionButton(icon: .clearAll, help: "Clear All Results", enabled: !store.isRunning && store.summary != nil, agentID: "testResults.clear") {
                 store.clearResults()
@@ -1198,21 +1476,9 @@ extension ContentView {
     }
 
     // Test: Run Tests in Current File / Run Test at Cursor (Command Palette)
-    func runTestsInCurrentFile() {
-        guard let f = ws.activeName, TestScanner.isTestFile(f) else {
-            ws.notice = "The open file isn't a test file (test_*.py or *_test.py)."
-            return
-        }
-        tests.run([f])
-    }
+    func runTestsInCurrentFile() { runTestsInCurrentFile(kind: .run) }
 
-    func runTestAtCursor() {
-        guard let f = ws.activeName, let id = tests.testID(around: editor.cursor.line, in: f) else {
-            ws.notice = "There is no test where the cursor is."
-            return
-        }
-        tests.run([id])
-    }
+    func runTestAtCursor() { runTestAtCursor(kind: .run) }
 
     // the AI: list, run (ids / path / failed), results, refresh, stop, clear
     func testsTool(_ action: String, _ input: [String: Any]) async -> AgentResult {
@@ -1238,6 +1504,40 @@ extension ContentView {
         case "clear":
             tests.clearResults()
             return AgentTools.ok("Results cleared.")
+        case "coverage":
+            if input["close"] as? Bool == true { tests.clearCoverage(); return AgentTools.ok("Coverage closed.") }
+            if let on = input["inline"] as? Bool { tests.inlineCoverage = on }
+            return AgentTools.ok(tests.coverageReport() + (tests.coverage.isEmpty ? "" : "\nInline coverage in the editor: " + (tests.inlineCoverage ? "on" : "off") + "."))
+        case "continuous":
+            let v = (input["value"] as? String ?? "").lowercased()
+            if v == "on" || v == "true" { tests.continuousRun = true } else if v == "off" || v == "false" { tests.continuousRun = false }
+            return AgentTools.ok("Continuous run (the tests run again when a Python file is saved): " + (tests.continuousRun ? "on" : "off") + ".")
+        case "debug":
+            if tests.isRunning { return AgentTools.fail("A test run is already going on: wait for it (results) or stop it.") }
+            var ids: [String] = []
+            if let s = input["ids"] as? String {
+                ids = s.split(whereSeparator: { $0 == "," || $0 == "\n" }).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            }
+            let path = AgentTools.cleanPath(input["path"] as? String ?? "")
+            if !path.isEmpty { ids.append(path) }
+            if ids.contains(where: { $0.hasPrefix("/") || $0.components(separatedBy: "::")[0].split(separator: "/").contains("..") }) {
+                return AgentTools.fail("Test ids are inside the folder, like test_a.py::test_x (use list).")
+            }
+            if input["failed"] as? Bool == true {
+                ids = tests.failedIDs
+                if ids.isEmpty { return AgentTools.ok("No test failed in the last run.") }
+            }
+            tests.run(ids, kind: .debug)
+            // it pauses at a breakpoint (or the first line of the test) or ends: up to 8 s
+            for _ in 0..<32 {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                if py.debug != nil || !tests.isRunning { break }
+            }
+            if let d = py.debug {
+                return AgentTools.ok("Debugging \(py.debugFile ?? "the test"): paused at line \(d.line) in \(d.function). Use the tool debug (state, step_over, step_into, step_out, continue, evaluate, stop) like for a program; when the run ends, tests results has the outcome.")
+            }
+            if !tests.isRunning { return AgentTools.ok("The debug run ended without pausing.\n" + tests.report(tests.lastRunIDs)) }
+            return AgentTools.ok(tests.notice ?? "The debug run started: it hasn't paused yet (debug state, or tests results when it ends).")
         case "run":
             if tests.isRunning { return AgentTools.fail("A test run is already going on: wait for it (results) or stop it.") }
             var ids: [String] = []
@@ -1257,9 +1557,10 @@ extension ContentView {
             }
             if !showSidebar || sideView != .testing { showView(.testing) }
             let store = tests
+            let kind: TestRunKind = input["coverage"] as? Bool == true ? .coverage : .run
             let text: String = await withCheckedContinuation { c in
                 let once = TestOnce()
-                store.run(ids) { t in
+                store.run(ids, kind: kind) { t in
                     guard !once.done else { return }
                     once.done = true
                     c.resume(returning: t)
@@ -1275,7 +1576,7 @@ extension ContentView {
             return AgentResult(text: text.isEmpty ? "Done." : text, isError: false,
                                detail: store.summary.map { "\($0.passed)/\($0.total) passed" } ?? (failed ? "not run" : ""))
         default:
-            return AgentTools.fail("action must be list, run, results, refresh, stop or clear.")
+            return AgentTools.fail("action must be list, run, debug, results, coverage, continuous, refresh, stop or clear.")
         }
     }
 }

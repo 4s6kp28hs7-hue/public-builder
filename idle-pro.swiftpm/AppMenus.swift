@@ -134,7 +134,8 @@ struct AppMenus: Commands {
                 .keyboardShortcut("y", modifiers: [.command, .control])
             Button("Step Over") { AppCommand.stepOver.send() }
                 .keyboardShortcut("'", modifiers: .command)
-            Button("Step Into") { AppCommand.stepInto.send() }
+            // ⌘;: Step Into while the debugger is paused, otherwise the Testing chords (⌘; A, ⌘; F…), like VS Code
+            Button("Step Into") { ExtraCommand.testChord.send() }
                 .keyboardShortcut(";", modifiers: .command)
             Button("Step Out") { AppCommand.stepOut.send() }
                 .keyboardShortcut(";", modifiers: [.command, .shift])
