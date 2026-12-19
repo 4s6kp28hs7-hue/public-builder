@@ -469,7 +469,9 @@ final class TestStore: ObservableObject {
         recompute()
         onRunStart?()
         let args = ids.map { $0.hasSuffix("/") ? String($0.dropLast()) : $0 }
-        let argsJSON = (try? JSONSerialization.data(withJSONObject: args)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+        // without "\/": the list goes into the Python code as it is (build-81 wrote prova\/test.py and no test matched)
+        let argsJSON = (try? JSONSerialization.data(withJSONObject: args, options: [.withoutEscapingSlashes]))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
         let code = TestStore.runner + "\n_idle_tests_main(\"/home/pyodide/ws\", " + argsJSON + ", \"run\")\n"
         ws.loadTextFiles(forFile: nil) { [weak self] files in
             py.runCell(id: "tests-" + UUID().uuidString, notebook: "__tests__", code: code, files: files) { r in
@@ -516,6 +518,10 @@ final class TestStore: ObservableObject {
             }
             notice = why
             output = text.isEmpty ? why : text + "\n" + why
+            // TEST RESULTS shows this run (stopped), not the summary of the one before
+            summary = nil
+            lastRunIDs = []
+            selected = nil
             scope = []
             recompute()
             finishWaiting(why)
@@ -992,7 +998,8 @@ struct TestResultsPanel: View {
     }
 
     private var header: some View {
-        let title: String = store.isRunning ? "Running tests…" : (store.summary?.text ?? (store.notice ?? ""))
+        let none: Bool = (store.summary?.total ?? 0) == 0 && store.notice != nil
+        let title: String = store.isRunning ? "Running tests…" : (none ? (store.notice ?? "") : (store.summary?.text ?? (store.notice ?? "")))
         let on: Bool = store.selected == nil
         let bad: Bool = store.failedCount > 0
         return Button { store.selected = nil } label: {
