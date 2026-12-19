@@ -331,9 +331,14 @@ extension ContentView {
         tests.run([id], kind: kind)
     }
 
-    // Debug Test: the terminal shows the run, Run and Debug the variables (like VS Code)
-    func showTestDebugging() {
+    // Debug Test: the test file in the editor, the terminal shows the run, Run and Debug the variables (like VS Code)
+    func showTestDebugging(_ file: String) {
+        activate(file)
         revealTerminal()
+    }
+
+    func followTestDebugger(_ file: String, _ line: Int) {
+        if ws.activeName != file || activeSpecial != nil { goTo(line: line, in: file) } else { editor.goTo(line: line) }
     }
 
     // ⌘; — Step Into while the debugger is paused, otherwise the first key of a Testing chord

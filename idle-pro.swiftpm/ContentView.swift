@@ -2111,7 +2111,8 @@ struct WorkbenchChanges: ViewModifier {
         do {
             let tv = view
             view.tests.onRunStart = { tv.showTestResults() }
-            view.tests.onDebugStart = { tv.showTestDebugging() }
+            view.tests.onDebugStart = { f in tv.showTestDebugging(f) }
+            view.tests.onDebugPause = { f, l in tv.followTestDebugger(f, l) }
         }
         // Claude: the folder, Python, the editor, and how to run a file for it
         view.chat.ws = w

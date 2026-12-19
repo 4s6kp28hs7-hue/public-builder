@@ -208,7 +208,9 @@ final class TestStore: ObservableObject {
     weak var ws: Workspace?
     weak var py: PythonRunner?
     var onRunStart: (() -> Void)?                      // the window shows TEST RESULTS
-    var onDebugStart: (() -> Void)?                    // the window shows the terminal and the Run and Debug view
+    var onDebugStart: ((String) -> Void)?              // the window opens the test file and shows the terminal
+    var onDebugPause: ((String, Int) -> Void)?         // the debugger paused: the editor goes to that line
+    private var pauseWatch: AnyCancellable?
 
     private var scanned: [String: [TestScanner.Item]] = [:]   // file → what the scan found
     private var extra: [String: Int] = [:]                    // ids only pytest knows (parametrized…) → line
@@ -577,7 +579,12 @@ final class TestStore: ObservableObject {
         for k in results.keys where inScope(k) { results[k] = nil }
         selected = nil
         recompute()
-        onDebugStart?()
+        onDebugStart?(file)
+        // like VS Code: the editor follows the paused line of the test file
+        pauseWatch = py.$debug.receive(on: RunLoop.main).sink { [weak self] d in
+            guard let self = self, self.isDebugging, let d = d, py.debugFile == file else { return }
+            self.onDebugPause?(file, d.line)
+        }
         let args = wanted.map { $0.hasSuffix("/") ? String($0.dropLast()) : $0 }
         let argsJSON = (try? JSONSerialization.data(withJSONObject: args, options: [.withoutEscapingSlashes]))
             .flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
@@ -604,6 +611,7 @@ final class TestStore: ObservableObject {
 
     private func finishDebug(ran: Bool) {
         guard isRunning, runKind == .debug else { return }
+        pauseWatch = nil
         guard ran else {
             finish(NotebookCellResult(text: "", result: nil, images: [], error: "The debug run couldn't start (Python is busy).",
                                       ename: "Stopped", line: 0))
@@ -1499,8 +1507,11 @@ extension ContentView {
             return AgentTools.ok(t)
         case "stop":
             guard tests.isRunning else { return AgentTools.ok("No test run is going on.") }
+            // a paused debugger stops cleanly (the other tests finish); otherwise Python restarts
+            let clean = tests.isDebugging && py.debug != nil
             tests.stop()
-            return AgentTools.ok("The test run was stopped (Python restarted).")
+            return AgentTools.ok(clean ? "The debug run was stopped: the test that was paused is marked \"stopped in the debugger\", the others finish (tests results)."
+                                       : "The test run was stopped (Python restarted).")
         case "clear":
             tests.clearResults()
             return AgentTools.ok("Results cleared.")

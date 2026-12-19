@@ -123,19 +123,29 @@ def _cov_stop(ws, cov):
             except Exception:
                 continue
             hit = c.hits.get(full, set()) & can
-            files[_rel(ws, full)] = [sorted(hit), sorted(can - hit)]
+            # only the code the tests used (a script of the folder never imported isn't "0% covered"), with lines to run
+            if hit and can:
+                files[_rel(ws, full)] = [sorted(hit), sorted(can - hit)]
     else:
         try:
             c.stop()
         except Exception:
             pass
+        try:
+            measured = set(os.path.realpath(f) for f in c.get_data().measured_files())
+        except Exception:
+            measured = None
         for full in _source_files(ws):
+            if measured is not None and os.path.realpath(full) not in measured:
+                continue
             try:
                 _, stmts, _, missing, _ = c.analysis2(full)
             except Exception:
                 continue
             miss = set(missing)
-            files[_rel(ws, full)] = [sorted(s for s in stmts if s not in miss), sorted(miss)]
+            run = sorted(s for s in stmts if s not in miss)
+            if run and stmts:
+                files[_rel(ws, full)] = [run, sorted(miss)]
     return {"engine": engine, "files": files}
 
 def _rel(ws, p):
@@ -162,6 +172,15 @@ def _with_pytest(pytest, ws, args, mode, res):
     collected = []
 
     class Plugin:
+        # Stop in the debugger: pytest itself reports the test as skipped (not "FAILED … _DebugStop")
+        @pytest.hookimpl(hookwrapper=True)
+        def pytest_runtest_makereport(self, item, call):
+            outcome = yield
+            if call.excinfo is not None and type(call.excinfo.value).__name__ == "_DebugStop":
+                rep = outcome.get_result()
+                rep.outcome = "skipped"
+                rep.longrepr = (str(item.path), (item.location[1] or 0) + 1, "stopped in the debugger")
+
         def pytest_collection_modifyitems(self, session, config, items):
             for it in items:
                 fs, ln, _ = it.location
