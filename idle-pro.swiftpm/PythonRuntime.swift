@@ -1500,12 +1500,24 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
       for (const p of Object.keys(binStamps)) {
         if (!(p in want)) { try { FS.unlink(base + p); } catch (e) {} delete binStamps[p]; }
       }
+      // a fetch can fail the first time after the app was in the background for long (iOS closes WebKit's
+      // network process, like the blobs of the extensions): up to 3 tries before giving up for this run
+      async function getBytes(p) {
+        const u = "pyapp://localhost/ws/" + p.split("/").map(encodeURIComponent).join("/");
+        for (let k = 0; k < 3; k++) {
+          try {
+            const r = await fetch(u, { cache: "no-store" });
+            if (r.ok) return new Uint8Array(await r.arrayBuffer());
+          } catch (e) {}
+          await new Promise(res => setTimeout(res, 150 + 350 * k));
+        }
+        return null;
+      }
       for (const p of Object.keys(want)) {
         if (binStamps[p] === want[p]) continue;
         try {
-          const r = await fetch("pyapp://localhost/ws/" + p.split("/").map(encodeURIComponent).join("/"));
-          if (!r.ok) continue;
-          const data = new Uint8Array(await r.arrayBuffer());
+          const data = await getBytes(p);
+          if (!data) continue;
           let d = base.slice(0, -1);
           for (const part of p.split("/").slice(0, -1)) { d += "/" + part; try { FS.mkdir(d); } catch (e) {} }
           FS.writeFile(base + p, data);
