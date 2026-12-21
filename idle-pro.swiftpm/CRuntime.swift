@@ -108,6 +108,22 @@ enum CBuild {
         return out
     }
 
+    // the same arguments, sources and headers = the same program
+    private static func cacheKey(args: [String], sources: [String], files: [String: String]) -> String {
+        var parts: [String] = []
+        parts.append(args.joined(separator: " "))
+        for src in sources {
+            parts.append(src)
+            parts.append(files[src] ?? "")
+        }
+        let headers: [String] = files.keys.filter { headerExts.contains(Workspace.ext($0)) }.sorted()
+        for h in headers {
+            parts.append(h)
+            parts.append(files[h] ?? "")
+        }
+        return parts.joined(separator: "\u{1}")
+    }
+
     // Compiles: nil if clang found errors (they're printed). log: lines for the terminal (kind .err / .info / .out)
     @MainActor
     static func build(sources: [String], files: [String: String], cpp: Bool, flags: [String],
@@ -117,9 +133,7 @@ enum CBuild {
         if cpp && !args.contains("-fexceptions") && !args.contains("-fno-exceptions") { args.append("-fno-exceptions") }
         args += sources + ["-o", "__idle_program.wasm"]
         let t = tree(files, sources: sources)
-        let key = args.joined(separator: "\u{1}") + "\u{2}" + sources.map { files[$0] ?? "" }.joined(separator: "\u{1}")
-            + "\u{2}" + files.filter { headerExts.contains(Workspace.ext($0.key)) }.sorted { $0.key < $1.key }
-                .map { $0.key + "\u{1}" + $0.value }.joined(separator: "\u{1}")
+        let key = cacheKey(args: args, sources: sources, files: files)
         if let hit = cache[key] { return (hit, nil) }
         let r = await ClangHost.shared.compile(args: args, tree: t, output: "__idle_program.wasm", log: log)
         let diags = diagnostics(r.diagnostics)
