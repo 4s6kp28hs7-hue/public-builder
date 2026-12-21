@@ -143,7 +143,7 @@ final class Workspace: ObservableObject {
     static func isText(_ name: String) -> Bool { FileTypes.isText(name) }
     static func isPython(_ name: String) -> Bool { ext(name) == "py" }
     // files the Run button can run: Python, JavaScript (like node) and SQL (SQLite)
-    static func isRunnable(_ name: String) -> Bool { ["py", "js", "mjs", "sql"].contains(ext(name)) }
+    static func isRunnable(_ name: String) -> Bool { ["py", "js", "mjs", "sql"].contains(ext(name)) || CBuild.isSource(name) }
     static func displayName(_ path: String) -> String { (path as NSString).lastPathComponent }
     // Folder that contains a path ("" = top level)
     static func parent(_ path: String) -> String {

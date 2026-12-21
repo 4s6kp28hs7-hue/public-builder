@@ -1,0 +1,700 @@
+import SwiftUI
+import WebKit
+import Combine
+
+// MARK: - C and C++ offline (phase 7, build A)
+//
+// The compiler is YoWASP Clang (clang + lld of LLVM 22 built for WebAssembly, with wasi-libc and libc++; Apache 2.0
+// with LLVM exception): it runs in a hidden web view of its own (ClangHost), so its memory (~600 MB while it compiles)
+// doesn't weigh on Python's page. Its files (~100 MB, ~27 MB compressed) are downloaded from jsDelivr the first time
+// (like Python and the DevTools) and kept in Application Support/WebAssets; then everything works offline.
+// The program made by clang (a WebAssembly module with WASI) runs in Python's page (runWasm in PythonRuntime.swift):
+// same terminal, cin/scanf with the same prompt as input(), the folder's files (fopen, ifstream, written files are
+// saved in the folder), Stop like for Python.
+// Run (▶) on .c / .cpp / .cc / .cxx: the file + the other sources of its folder that have no main() + every header
+// of the folder; flags of Settings › C/C++ (cpp.cFlags / cpp.cppFlags). Terminal: gcc / g++ / clang / clang++ / cc /
+// c++ [-o name] files… → keeps the program; ./name runs it. Exceptions (try/throw) need the next build: for now
+// -fno-exceptions.
+
+enum CBuild {
+    static let cExts: Set<String> = ["c"]
+    static let cppExts: Set<String> = ["cc", "cpp", "cxx", "c++"]
+    static let headerExts: Set<String> = ["h", "hh", "hpp", "hxx", "h++", "inc", "ipp", "tpp", "inl"]
+
+    static func isC(_ n: String) -> Bool { cExts.contains(Workspace.ext(n)) }
+    static func isCpp(_ n: String) -> Bool { cppExts.contains(Workspace.ext(n)) }
+    static func isSource(_ n: String) -> Bool { isC(n) || isCpp(n) }
+
+    static let defaultCFlags = "-std=c17 -O1 -Wall"
+    static let defaultCppFlags = "-std=c++20 -O1 -Wall"
+
+    static var cFlags: String {
+        get { UserDefaults.standard.string(forKey: "cpp.cFlags") ?? defaultCFlags }
+        set { UserDefaults.standard.set(newValue, forKey: "cpp.cFlags") }
+    }
+    static var cppFlags: String {
+        get { UserDefaults.standard.string(forKey: "cpp.cppFlags") ?? defaultCppFlags }
+        set { UserDefaults.standard.set(newValue, forKey: "cpp.cppFlags") }
+    }
+
+    static func split(_ flags: String) -> [String] {
+        flags.split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "\t" }).map(String.init)
+    }
+
+    // Programs compiled in the terminal (g++ … -o name): ./name runs them. Kept in memory only.
+    static var programs: [String: (wasm: Data, source: String)] = [:]
+    // the last builds, so Run again without changes doesn't compile again
+    private static var cache: [String: Data] = [:]
+    private static var cacheOrder: [String] = []
+
+    private static let mainRegex = try? NSRegularExpression(pattern: #"(^|[\s;}])(int|void)\s+main\s*\("#, options: [])
+
+    static func hasMain(_ text: String) -> Bool {
+        let r = NSRange(text.startIndex..., in: text)
+        return mainRegex?.firstMatch(in: text, options: [], range: r) != nil
+    }
+
+    // the sources to compile for Run on `main`: it + the other sources of its folder without main()
+    static func sources(for main: String, files: [String: String]) -> [String] {
+        let dir = Workspace.parent(main)
+        let others = files.keys.filter { $0 != main && Workspace.parent($0) == dir && isSource($0) }
+            .filter { !hasMain(files[$0] ?? "") }
+            .filter { isCpp(main) || isC($0) }          // a C program doesn't link C++ files
+        return [main] + others.sorted()
+    }
+
+    // the files given to clang: the sources and every header of the folder, as a tree of folders
+    static func tree(_ files: [String: String], sources: [String]) -> [String: Any] {
+        var root: [String: Any] = [:]
+        func put(_ path: String, _ text: String) {
+            let parts = path.split(separator: "/").map(String.init)
+            guard !parts.isEmpty else { return }
+            func insert(_ node: [String: Any], _ i: Int) -> [String: Any] {
+                var n = node
+                if i == parts.count - 1 { n[parts[i]] = text; return n }
+                let child = n[parts[i]] as? [String: Any] ?? [:]
+                n[parts[i]] = insert(child, i + 1)
+                return n
+            }
+            root = insert(root, 0)
+        }
+        for (p, t) in files where sources.contains(p) || headerExts.contains(Workspace.ext(p)) { put(p, t) }
+        return root
+    }
+
+    struct Diagnostic {
+        let file: String
+        let line: Int
+        let column: Int
+        let severity: String      // error, warning, note, fatal error
+        let message: String
+    }
+
+    // file:line:col: error: message
+    static func diagnostics(_ text: String) -> [Diagnostic] {
+        var out: [Diagnostic] = []
+        for raw in text.split(separator: "\n") {
+            let line = String(raw)
+            let parts = line.components(separatedBy: ": ")
+            guard parts.count >= 3 else { continue }
+            let loc = parts[0].split(separator: ":").map(String.init)
+            guard loc.count >= 3, let l = Int(loc[loc.count - 2]), let c = Int(loc[loc.count - 1]) else { continue }
+            let file = loc[0..<(loc.count - 2)].joined(separator: ":")
+            let sev = parts[1]
+            guard ["error", "warning", "note", "fatal error"].contains(sev) else { continue }
+            out.append(Diagnostic(file: file, line: l, column: c, severity: sev,
+                                  message: parts[2...].joined(separator: ": ")))
+        }
+        return out
+    }
+
+    // Compiles: nil if clang found errors (they're printed). log: lines for the terminal (kind .err / .info / .out)
+    @MainActor
+    static func build(sources: [String], files: [String: String], cpp: Bool, flags: [String],
+                      log: @escaping (String, OutLine.Kind) -> Void) async -> (wasm: Data?, firstError: Diagnostic?) {
+        var args: [String] = [cpp ? "clang++" : "clang"] + flags
+        // try / catch / throw arrive in the next build (libc++ of WASI without exceptions)
+        if cpp && !args.contains("-fexceptions") && !args.contains("-fno-exceptions") { args.append("-fno-exceptions") }
+        args += sources + ["-o", "__idle_program.wasm"]
+        let t = tree(files, sources: sources)
+        let key = args.joined(separator: "\u{1}") + "\u{2}" + sources.map { files[$0] ?? "" }.joined(separator: "\u{1}")
+            + "\u{2}" + files.filter { headerExts.contains(Workspace.ext($0.key)) }.sorted { $0.key < $1.key }
+                .map { $0.key + "\u{1}" + $0.value }.joined(separator: "\u{1}")
+        if let hit = cache[key] { return (hit, nil) }
+        let r = await ClangHost.shared.compile(args: args, tree: t, output: "__idle_program.wasm", log: log)
+        let diags = diagnostics(r.diagnostics)
+        // clang's own text, like a real terminal (errors red, warnings normal)
+        for l in r.diagnostics.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) where !l.isEmpty {
+            let isErr = l.contains(": error: ") || l.contains(": fatal error: ") || l.hasPrefix("wasm-ld: error")
+                || l.hasPrefix("clang++: error") || l.hasPrefix("clang: error")
+            log(l, isErr ? .err : .out)
+        }
+        if r.diagnostics.contains("cannot use 'try' with exceptions disabled")
+            || r.diagnostics.contains("cannot use 'throw' with exceptions disabled") {
+            log("try / catch / throw aren't available yet in Idle Pro's C++ (they arrive with the next build).", .info)
+        }
+        guard let w = r.wasm else {
+            return (nil, diags.first { $0.severity == "error" || $0.severity == "fatal error" })
+        }
+        cache[key] = w
+        cacheOrder.append(key)
+        if cacheOrder.count > 8 { cache[cacheOrder.removeFirst()] = nil }
+        return (w, nil)
+    }
+}
+
+// MARK: - The compiler's web view
+
+@MainActor
+final class ClangHost: NSObject, ObservableObject, WKScriptMessageHandler, WKNavigationDelegate {
+    static let shared = ClangHost()
+    nonisolated static let version = "22.0.0-git20695-13"
+    nonisolated static let package = "@yowasp/clang@22.0.0-git20695-13"
+    nonisolated static let files = ["bundle.js", "llvm.core.wasm", "llvm.core2.wasm", "llvm.core3.wasm", "llvm.core4.wasm", "llvm-resources.tar"]
+    nonisolated static let approxBytes: Int64 = 104_400_000
+
+    enum State: Equatable {
+        case idle
+        case downloading(Double)
+        case compiling
+    }
+    @Published private(set) var state: State = .idle
+
+    nonisolated static var dir: URL { WebAssets.local(package, "gen") }
+    nonisolated static var isDownloaded: Bool {
+        files.allSatisfy { FileManager.default.fileExists(atPath: dir.appendingPathComponent($0).path) }
+    }
+    nonisolated static var downloadedSize: Int64 {
+        files.reduce(Int64(0)) { s, f in
+            let a = try? FileManager.default.attributesOfItem(atPath: dir.appendingPathComponent(f).path)
+            return s + ((a?[.size] as? NSNumber)?.int64Value ?? 0)
+        }
+    }
+
+    weak var container: UIView? { didSet { attach() } }
+    private var webView: WKWebView?
+    private var pageReady = false
+    private var readyWaiters: [(Bool) -> Void] = []
+    private var replies: [Int: ([String: Any]) -> Void] = [:]
+    private var nextID = 1
+    private var memoryObserver: NSObjectProtocol?
+    private var lastStep = -1                  // download progress written every 25%
+
+    private override init() {
+        super.init()
+        memoryObserver = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification,
+                                                                object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.releaseIfIdle() }
+        }
+    }
+
+    // MARK: Download (first time only)
+
+    func download(log: @escaping (String, OutLine.Kind) -> Void) async -> Bool {
+        if ClangHost.isDownloaded { return true }
+        log("Downloading the C/C++ compiler (clang \(ClangHost.version.split(separator: "-").first ?? "22"), first time only: about 100 MB)…", .info)
+        state = .downloading(0)
+        var done: Int64 = 0
+        lastStep = -1
+        for f in ClangHost.files {
+            let dest = ClangHost.dir.appendingPathComponent(f)
+            if FileManager.default.fileExists(atPath: dest.path) {
+                done += (try? FileManager.default.attributesOfItem(atPath: dest.path)[.size] as? NSNumber)?.int64Value ?? 0
+                continue
+            }
+            var ok = false
+            for base in ["https://cdn.jsdelivr.net/npm/", "https://unpkg.com/"] {
+                guard let url = URL(string: base + ClangHost.package + "/gen/" + f) else { continue }
+                let d = ClangDownloader()
+                let start = done
+                d.onProgress = { [weak self] written in
+                    Task { @MainActor in
+                        guard let self = self else { return }
+                        let p = min(1, Double(start + written) / Double(ClangHost.approxBytes))
+                        self.state = .downloading(p)
+                        let step = Int(p * 4)
+                        if step > self.lastStep && step < 4 {
+                            self.lastStep = step
+                            if step > 0 { log("  \(step * 25)%", .info) }
+                        }
+                    }
+                }
+                do {
+                    try await d.fetch(url, to: dest)
+                    ok = true
+                    break
+                } catch {
+                    continue
+                }
+            }
+            guard ok else {
+                state = .idle
+                log("Couldn't download the compiler: check the connection and run again.", .err)
+                return false
+            }
+            done += (try? FileManager.default.attributesOfItem(atPath: dest.path)[.size] as? NSNumber)?.int64Value ?? 0
+        }
+        state = .idle
+        log("The C/C++ compiler is saved on this iPad: it now works offline.", .info)
+        return true
+    }
+
+    // Settings › C/C++ › Remove: the files go away (they come back at the next Run)
+    func removeDownload() {
+        releaseIfIdle()
+        try? FileManager.default.removeItem(at: WebAssets.root.appendingPathComponent(ClangHost.package))
+        objectWillChange.send()
+    }
+
+    // MARK: The page
+
+    private func attach() {
+        guard let c = container, let wv = webView, wv.superview !== c else { return }
+        wv.removeFromSuperview()
+        wv.frame = c.bounds
+        c.addSubview(wv)
+    }
+
+    private func makeWebView() -> WKWebView {
+        let cfg = WKWebViewConfiguration()
+        cfg.setURLSchemeHandler(ClangScheme(), forURLScheme: ClangScheme.name)
+        cfg.userContentController.add(WeakClangHandler(self), name: "clang")
+        let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 1, height: 1), configuration: cfg)
+        wv.navigationDelegate = self
+        wv.isUserInteractionEnabled = false
+        wv.isAccessibilityElement = false
+        wv.accessibilityElementsHidden = true
+        return wv
+    }
+
+    private func ensurePage() async -> Bool {
+        if webView != nil && pageReady { return true }
+        if webView == nil {
+            pageReady = false
+            let wv = makeWebView()
+            webView = wv
+            attach()
+            wv.load(URLRequest(url: URL(string: ClangScheme.name + "://host/index.html")!))
+        }
+        let finished = ClangFlag()
+        return await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
+            readyWaiters.append { ok in
+                guard !finished.on else { return }
+                finished.on = true
+                c.resume(returning: ok)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
+                guard !finished.on else { return }
+                finished.on = true
+                MainActor.assumeIsolated { self?.readyWaiters.removeAll() }
+                c.resume(returning: false)
+            }
+        }
+    }
+
+    private func releaseIfIdle() {
+        guard state == .idle, replies.isEmpty, let wv = webView else { return }
+        wv.removeFromSuperview()
+        webView = nil
+        pageReady = false
+    }
+
+    func userContentController(_ uc: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let m = message.body as? [String: Any] else { return }
+        if m["ready"] as? Bool == true {
+            pageReady = true
+            let w = readyWaiters
+            readyWaiters.removeAll()
+            w.forEach { $0(true) }
+            return
+        }
+        guard let id = (m["id"] as? NSNumber)?.intValue, let reply = replies.removeValue(forKey: id) else { return }
+        reply(m)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ wv: WKWebView) {
+        webView = nil
+        pageReady = false
+        let r = replies
+        replies.removeAll()
+        for (_, f) in r { f(["ok": false, "diag": "The compiler stopped: iPadOS closed it (probably too little free memory). Close other apps and run again."]) }
+        let w = readyWaiters
+        readyWaiters.removeAll()
+        w.forEach { $0(false) }
+    }
+
+    // MARK: Compile
+
+    struct Output {
+        let wasm: Data?
+        let diagnostics: String
+    }
+
+    func compile(args: [String], tree: [String: Any], output: String,
+                 log: @escaping (String, OutLine.Kind) -> Void) async -> Output {
+        guard state == .idle else { return Output(wasm: nil, diagnostics: "clang: error: the compiler is busy with another file") }
+        guard await download(log: log) else { return Output(wasm: nil, diagnostics: "") }
+        state = .compiling
+        defer { state = .idle }
+        guard await ensurePage() else {
+            return Output(wasm: nil, diagnostics: "clang: error: the compiler couldn't start (run again)")
+        }
+        let id = nextID
+        nextID += 1
+        let req: [String: Any] = ["args": args, "files": tree, "output": output]
+        guard let d = try? JSONSerialization.data(withJSONObject: req, options: [.withoutEscapingSlashes]),
+              let json = String(data: d, encoding: .utf8) else {
+            return Output(wasm: nil, diagnostics: "clang: error: the files couldn't be passed to the compiler")
+        }
+        let finished = ClangFlag()
+        let m: [String: Any] = await withCheckedContinuation { c in
+            replies[id] = { m in
+                guard !finished.on else { return }
+                finished.on = true
+                c.resume(returning: m)
+            }
+            webView?.evaluateJavaScript("compile(\(id), \(json))", completionHandler: nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 180) { [weak self] in
+                guard !finished.on else { return }
+                finished.on = true
+                MainActor.assumeIsolated { self?.replies[id] = nil }
+                c.resume(returning: ["ok": false, "diag": "clang: error: the compiler took more than 3 minutes"])
+            }
+        }
+        let diag = m["diag"] as? String ?? ""
+        if m["ok"] as? Bool == true, let b = m["wasm"] as? String, let w = Data(base64Encoded: b) {
+            return Output(wasm: w, diagnostics: diag)
+        }
+        return Output(wasm: nil, diagnostics: diag.isEmpty ? "clang: error: compilation failed" : diag)
+    }
+
+    nonisolated static let page = #"""
+    <!doctype html>
+    <html><head><meta charset="utf-8"></head><body>
+    <script type="module">
+    let mod = null;
+    function post(m) { window.webkit.messageHandlers.clang.postMessage(m); }
+    function b64(u8) {
+      let s = '';
+      for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+      return btoa(s);
+    }
+    window.compile = async function (id, req) {
+      let diag = '';
+      const dec = new TextDecoder();
+      const sink = (b) => { if (b) diag += dec.decode(b, { stream: true }); };
+      try {
+        if (!mod) mod = await import('./bundle.js');
+        const out = await mod.runClang(req.args, req.files, { stdout: sink, stderr: sink });
+        const w = out && out[req.output];
+        if (!(w instanceof Uint8Array)) { post({ id, ok: false, diag: diag || 'clang: error: no program was made' }); return; }
+        post({ id, ok: true, wasm: b64(w), diag });
+      } catch (e) {
+        if (e && typeof e.code === 'number') post({ id, ok: false, diag });
+        else post({ id, ok: false, diag: diag + 'clang: error: ' + String((e && e.message) || e) });
+      }
+    };
+    post({ ready: true });
+    </script>
+    </body></html>
+    """#
+}
+
+final class ClangFlag: @unchecked Sendable { var on = false }
+
+private final class WeakClangHandler: NSObject, WKScriptMessageHandler {
+    weak var host: ClangHost?
+    init(_ h: ClangHost) { host = h }
+    func userContentController(_ uc: WKUserContentController, didReceive message: WKScriptMessage) {
+        MainActor.assumeIsolated { host?.userContentController(uc, didReceive: message) }
+    }
+}
+
+// idle-clang://host/index.html and the files of the compiler (served from the disk, in pieces)
+final class ClangScheme: NSObject, WKURLSchemeHandler {
+    static let name = "idle-clang"
+    private var stopped = Set<ObjectIdentifier>()
+    private let queue = DispatchQueue(label: "idle.clang.scheme")
+
+    func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
+        guard let url = task.request.url else { return }
+        var path = url.path
+        while path.hasPrefix("/") { path.removeFirst() }
+        if path.isEmpty { path = "index.html" }
+        let key = ObjectIdentifier(task as AnyObject)
+        if path == "index.html" {
+            let d = Data(ClangHost.page.utf8)
+            task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+                                            headerFields: ["Content-Type": "text/html; charset=utf-8"])!)
+            task.didReceive(d)
+            task.didFinish()
+            return
+        }
+        let file = ClangHost.dir.appendingPathComponent(path)
+        guard ClangHost.files.contains(path), let h = try? FileHandle(forReadingFrom: file) else {
+            task.didReceive(HTTPURLResponse(url: url, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: [:])!)
+            task.didFinish()
+            return
+        }
+        let size = ((try? FileManager.default.attributesOfItem(atPath: file.path)[.size]) as? NSNumber)?.intValue ?? 0
+        let mime = path.hasSuffix(".tar") ? "application/x-tar" : WebAssets.mime(path)
+        queue.async { [weak self] in
+            defer { try? h.close() }
+            let head = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+                                       headerFields: ["Content-Type": mime, "Content-Length": String(size)])!
+            DispatchQueue.main.sync {
+                guard self?.stopped.contains(key) == false else { return }
+                task.didReceive(head)
+            }
+            while true {
+                let chunk = h.readData(ofLength: 4 << 20)
+                if chunk.isEmpty { break }
+                var gone = false
+                DispatchQueue.main.sync {
+                    if self?.stopped.contains(key) != false { gone = true; return }
+                    task.didReceive(chunk)
+                }
+                if gone { return }
+            }
+            DispatchQueue.main.sync {
+                guard self?.stopped.contains(key) == false else { return }
+                task.didFinish()
+            }
+        }
+    }
+
+    func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {
+        stopped.insert(ObjectIdentifier(task as AnyObject))
+    }
+}
+
+// One file of the compiler, with progress (written to a temporary name, then moved)
+final class ClangDownloader: NSObject, URLSessionDownloadDelegate {
+    var onProgress: ((Int64) -> Void)?
+    private var cont: CheckedContinuation<Void, Error>?
+    private var dest: URL?
+
+    func fetch(_ url: URL, to dest: URL) async throws {
+        self.dest = dest
+        let session = URLSession(configuration: .default, delegate: self, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+            self.cont = c
+            session.downloadTask(with: url).resume()
+        }
+    }
+
+    func urlSession(_ s: URLSession, downloadTask: URLSessionDownloadTask, didWriteData _: Int64,
+                    totalBytesWritten written: Int64, totalBytesExpectedToWrite _: Int64) {
+        onProgress?(written)
+    }
+
+    func urlSession(_ s: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        guard let dest = dest else { return }
+        if let r = downloadTask.response as? HTTPURLResponse, r.statusCode != 200 {
+            cont?.resume(throwing: URLError(.badServerResponse))
+            cont = nil
+            return
+        }
+        do {
+            let fm = FileManager.default
+            try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let tmp = dest.appendingPathExtension("part")
+            try? fm.removeItem(at: tmp)
+            try fm.moveItem(at: location, to: tmp)
+            try? fm.removeItem(at: dest)
+            try fm.moveItem(at: tmp, to: dest)
+            cont?.resume()
+        } catch {
+            cont?.resume(throwing: error)
+        }
+        cont = nil
+    }
+
+    func urlSession(_ s: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let e = error {
+            cont?.resume(throwing: e)
+            cont = nil
+        }
+    }
+}
+
+// The hidden place of the compiler's web view (next to Python's and the extensions')
+struct ClangHostView: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        v.isUserInteractionEnabled = false
+        v.isAccessibilityElement = false
+        v.accessibilityElementsHidden = true
+        ClangHost.shared.container = v
+        return v
+    }
+
+    func updateUIView(_ v: UIView, context: Context) {}
+}
+
+// MARK: - Run, and the terminal commands
+
+extension ContentView {
+    // ▶ Run on a C / C++ file: what VS Code's Code Runner types (g++ file -o name && ./name)
+    func runCProgram(_ n: String, extra: TerminalSession? = nil, echo: Bool = true) {
+        if extra == nil { revealTerminal() }
+        ws.flush()
+        let cpp = CBuild.isCpp(n)
+        let flags = CBuild.split(cpp ? CBuild.cppFlags : CBuild.cFlags)
+        let base = Workspace.displayName(n).components(separatedBy: ".").first ?? "program"
+        let out = ShellOut(py: py, extra: extra)
+        if echo {
+            let cmd = (cpp ? "g++ " : "gcc ") + (flags + [n, "-o", base]).joined(separator: " ") + " && ./" + base
+            if let e = extra { e.write(localTerminalPrompt + cmd, .cmd) } else { echoCommand(cmd) }
+        }
+        if extra == nil { terminalTitle = base } else { extra?.runTitle = base }
+        CodingStats.shared.addRun()
+        let runner: PythonRunner = extra.map { terms.runner(for: $0) } ?? py
+        ws.loadTextFiles(forFile: n) { files in
+            Task { @MainActor in
+                let sources = CBuild.sources(for: n, files: files)
+                let r = await CBuild.build(sources: sources, files: files, cpp: cpp, flags: flags) { t, k in out.log(t, k) }
+                guard let wasm = r.wasm else {
+                    runner.compileFailed(file: r.firstError?.file ?? n, line: r.firstError?.line ?? 0,
+                                         message: r.firstError?.message ?? "compilation failed")
+                    return
+                }
+                runner.runWasm(wasm, name: n, files: files)
+            }
+        }
+    }
+
+    // gcc / g++ / clang / clang++ / cc / c++ in the terminal: compiles; the program stays in memory as a.out or -o name
+    func shellCompile(_ cmd: String, _ args: [String], extra: TerminalSession?) {
+        let out = ShellOut(py: py, extra: extra)
+        if args.contains("--version") || args.contains("-v") && args.count == 1 {
+            out.log("clang version \(ClangHost.version.split(separator: "-").first ?? "22") (YoWASP, WebAssembly)", .out)
+            out.log("Target: wasm32-unknown-wasip1 · runs inside Idle Pro, offline after the first download", .out)
+            return
+        }
+        var sources: [String] = []
+        var flags: [String] = []
+        var output = "a.out"
+        var i = 0
+        while i < args.count {
+            let a = args[i]
+            if a == "-o", i + 1 < args.count { output = args[i + 1]; i += 2; continue }
+            if a.hasPrefix("-") { flags.append(a); i += 1; continue }
+            var rel = a
+            if rel.hasPrefix(shellCwd + "/") { rel = String(rel.dropFirst(shellCwd.count + 1)) }
+            while rel.hasPrefix("./") { rel = String(rel.dropFirst(2)) }
+            guard ws.names.contains(rel) else {
+                out.log("\(cmd): error: no such file or directory: '\(a)'", .err)
+                return
+            }
+            if CBuild.isSource(rel) { sources.append(rel) }
+            i += 1
+        }
+        guard !sources.isEmpty else {
+            out.log("\(cmd): error: no input files", .err)
+            return
+        }
+        if flags.contains("-c") || flags.contains("-S") || flags.contains("-E") {
+            out.log("\(cmd): only whole programs can be built here (without -c / -S / -E).", .err)
+            return
+        }
+        while output.hasPrefix("./") { output = String(output.dropFirst(2)) }
+        let cpp = cmd.contains("++") || sources.contains(where: CBuild.isCpp)
+        ws.flush()
+        ws.loadTextFiles(forFile: sources[0]) { files in
+            Task { @MainActor in
+                let r = await CBuild.build(sources: sources, files: files, cpp: cpp, flags: flags) { t, k in out.log(t, k) }
+                if let w = r.wasm {
+                    CBuild.programs[output] = (w, sources[0])
+                } else if let e = r.firstError {
+                    (extra.map { self.terms.runner(for: $0) } ?? self.py).compileFailed(file: e.file, line: e.line, message: e.message)
+                }
+            }
+        }
+    }
+
+    // ./name args… — a program compiled in the terminal
+    func shellRunProgram(_ first: String, _ args: [String], extra: TerminalSession?) {
+        let out = ShellOut(py: py, extra: extra)
+        var name = first
+        while name.hasPrefix("./") { name = String(name.dropFirst(2)) }
+        guard let p = CBuild.programs[name] else {
+            if CBuild.isSource(name) || Workspace.ext(name) == "py" {
+                out.log("zsh: permission denied: \(first)", .out)
+            } else {
+                out.log("zsh: no such file or directory: \(first)", .out)
+            }
+            return
+        }
+        let runner: PythonRunner = extra.map { terms.runner(for: $0) } ?? py
+        if extra == nil { terminalTitle = name } else { extra?.runTitle = name }
+        ws.loadTextFiles(forFile: p.source) { files in
+            runner.runWasm(p.wasm, name: p.source, args: args, files: files)
+        }
+    }
+}
+
+// MARK: - Settings › C/C++
+
+struct CppSettingsSection: View {
+    @ObservedObject private var host = ClangHost.shared
+    @State private var cFlags = CBuild.cFlags
+    @State private var cppFlags = CBuild.cppFlags
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("clang \(ClangHost.version.split(separator: "-").first ?? "22") compiled for WebAssembly runs inside Idle Pro: ▶ Run on a .c or .cpp file, or gcc / g++ in the terminal. It's downloaded the first time (about 100 MB), then it works offline.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            flagRow("C flags", text: $cFlags, id: "settings.cpp.cFlags") { CBuild.cFlags = $0 }
+            flagRow("C++ flags", text: $cppFlags, id: "settings.cpp.cppFlags") { CBuild.cppFlags = $0 }
+            HStack(spacing: 8) {
+                Text(status).font(.system(size: 12)).foregroundStyle(VS.descFg)
+                Spacer(minLength: 0)
+                if ClangHost.isDownloaded {
+                    VSButton(title: "Remove", secondary: true) { host.removeDownload() }
+                } else if case .downloading = host.state {
+                    EmptyView()
+                } else {
+                    VSButton(title: "Download Now") {
+                        Task { @MainActor in _ = await host.download { _, _ in } }
+                    }
+                }
+                VSButton(title: "Reset Flags", secondary: true) {
+                    cFlags = CBuild.defaultCFlags
+                    cppFlags = CBuild.defaultCppFlags
+                    CBuild.cFlags = cFlags
+                    CBuild.cppFlags = cppFlags
+                }
+            }
+        }
+    }
+
+    private var status: String {
+        switch host.state {
+        case .downloading(let p): return "Downloading… \(Int(p * 100))%"
+        case .compiling: return "Compiling…"
+        case .idle:
+            if ClangHost.isDownloaded {
+                return "Saved on this iPad (\(ByteCountFormatter.string(fromByteCount: ClangHost.downloadedSize, countStyle: .file)))"
+            }
+            return "Not downloaded yet"
+        }
+    }
+
+    private func flagRow(_ title: String, text: Binding<String>, id: String, save: @escaping (String) -> Void) -> some View {
+        HStack(spacing: 8) {
+            Text(title).font(.system(size: 12)).foregroundStyle(VS.fg).frame(width: 74, alignment: .leading)
+            TextField("", text: text)
+                .font(.system(size: 12, design: .monospaced))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled(true)
+                .padding(.horizontal, 6).frame(height: 24)
+                .background(VS.input)
+                .overlay(RoundedRectangle(cornerRadius: 2).stroke(VS.inputBorder, lineWidth: 1))
+                .onSubmit { save(text.wrappedValue) }
+                .onChange(of: text.wrappedValue) { _, v in save(v) }
+                .agentField(id, title + " of clang", text: text)
+        }
+    }
+}

@@ -566,6 +566,7 @@ extension ContentView {
             s.write("\(ContentView.pythonPath): can't open file '\(shellCwd)/\(rel)': [Errno 2] No such file or directory", .out)
             return
         }
+        if CBuild.isSource(rel) { runCProgram(rel, extra: s, echo: false); return }
         ws.flush()
         let lang = SyntaxLanguage.of(rel)
         let code = ws.content(of: rel)

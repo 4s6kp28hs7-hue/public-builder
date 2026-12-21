@@ -86,6 +86,12 @@ final class BridgeClient: ObservableObject {
     theme (create color themes), focus, profiles, notifications, extensions (install, settings, write new ones — read extensions docs first (topic example, then the others), create returns a report, editing extensions/*.js restarts it by itself, extensions test runs and checks it: each runs in its own Web Worker, sees only the open folder, fetch only with // @permission network <domain>; read their errors with extensions errors; their views have ids activity.ext:<view>, panel.tab:ext:<view>, editor.tab:ext:<view> (web panels in the editor area), extWeb:<view>:<control> inside web panels, extTree:<view>:<item>; overlays over the app (extensions docs topic overlays; extOverlay:<id>.close); API keys go in idle.secrets (ask() lets only the user type them); their OUTPUT channels: output.channel or extensions output), pet,
     git (commit with a message, branches, push…), python_env, keybindings, browser_manage, local_history, visualize,
     pdf, live_preview, live_share, remote.
+    C and C++ run offline too: clang 22 compiled for WebAssembly (downloaded the first time, ~100 MB; Settings › C/C++
+    has the flags, default -std=c++20 / -std=c17 -O1 -Wall). run_file on a .c / .cpp builds it with the other sources
+    of its folder that have no main() and every header, then runs it in the terminal (cin/scanf use the same prompt as
+    input(), fopen/ifstream see the folder, written files are saved). In the terminal (terminal_run): gcc / g++ /
+    clang / clang++ files… [-o name] keeps the program, ./name [args] runs it. clang's errors are file:line:col:
+    error: …; the first is marked in the editor. try/catch/throw don't compile yet (next build).
     Testing like VS Code: the tool tests (list, run with ids / path / failed: true, results) runs pytest inside the app
     (unittest classes too, also offline) and returns every failure with its line and traceback: write tests in
     test_*.py, run them, fix the code, run failed: true again. run with coverage: true also gives the coverage of the

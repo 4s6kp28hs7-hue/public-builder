@@ -138,7 +138,7 @@ final class AgentTools {
              schema: obj(["path": ["type": "string"], "old_text": ["type": "string"], "new_text": ["type": "string"]],
                          ["path", "old_text", "new_text"])),
         Spec(name: "delete_file", description: "Delete a file of the folder.", schema: obj(["path": ["type": "string"]], ["path"])),
-        Spec(name: "run_file", description: "Run a .py, .js or .sql file of the folder like the Run button, and get what it printed. Programs that wait for input() are stopped after 60 seconds.",
+        Spec(name: "run_file", description: "Run a .py, .js, .sql, .c or .cpp file of the folder like the Run button, and get what it printed (for C/C++: clang's errors and warnings first, then the program; the first time the compiler is downloaded, about 100 MB). Programs that wait for input() / cin are stopped after 60 seconds.",
              schema: obj(["path": ["type": "string"]], ["path"])),
         Spec(name: "run_python", description: "Run a piece of Python in a scratch kernel (variables are kept between calls). Returns the output, the value of the last line, and any matplotlib figures as images.",
              schema: obj(["code": ["type": "string"]], ["code"])),
@@ -308,7 +308,7 @@ final class AgentTools {
             guard let run = runFile else { return AgentResult(text: "Running isn't available.", isError: true) }
             let out: String = await withCheckedContinuation { c in run(path) { c.resume(returning: $0) } }
             let cut = out.count > 12_000 ? "… " + String(out.suffix(12_000)) : out
-            let failed = out.contains("Traceback") || out.contains("Error:")
+            let failed = out.contains("Traceback") || out.contains("Error:") || out.contains(": error: ") || out.contains("Runtime error:")
             return AgentResult(text: cut.isEmpty ? "(no output)" : cut, detail: failed ? "with errors" : "")
 
         case "run_python":

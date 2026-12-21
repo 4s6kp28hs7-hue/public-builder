@@ -779,6 +779,11 @@ struct ContentView: View {
                     .opacity(0.01)
                     .allowsHitTesting(false)
             }
+            // the C/C++ compiler (CRuntime.swift), created the first time it's needed
+            ClangHostView()
+                .frame(width: 1, height: 1)
+                .opacity(0.01)
+                .allowsHitTesting(false)
             // the engine of the extensions (one Web Worker per extension)
             EngineHostView()
                 .frame(width: 1, height: 1)
@@ -1563,6 +1568,7 @@ struct ContentView: View {
     
     // What VS Code types in the terminal for "Run Python File" (python + absolute path of the file)
     func runFile(_ n: String, echo: Bool = true) {
+        if CBuild.isSource(n) { runCProgram(n, echo: echo); return }
         revealTerminal()
         ws.flush()
         let lang = SyntaxLanguage.of(n)
@@ -1951,7 +1957,7 @@ struct ContentView: View {
         case "history":
             for (i, h) in ShellPromptRow.history.enumerated() { py.log(String(format: "%5d  ", i + 1) + h, .out) }
         case "help":
-            py.log("Commands: python3 [file.py], pip install <package>, ls, pwd, cat <file>, echo, clear, history, date, whoami, exit", .out)
+            py.log("Commands: python3 [file.py], pip install <package>, gcc / g++ / clang <files> [-o name], ./name, ls, pwd, cat <file>, echo, clear, history, date, whoami, exit", .out)
         case "python", "python3", "py", ContentView.pythonPath, "/usr/bin/python3":
             if let e = extra { shellPythonExtra(Array(parts.dropFirst()), e) } else { shellPython(Array(parts.dropFirst())) }
         case "pip", "pip3":
@@ -1961,6 +1967,10 @@ struct ContentView: View {
             } else {
                 py.log("Usage: pip install <package>", .out)
             }
+        case "gcc", "g++", "clang", "clang++", "cc", "c++":
+            shellCompile(cmd, Array(parts.dropFirst()), extra: extra)
+        case _ where cmd.hasPrefix("./"):
+            shellRunProgram(cmd, Array(parts.dropFirst()), extra: extra)
         case "exit":
             // like zsh: an extra terminal closes; terminal 1 hides the panel
             if let e = extra { terms.kill(e.id) } else { withAnimation(.easeInOut(duration: 0.15)) { showPanel = false } }

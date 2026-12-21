@@ -1116,7 +1116,7 @@ extension ContentView {
     // run_file of Claude: runs the file like the Run button and gives back what the terminal printed
     func runForChat(_ path: String, _ done: @escaping (String) -> Void) {
         guard ws.names.contains(path), Workspace.isRunnable(path) else {
-            done("Can't run \(path): only .py, .js and .sql files of the folder can be run.")
+            done("Can't run \(path): only .py, .js, .sql, .c and .cpp files of the folder can be run.")
             return
         }
         guard py.ready, !py.running, py.cellBusy == nil else {
