@@ -1986,7 +1986,6 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
       jsFrame = f;
       const w = f.contentWindow;
       const NL = String.fromCharCode(10);
-      const srcLines = code.split(NL);
       let finished = false;
       const timeouts = new Set();
       const intervals = new Set();
@@ -2019,7 +2018,7 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
       }
       function text(args) { return Array.prototype.map.call(args, function (a) { return inspect(a, 0, true); }).join(' '); }
       const entry = (mods && mods.entry) || (dir ? dir + '/' + name : name);
-      const modSrc = (mods && mods.modules) || {};
+      const modSrc = Object.assign({}, (mods && mods.modules) || {});
       const modMaps = (mods && mods.maps) || {};
       let folderFiles = null;
       function fileText(p) {
@@ -2048,7 +2047,6 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
           const file = fr.slice(0, c1);
           let ln = parseInt(fr.slice(c1 + 1, c2), 10) || 0;
           if (ln <= 0) continue;
-          if (file === name && !mods) return { file: entry, line: ln };
           let mf = (modCache[file] || file === entry) ? file : null;
           if (mf) {
             const k0 = modOrder.indexOf(mf);
@@ -2063,15 +2061,24 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
             return { file: mf, line: ln };
           }
         }
-        if (e && typeof e.line === 'number' && !mods) return { file: entry, line: e.line };
+        // a syntax error has no stack: its line (WebKit: e.line) tells the module, like the frames above
+        if (e && typeof e.line === 'number' && e.line > 0 && modOrder.length) {
+          const k = Math.min(modOrder.length - 1, Math.floor((e.line - 1) / MOD_STRIDE));
+          const f = modOrder[k];
+          let ln = e.line - k * MOD_STRIDE;
+          if (modMaps[f]) ln = modMaps[f][ln] || ln;
+          return { file: f, line: ln };
+        }
         return null;
       }
       function lineOf(e) { const f = frameOf(e); return f ? f.line : 0; }
       function fail(e) {
+        if (e && e.idleReported) return;
         const msg = (e && e.name && e.message !== undefined) ? e.name + ': ' + e.message : 'Uncaught ' + inspect(e, 0, false);
         const fr = frameOf(e);
         if (fr) {
           const t = fr.file === entry && !mods ? code : fileText(fr.file);
+          // the text shown is the one of the .ts (mods) or of the file
           const lines = (t || '').split(NL);
           if (fr.line <= lines.length) post('err', fr.file + ':' + fr.line + NL + lines[fr.line - 1] + NL);
           post('err', msg);
@@ -2116,12 +2123,46 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
         const k = modOrder.length;
         modOrder.push(p);
         w.__idleMod = null;
+        // a syntax error comes as an error event while the script is added: its line tells file and line
+        let syntax = null;
+        const onSyntax = function (ev) {
+          syntax = ev;
+          ev.stopImmediatePropagation();
+          ev.preventDefault();
+        };
+        w.addEventListener('error', onSyntax, true);
         const sc = w.document.createElement('script');
         sc.text = NL.repeat(k * MOD_STRIDE) + 'window.__idleMod = function (exports, require, module, __filename, __dirname) {' + src + NL + '};' + NL + '//# sourceURL=' + p;
-        w.document.head.appendChild(sc);
+        try { w.document.head.appendChild(sc); } catch (e) { if (!syntax) syntax = { error: e, message: String(e.message || e) }; }
+        w.removeEventListener('error', onSyntax, true);
         const fn = w.__idleMod;
         w.__idleMod = null;
-        if (typeof fn !== 'function') throw new w.SyntaxError('the code of ' + p + " couldn't be read");
+        if (typeof fn !== 'function') {
+          let er = syntax && syntax.error;
+          let ln = (syntax && syntax.lineno) || 0;
+          if (ln > k * MOD_STRIDE) ln -= k * MOD_STRIDE;
+          // WebKit hides the details of a script's syntax error ("Script error."): the Function constructor gives them
+          // (its line counts the 2 lines of the wrapper it adds, measured once)
+          if (!er || !er.name || ln <= 0) {
+            try { new w.Function('exports', 'require', 'module', '__filename', '__dirname', src); } catch (e2) {
+              er = e2;
+              if (typeof e2.line === 'number' && e2.line > 0) {
+                let off = 0;
+                try { new w.Function('a b'); } catch (e3) { off = (typeof e3.line === 'number' ? e3.line : 1) - 1; }
+                ln = e2.line - off;
+              }
+            }
+          }
+          let msg = (er && er.name) ? er.name + ': ' + er.message : String((syntax && syntax.message) || 'SyntaxError');
+          if (msg.indexOf('Uncaught ') === 0) msg = msg.slice(9);
+          if (ln > 0) {
+            const lines = (fileText(p) || src).split(NL);
+            post('err', p + ':' + ln + NL + (lines[ln - 1] || '') + NL);
+          }
+          post('err', msg);
+          if (ln > 0) post('errat', JSON.stringify([p, ln, msg]));
+          throw { idleReported: true };
+        }
         fn.call(module.exports, module.exports, makeRequire(p), module, p, dirOf(p));
         return module.exports;
       }
@@ -2176,8 +2217,9 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
       w.addEventListener('unhandledrejection', function (e) { fail(e.reason); });
       w.addEventListener('error', function (e) { if (e.error) fail(e.error); });
       try {
-        if (mods) loadModule(entry);
-        else (0, w.eval)(code + NL + '//# sourceURL=' + name);
+        // like node, the file is a CommonJS module too (exports, module, require: the output of tsc runs)
+        if (!mods) modSrc[entry] = code;
+        loadModule(entry);
       } catch (e) { fail(e); }
       // promises (then, await) run before the check
       realSet(check, 0);
