@@ -396,7 +396,8 @@ extension ContentView {
         CodingStats.shared.addRun()
         let runner: PythonRunner = extra.map { terms.runner(for: $0) } ?? py
         let code = ws.content(of: rel)
-        ws.loadTextFiles(forFile: rel) { files in runner.runScript(code, name: rel, language: .javascript, files: files) }
+        // a .js just written (by tsc, Python…) may not be in the editor's memory yet: the text read now wins
+        ws.loadTextFiles(forFile: rel) { files in runner.runScript(files[rel] ?? code, name: rel, language: .javascript, files: files) }
     }
 
     // tsc [files…] [--noEmit] · tsc --version · tsc --init

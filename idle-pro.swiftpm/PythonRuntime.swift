@@ -2029,6 +2029,8 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
         return folderFiles[p];
       }
       const modCache = {};
+      const modOrder = [];
+      const MOD_STRIDE = 10000;
       // where an error happened: the first frame of the stack in a file of the folder (TS: the line of the .ts)
       function frameOf(e) {
         const st = String((e && e.stack) || '').split(NL);
@@ -2047,10 +2049,18 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
           let ln = parseInt(fr.slice(c1 + 1, c2), 10) || 0;
           if (ln <= 0) continue;
           if (file === name && !mods) return { file: entry, line: ln };
-          if (modCache[file] || file === entry) {
-            const m = modMaps[file];
+          let mf = (modCache[file] || file === entry) ? file : null;
+          if (mf) {
+            const k0 = modOrder.indexOf(mf);
+            if (k0 > 0 && ln > k0 * MOD_STRIDE) ln -= k0 * MOD_STRIDE;
+          } else if (file === 'about:blank' && modOrder.length) {
+            const k = Math.floor((ln - 1) / MOD_STRIDE);
+            if (k < modOrder.length) { mf = modOrder[k]; ln -= k * MOD_STRIDE; }
+          }
+          if (mf) {
+            const m = modMaps[mf];
             if (m) ln = m[ln] || ln;
-            return { file: file, line: ln };
+            return { file: mf, line: ln };
           }
         }
         if (e && typeof e.line === 'number' && !mods) return { file: entry, line: e.line };
@@ -2084,7 +2094,10 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
         ['.js', '.mjs', '.cjs'].forEach(function (x) {
           if (base.endsWith(x)) tries.push(base.slice(0, -x.length) + x.replace('j', 't'));
         });
-        ['.ts', '.mts', '.cts', '.js', '.mjs', '.cjs', '.json', '/index.ts', '/index.js'].forEach(function (x) { tries.push(base + x); });
+        // from a .js file the .js next to a .ts wins (the output of tsc), from a .ts the .ts
+        const fromJS = /[.](m|c)?js$/.test(from);
+        (fromJS ? ['.js', '.mjs', '.cjs', '.json', '/index.js', '.ts', '.mts', '.cts', '/index.ts']
+                : ['.ts', '.mts', '.cts', '.js', '.mjs', '.cjs', '.json', '/index.ts', '/index.js']).forEach(function (x) { tries.push(base + x); });
         for (let k = 0; k < tries.length; k++) if (has(tries[k])) return tries[k];
         return null;
       }
@@ -2098,7 +2111,17 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
           src = fileText(p);
           if (/[.](m|c)?ts$/.test(p)) throw new w.Error("Cannot run " + p + " here: run a .ts file to compile its imports");
         }
-        const fn = (0, w.eval)('(function (exports, require, module, __filename, __dirname) {' + src + NL + '})' + NL + '//# sourceURL=' + p);
+        // a script element, not eval: in eval code WebKit's stack has no lines. It ignores the sourceURL (the frames
+        // say about:blank) but the lines are right: module k starts at line k * MOD_STRIDE + 1, so the line tells the file
+        const k = modOrder.length;
+        modOrder.push(p);
+        w.__idleMod = null;
+        const sc = w.document.createElement('script');
+        sc.text = NL.repeat(k * MOD_STRIDE) + 'window.__idleMod = function (exports, require, module, __filename, __dirname) {' + src + NL + '};' + NL + '//# sourceURL=' + p;
+        w.document.head.appendChild(sc);
+        const fn = w.__idleMod;
+        w.__idleMod = null;
+        if (typeof fn !== 'function') throw new w.SyntaxError('the code of ' + p + " couldn't be read");
         fn.call(module.exports, module.exports, makeRequire(p), module, p, dirOf(p));
         return module.exports;
       }
