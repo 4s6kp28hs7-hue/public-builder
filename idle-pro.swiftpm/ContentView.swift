@@ -1531,6 +1531,7 @@ struct ContentView: View {
     func runTitle(_ n: String?) -> String {
         guard let n = n else { return "Run File" }
         if Workspace.ext(n) == "ipynb" { return "Run All Cells" }
+        if TSHost.isTS(n) { return "Run TypeScript File" }
         let lang = SyntaxLanguage.of(n)
         if lang == .javascript { return "Run JavaScript File" }
         if lang == .sql { return "Run SQL File" }
@@ -1571,6 +1572,7 @@ struct ContentView: View {
     // What VS Code types in the terminal for "Run Python File" (python + absolute path of the file)
     func runFile(_ n: String, echo: Bool = true) {
         if CBuild.isSource(n) { runCProgram(n, echo: echo); return }
+        if TSHost.isTS(n) { runTSFile(n, echo: echo); return }
         revealTerminal()
         ws.flush()
         let lang = SyntaxLanguage.of(n)
@@ -1911,11 +1913,70 @@ struct ContentView: View {
     // s: an extra terminal (split terminal), with its own Python; nil = terminal 1
     func runShell(_ raw: String, in s: TerminalSession? = nil) {
         let extra = (s?.primary == false) ? s : nil
-        let py = ShellOut(py: self.py, extra: extra)
         let line = raw.trimmingCharacters(in: .whitespaces)
         if let e = extra { e.write(localTerminalPrompt + line, .cmd) } else { echoCommand(line) }
         guard !line.isEmpty else { return }
+        runShellChain(ContentView.shellChain(line), extra: extra)
+    }
+
+    // "a && b ; c" like zsh: after && the next command runs only if the one before worked (g++ … && ./name)
+    static func shellChain(_ line: String) -> [(cmd: String, onlyIfOK: Bool)] {
+        var out: [(cmd: String, onlyIfOK: Bool)] = []
+        var cur = ""
+        var quote: Character? = nil
+        var nextNeedsOK = false
+        let chars = Array(line)
+        var i = 0
+        func push(_ needs: Bool) {
+            let t = cur.trimmingCharacters(in: .whitespaces)
+            if !t.isEmpty { out.append((t, nextNeedsOK)) }
+            cur = ""
+            nextNeedsOK = needs
+        }
+        while i < chars.count {
+            let c = chars[i]
+            if let q = quote {
+                if c == q { quote = nil }
+                cur.append(c)
+            } else if c == "\"" || c == "'" {
+                quote = c
+                cur.append(c)
+            } else if c == "&", i + 1 < chars.count, chars[i + 1] == "&" {
+                push(true)
+                i += 1
+            } else if c == ";" {
+                push(false)
+            } else {
+                cur.append(c)
+            }
+            i += 1
+        }
+        push(false)
+        return out
+    }
+
+    func runShellChain(_ chain: [(cmd: String, onlyIfOK: Bool)], extra: TerminalSession?, lastOK: Bool = true) {
+        guard let first = chain.first else { return }
+        let rest = Array(chain.dropFirst())
+        if first.onlyIfOK && !lastOK {
+            // skipped: the ones after a ";" still run
+            if let k = rest.firstIndex(where: { !$0.onlyIfOK }) { runShellChain(Array(rest[k...]), extra: extra) }
+            return
+        }
+        runShellOne(first.cmd, extra: extra) { ok in
+            if !rest.isEmpty { self.runShellChain(rest, extra: extra, lastOK: ok) }
+        }
+    }
+
+    // one command of the line (already echoed); done(ok) when the next one of the chain can start
+    func runShellOne(_ line: String, extra: TerminalSession?, done: @escaping (Bool) -> Void) {
+        let py = ShellOut(py: self.py, extra: extra)
         let parts = line.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
+        guard !parts.isEmpty else { done(true); return }
+        // gcc / g++ call done themselves when clang has finished
+        let compiles = ["gcc", "g++", "clang", "clang++", "cc", "c++"].contains(parts[0])
+        var ok = true
+        defer { if !compiles { done(ok) } }
         let cmd = parts[0]
         switch cmd {
         case "clear", "cls":
@@ -1930,6 +1991,7 @@ struct ContentView: View {
             if dir == "." { dir = "" }
             guard dir.isEmpty || ws.folders.contains(dir) else {
                 py.log("ls: \(dir): No such file or directory", .out)
+                ok = false
                 break
             }
             let here = (ws.folders + ws.names + ws.documents).filter { Workspace.parent($0) == dir }
@@ -1950,6 +2012,7 @@ struct ContentView: View {
                     py.log(t.hasSuffix("\n") ? String(t.dropLast()) : t, .out)
                 } else {
                     py.log("cat: \(f): No such file or directory", .out)
+                    ok = false
                 }
             }
         case "whoami":
@@ -1959,7 +2022,7 @@ struct ContentView: View {
         case "history":
             for (i, h) in ShellPromptRow.history.enumerated() { py.log(String(format: "%5d  ", i + 1) + h, .out) }
         case "help":
-            py.log("Commands: python3 [file.py], pip install <package>, gcc / g++ / clang <files> [-o name], ./name, ls, pwd, cat <file>, echo, clear, history, date, whoami, exit", .out)
+            py.log("Commands: python3 [file.py], pip install <package>, gcc / g++ / clang <files> [-o name], ./name, node <file.js>, tsx / ts-node <file.ts>, tsc [files] [--noEmit | --init], a && b, ls, pwd, cat <file>, echo, clear, history, date, whoami, exit", .out)
         case "python", "python3", "py", ContentView.pythonPath, "/usr/bin/python3":
             if let e = extra { shellPythonExtra(Array(parts.dropFirst()), e) } else { shellPython(Array(parts.dropFirst())) }
         case "pip", "pip3":
@@ -1970,7 +2033,15 @@ struct ContentView: View {
                 py.log("Usage: pip install <package>", .out)
             }
         case "gcc", "g++", "clang", "clang++", "cc", "c++":
-            shellCompile(cmd, Array(parts.dropFirst()), extra: extra)
+            shellCompile(cmd, Array(parts.dropFirst()), extra: extra, done: done)
+        case "npx":
+            // npx tsc / npx tsx file.ts: the tools are in the app
+            if parts.count > 1 { runShellOne(parts.dropFirst().joined(separator: " "), extra: extra) { _ in } }
+            else { py.log("Usage: npx tsc | npx tsx file.ts", .out) }
+        case "tsc":
+            shellTSC(Array(parts.dropFirst()), extra: extra)
+        case "node", "tsx", "ts-node":
+            shellNode(cmd, Array(parts.dropFirst()), extra: extra)
         case _ where cmd.hasPrefix("./"):
             shellRunProgram(cmd, Array(parts.dropFirst()), extra: extra)
         case "exit":
@@ -1978,6 +2049,7 @@ struct ContentView: View {
             if let e = extra { terms.kill(e.id) } else { withAnimation(.easeInOut(duration: 0.15)) { showPanel = false } }
         default:
             py.log("zsh: command not found: \(cmd)", .out)
+            ok = false
         }
     }
     

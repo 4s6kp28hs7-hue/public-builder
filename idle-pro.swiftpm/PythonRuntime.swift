@@ -498,6 +498,16 @@ final class PyodideScheme: NSObject, WKURLSchemeHandler {
             return
         }
 
+        // TypeScript: the compiler in the app and the page code (TSRuntime.swift)
+        if path.hasPrefix("/ts/") {
+            if let (data, mime) = TSHost.file(String(path.dropFirst("/ts/".count))) {
+                respond(task, url, data, mime)
+            } else {
+                fail(task, URLError(.fileDoesNotExist))
+            }
+            return
+        }
+
         // Libraries installed from PyPI: served from the iPad only
         if path.hasPrefix("/pypi/") {
             let name = String(path.dropFirst("/pypi/".count))
@@ -1966,7 +1976,9 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
     }
     // --- JavaScript files (.js): run in a fresh frame each time, console.log in the terminal (like node)
     let jsFrame = null;
-    function runJS(code, files, dir, name) {
+    // mods (TypeScript, TSRuntime.swift): {modules: {path: js}, maps: {path: [ts line of each js line]}, entry: path}.
+    // require('./x') loads the other files of the folder (.ts compiled, .js, .json) like node's CommonJS.
+    function runJS(code, files, dir, name, mods) {
       if (jsFrame) { jsFrame.remove(); jsFrame = null; }
       const f = document.createElement('iframe');
       f.style.display = 'none';
@@ -2006,20 +2018,100 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
         return '{ ' + keys.map(function (k) { return k + ': ' + inspect(v[k], depth + 1, false); }).join(', ') + ' }';
       }
       function text(args) { return Array.prototype.map.call(args, function (a) { return inspect(a, 0, true); }).join(' '); }
-      function lineOf(e) {
-        if (e && typeof e.line === 'number') return e.line;
-        const st = String((e && e.stack) || '');
-        const i = st.indexOf(name + ':');
-        return i < 0 ? 0 : (parseInt(st.slice(i + name.length + 1), 10) || 0);
+      const entry = (mods && mods.entry) || (dir ? dir + '/' + name : name);
+      const modSrc = (mods && mods.modules) || {};
+      const modMaps = (mods && mods.maps) || {};
+      let folderFiles = null;
+      function fileText(p) {
+        if (folderFiles === null) {
+          try { folderFiles = (typeof files === 'string') ? JSON.parse(files) : (files || {}); } catch (e) { folderFiles = {}; }
+        }
+        return folderFiles[p];
       }
+      const modCache = {};
+      // where an error happened: the first frame of the stack in a file of the folder (TS: the line of the .ts)
+      function frameOf(e) {
+        const st = String((e && e.stack) || '').split(NL);
+        for (let k = 0; k < st.length; k++) {
+          // Safari: fn@file:line:col · Chrome: at fn (file:line:col)
+          let fr = st[k].trim();
+          const at = fr.lastIndexOf('@');
+          const par = fr.lastIndexOf('(');
+          if (at >= 0) fr = fr.slice(at + 1);
+          else if (par >= 0 && fr.endsWith(')')) fr = fr.slice(par + 1, -1);
+          else if (fr.startsWith('at ')) fr = fr.slice(3);
+          const c2 = fr.lastIndexOf(':');
+          const c1 = c2 > 0 ? fr.lastIndexOf(':', c2 - 1) : -1;
+          if (c1 <= 0) continue;
+          const file = fr.slice(0, c1);
+          let ln = parseInt(fr.slice(c1 + 1, c2), 10) || 0;
+          if (ln <= 0) continue;
+          if (file === name && !mods) return { file: entry, line: ln };
+          if (modCache[file] || file === entry) {
+            const m = modMaps[file];
+            if (m) ln = m[ln] || ln;
+            return { file: file, line: ln };
+          }
+        }
+        if (e && typeof e.line === 'number' && !mods) return { file: entry, line: e.line };
+        return null;
+      }
+      function lineOf(e) { const f = frameOf(e); return f ? f.line : 0; }
       function fail(e) {
         const msg = (e && e.name && e.message !== undefined) ? e.name + ': ' + e.message : 'Uncaught ' + inspect(e, 0, false);
-        const ln = lineOf(e);
-        if (ln > 0 && ln <= srcLines.length) {
-          post('err', name + ':' + ln + NL + srcLines[ln - 1] + NL);
+        const fr = frameOf(e);
+        if (fr) {
+          const t = fr.file === entry && !mods ? code : fileText(fr.file);
+          const lines = (t || '').split(NL);
+          if (fr.line <= lines.length) post('err', fr.file + ':' + fr.line + NL + lines[fr.line - 1] + NL);
+          post('err', msg);
+          post('errat', JSON.stringify([fr.file, fr.line, msg]));
+        } else {
+          post('err', msg);
         }
-        post('err', msg);
-        if (ln > 0) post('errline', JSON.stringify([ln, msg]));
+      }
+      function normPath(base, rel) {
+        const parts = base ? base.split('/') : [];
+        rel.split('/').forEach(function (x) { if (x === '..') parts.pop(); else if (x !== '.' && x !== '') parts.push(x); });
+        return parts.join('/');
+      }
+      function dirOf(p) { const i = p.lastIndexOf('/'); return i < 0 ? '' : p.slice(0, i); }
+      function has(p) { return modSrc[p] !== undefined || fileText(p) !== undefined; }
+      function findModule(from, id) {
+        const base = id.startsWith('/') ? normPath('', id) : normPath(dirOf(from), id);
+        const tries = [base];
+        // "./util.js" written in TypeScript means util.ts
+        ['.js', '.mjs', '.cjs'].forEach(function (x) {
+          if (base.endsWith(x)) tries.push(base.slice(0, -x.length) + x.replace('j', 't'));
+        });
+        ['.ts', '.mts', '.cts', '.js', '.mjs', '.cjs', '.json', '/index.ts', '/index.js'].forEach(function (x) { tries.push(base + x); });
+        for (let k = 0; k < tries.length; k++) if (has(tries[k])) return tries[k];
+        return null;
+      }
+      function loadModule(p) {
+        if (modCache[p]) return modCache[p].exports;
+        const module = { exports: {} };
+        modCache[p] = module;
+        if (p.endsWith('.json')) { module.exports = JSON.parse(fileText(p)); return module.exports; }
+        let src = modSrc[p];
+        if (src === undefined) {
+          src = fileText(p);
+          if (/[.](m|c)?ts$/.test(p)) throw new w.Error("Cannot run " + p + " here: run a .ts file to compile its imports");
+        }
+        const fn = (0, w.eval)('(function (exports, require, module, __filename, __dirname) {' + src + NL + '})' + NL + '//# sourceURL=' + p);
+        fn.call(module.exports, module.exports, makeRequire(p), module, p, dirOf(p));
+        return module.exports;
+      }
+      function makeRequire(from) {
+        return function (id) {
+          id = String(id);
+          if (id.startsWith('.') || id.startsWith('/')) {
+            const p = findModule(from, id);
+            if (p) return loadModule(p);
+            throw new w.Error("Cannot find module '" + id + "' from " + from);
+          }
+          throw new w.Error("Cannot find module '" + id + "': this is JavaScript without Node.js, only the language, the browser APIs and the files of the folder");
+        };
       }
       function check() {
         if (!finished && timeouts.size === 0 && intervals.size === 0) {
@@ -2054,16 +2146,15 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
       w.console.log = out; w.console.info = out; w.console.debug = out; w.console.table = out;
       w.console.warn = err; w.console.error = err;
       w.alert = function (m) { post('out', String(m)); };
-      w.require = function (m) {
-        throw new w.Error("Cannot find module '" + m + "': this is JavaScript without Node.js, only the language and the browser APIs");
-      };
+      w.require = makeRequire(entry);
       w.process = { argv: ['node', name], env: {}, platform: 'ios',
                     stdout: { write: function (s) { post('out', String(s)); return true; } },
                     exit: function () { throw new w.Error('process.exit() is not available here'); } };
       w.addEventListener('unhandledrejection', function (e) { fail(e.reason); });
       w.addEventListener('error', function (e) { if (e.error) fail(e.error); });
       try {
-        (0, w.eval)(code + NL + '//# sourceURL=' + name);
+        if (mods) loadModule(entry);
+        else (0, w.eval)(code + NL + '//# sourceURL=' + name);
       } catch (e) { fail(e); }
       // promises (then, await) run before the check
       realSet(check, 0);
@@ -2356,6 +2447,54 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
         webView.evaluateJavaScript("(function(a){ \(fn)(a[0], a[1], a[2], \(nameJSON)); })(\(json))", completionHandler: nil)
     }
     
+    // TypeScript (TSRuntime.swift): types checked like tsc, then the JS runs like a .js file. The page code
+    // (pyapp://localhost/ts/host.js) and the compiler are loaded the first time.
+    func runTS(name: String, files: [String: String]) {
+        guard let nd = try? JSONSerialization.data(withJSONObject: [name, Workspace.displayName(name)], options: [.withoutEscapingSlashes]),
+              let n = String(data: nd, encoding: .utf8) else { return }
+        startTS(name, files: files, call: "const n = \(n); runTS(a[1], a[2], n[0], n[1]);")
+    }
+
+    // tsc in the terminal: entries = the .ts given (none = every .ts of the folder)
+    func runTSC(entries: [String], noEmit: Bool, files: [String: String]) {
+        guard let d = try? JSONSerialization.data(withJSONObject: entries, options: [.withoutEscapingSlashes]),
+              let e = String(data: d, encoding: .utf8) else { return }
+        startTS("tsc", files: files, call: "runTSC(a[1], \(e), \(noEmit ? "true" : "false"));")
+    }
+
+    private func startTS(_ name: String, files: [String: String], call body: String) {
+        guard !running else { return }
+        guard ready else {
+            if !loadFailed {
+                queueUntilReady(name) { [weak self] in self?.startTS(name, files: files, call: body) }
+            }
+            return
+        }
+        if installing {
+            log("A library is being installed: wait until it finishes, then run again.", .info, output: true)
+            return
+        }
+        runName = name
+        clearError()
+        guard let json = payload("", name, files) else { return }
+        replActive = false
+        replMore = false
+        running = true
+        runStarted = Date()
+        let js = """
+        (function (a) {
+          const go = function () { \(body) };
+          if (window.runTS) { go(); return; }
+          const s = document.createElement('script');
+          s.src = 'pyapp://localhost/ts/host.js';
+          s.onload = go;
+          s.onerror = function () { post('err', "TypeScript: the compiler couldn't be loaded"); post('done', ''); };
+          document.head.appendChild(s);
+        })(\(json));
+        """
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
     // A C/C++ program compiled by clang (CRuntime.swift): it runs in this page with WASI, like a Python program
     // (terminal, input, the folder's files). args: argv[1...]
     func runWasm(_ wasm: Data, name: String, args: [String] = [], files: [String: String] = [:]) {
@@ -2715,6 +2854,14 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
             } else {
                 NotificationCenter.default.post(name: .programFinished, object: nil, userInfo: [
                     "file": runName ?? "", "success": true, "error": "", "line": 0])
+            }
+        case "errat":
+            // the file and line of a JavaScript / TypeScript error: [file, line, message]
+            if let a = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [Any], a.count == 3,
+               let file = a[0] as? String, let line = a[1] as? Int, line > 0 {
+                errorLine = line
+                errorFile = file
+                errorMessage = a[2] as? String ?? "Error"
             }
         case "errline":
             // the line of an error of JavaScript or SQL: [line, message]

@@ -46,6 +46,8 @@ enum CBuild {
 
     // Programs compiled in the terminal (g++ … -o name): ./name runs them. Kept in memory only.
     static var programs: [String: (wasm: Data, source: String)] = [:]
+    // gcc / g++ typed in the terminal still compiling (terminal_run waits for them)
+    @MainActor static var shellBusy = 0
     // the last builds, so Run again without changes doesn't compile again
     private static var cache: [String: Data] = [:]
     private static var cacheOrder: [String] = []
@@ -630,11 +632,13 @@ extension ContentView {
     }
 
     // gcc / g++ / clang / clang++ / cc / c++ in the terminal: compiles; the program stays in memory as a.out or -o name
-    func shellCompile(_ cmd: String, _ args: [String], extra: TerminalSession?) {
+    // done(true) when the program was built (the next command of "g++ … && ./name" runs only then)
+    func shellCompile(_ cmd: String, _ args: [String], extra: TerminalSession?, done: @escaping (Bool) -> Void = { _ in }) {
         let out = ShellOut(py: py, extra: extra)
         if args.contains("--version") || args.contains("-v") && args.count == 1 {
             out.log("clang version \(ClangHost.version.split(separator: "-").first ?? "22") (YoWASP, WebAssembly)", .out)
             out.log("Target: wasm32-unknown-wasip1 · runs inside Idle Pro, offline after the first download", .out)
+            done(true)
             return
         }
         var sources: [String] = []
@@ -650,6 +654,7 @@ extension ContentView {
             while rel.hasPrefix("./") { rel = String(rel.dropFirst(2)) }
             guard ws.names.contains(rel) else {
                 out.log("\(cmd): error: no such file or directory: '\(a)'", .err)
+                done(false)
                 return
             }
             if CBuild.isSource(rel) { sources.append(rel) }
@@ -657,22 +662,30 @@ extension ContentView {
         }
         guard !sources.isEmpty else {
             out.log("\(cmd): error: no input files", .err)
+            done(false)
             return
         }
         if flags.contains("-c") || flags.contains("-S") || flags.contains("-E") {
             out.log("\(cmd): only whole programs can be built here (without -c / -S / -E).", .err)
+            done(false)
             return
         }
         while output.hasPrefix("./") { output = String(output.dropFirst(2)) }
         let cpp = cmd.contains("++") || sources.contains(where: CBuild.isCpp)
         ws.flush()
+        CBuild.shellBusy += 1
         ws.loadTextFiles(forFile: sources[0]) { files in
             Task { @MainActor in
                 let r = await CBuild.build(sources: sources, files: files, cpp: cpp, flags: flags) { t, k in out.log(t, k) }
+                CBuild.shellBusy = max(0, CBuild.shellBusy - 1)
                 if let w = r.wasm {
                     CBuild.programs[output] = (w, sources[0])
-                } else if let e = r.firstError {
-                    (extra.map { self.terms.runner(for: $0) } ?? self.py).compileFailed(file: e.file, line: e.line, message: e.message)
+                    done(true)
+                } else {
+                    if let e = r.firstError {
+                        (extra.map { self.terms.runner(for: $0) } ?? self.py).compileFailed(file: e.file, line: e.line, message: e.message)
+                    }
+                    done(false)
                 }
             }
         }

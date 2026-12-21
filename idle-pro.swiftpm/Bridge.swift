@@ -92,7 +92,14 @@ final class BridgeClient: ObservableObject {
     input(), fopen/ifstream see the folder, written files are saved). In the terminal (terminal_run): gcc / g++ /
     clang / clang++ files… [-o name] keeps the program, ./name [args] runs it. clang's errors are file:line:col:
     error: …; the first is marked in the editor. C++ exceptions work (try/catch/throw; an uncaught one prints
-    "terminate called after throwing…" and exits with 134).
+    "terminate called after throwing…" and exits with 134). The terminal understands a && b and a ; b.
+    TypeScript runs offline too (the official compiler 6.0.3, in the app): run_file on a .ts / .mts / .cts first checks
+    the types like tsc (strict, the folder's tsconfig.json if there is one) and prints errors as file:line:col - error
+    TSxxxx with the line and ~~~; with errors the program doesn't run (fix them). Then the JS runs like a .js file
+    (console.log in the terminal, browser APIs, no Node.js modules): import / export and require('./x') between the
+    .ts, .js and .json files of the folder work, runtime errors point at the line of the .ts. In the terminal: tsc
+    (every .ts, writes the .js next to them or in outDir), tsc file.ts, tsc --noEmit (only check), tsc --init,
+    tsx / ts-node / node file.ts (npx in front is fine), node file.js.
     Testing like VS Code: the tool tests (list, run with ids / path / failed: true, results) runs pytest inside the app
     (unittest classes too, also offline) and returns every failure with its line and traceback: write tests in
     test_*.py, run them, fix the code, run failed: true again. run with coverage: true also gives the coverage of the
