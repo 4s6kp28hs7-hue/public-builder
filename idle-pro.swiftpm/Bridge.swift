@@ -91,7 +91,8 @@ final class BridgeClient: ObservableObject {
     of its folder that have no main() and every header, then runs it in the terminal (cin/scanf use the same prompt as
     input(), fopen/ifstream see the folder, written files are saved). In the terminal (terminal_run): gcc / g++ /
     clang / clang++ files… [-o name] keeps the program, ./name [args] runs it. clang's errors are file:line:col:
-    error: …; the first is marked in the editor. try/catch/throw don't compile yet (next build).
+    error: …; the first is marked in the editor. C++ exceptions work (try/catch/throw; an uncaught one prints
+    "terminate called after throwing…" and exits with 134).
     Testing like VS Code: the tool tests (list, run with ids / path / failed: true, results) runs pytest inside the app
     (unittest classes too, also offline) and returns every failure with its line and traceback: write tests in
     test_*.py, run them, fix the code, run failed: true again. run with coverage: true also gives the coverage of the

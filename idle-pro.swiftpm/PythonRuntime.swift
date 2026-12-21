@@ -1594,7 +1594,9 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
           const dv = function () { return new DataView(mem.buffer); };
           const u8 = function () { return new Uint8Array(mem.buffer); };
           const str = function (p, l) { return new TextDecoder().decode(u8().slice(p, p + l)); };
+          let uncaught = false;
           const emit = function (fd, text) {
+            if (fd === 2 && text.indexOf('terminate called after throwing') >= 0) uncaught = true;
             pend[fd] += text;
             let i;
             while ((i = pend[fd].indexOf(NL)) >= 0) {
@@ -1946,9 +1948,10 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
             if (e && e.idleExit !== undefined) { code = e.idleExit; } else { flushOut(); throw e; }
           }
           flushOut();
-          if (code !== 0) post('info', 'The program exited with code ' + code);
+          if (code === 134 && uncaught) post('info', 'The program stopped: an exception was thrown and no catch handled it (exit code 134)');
+          else if (code !== 0) post('info', 'The program exited with code ' + code);
         } catch (e) {
-          const m = String((e && e.message) || e);
+          const m = String((e && e.message) || e).replace(/ [(]evaluating '[^']*'[)]/, '');
           let why = '';
           if (m.indexOf('nreachable') >= 0) why = ' (abort() was called, an assert failed or an exception was not caught)';
           else if (m.indexOf('ut of bounds') >= 0) why = ' (a pointer or an index outside the memory of the program)';

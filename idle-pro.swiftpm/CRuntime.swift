@@ -13,8 +13,8 @@ import Combine
 // saved in the folder), Stop like for Python.
 // Run (▶) on .c / .cpp / .cc / .cxx: the file + the other sources of its folder that have no main() + every header
 // of the folder; flags of Settings › C/C++ (cpp.cFlags / cpp.cppFlags). Terminal: gcc / g++ / clang / clang++ / cc /
-// c++ [-o name] files… → keeps the program; ./name runs it. Exceptions (try/throw) need the next build: for now
-// -fno-exceptions.
+// c++ [-o name] files… → keeps the program; ./name runs it. C++ exceptions (try / catch / throw, build B): libc++ of
+// wasi-sdk 34 with exceptions, in the app (Assets › ClangEH, ~5 MB); -fno-exceptions turns them off.
 
 enum CBuild {
     static let cExts: Set<String> = ["c"]
@@ -27,6 +27,9 @@ enum CBuild {
 
     static let defaultCFlags = "-std=c17 -O1 -Wall"
     static let defaultCppFlags = "-std=c++20 -O1 -Wall"
+    static let ehCompileFlags = ["-fwasm-exceptions", "-mllvm", "-wasm-use-legacy-eh=false", "-nostdinc++",
+                                 "-isystem", "__idle_eh/site"]
+    static let ehLinkFlags = ["-L__idle_eh/lib", "-lunwind", "__idle_eh/lib/idle_catch.o", "-Wl,--wrap=__main_void"]
 
     static var cFlags: String {
         get { UserDefaults.standard.string(forKey: "cpp.cFlags") ?? defaultCFlags }
@@ -129,23 +132,24 @@ enum CBuild {
     static func build(sources: [String], files: [String: String], cpp: Bool, flags: [String],
                       log: @escaping (String, OutLine.Kind) -> Void) async -> (wasm: Data?, firstError: Diagnostic?) {
         var args: [String] = [cpp ? "clang++" : "clang"] + flags
-        // try / catch / throw arrive in the next build (libc++ of WASI without exceptions)
-        if cpp && !args.contains("-fexceptions") && !args.contains("-fno-exceptions") { args.append("-fno-exceptions") }
-        args += sources + ["-o", "__idle_program.wasm"]
+        // C++: try / catch / throw with WebAssembly exceptions (exnref) and the libc++ of wasi-sdk 34 built with
+        // exceptions (headers + libraries in Assets › ClangEH, given to clang as the folder __idle_eh).
+        // An exception that leaves main() prints "terminate called after throwing…" like g++ (idle_catch.o).
+        let eh = cpp && !flags.contains("-fno-exceptions")
+        if eh { args += ehCompileFlags }
+        args += sources
+        if eh { args += ehLinkFlags }
+        args += ["-o", "__idle_program.wasm"]
         let t = tree(files, sources: sources)
         let key = cacheKey(args: args, sources: sources, files: files)
         if let hit = cache[key] { return (hit, nil) }
-        let r = await ClangHost.shared.compile(args: args, tree: t, output: "__idle_program.wasm", log: log)
+        let r = await ClangHost.shared.compile(args: args, tree: t, output: "__idle_program.wasm", eh: eh, log: log)
         let diags = diagnostics(r.diagnostics)
         // clang's own text, like a real terminal (errors red, warnings normal)
         for l in r.diagnostics.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) where !l.isEmpty {
             let isErr = l.contains(": error: ") || l.contains(": fatal error: ") || l.hasPrefix("wasm-ld: error")
                 || l.hasPrefix("clang++: error") || l.hasPrefix("clang: error")
             log(l, isErr ? .err : .out)
-        }
-        if r.diagnostics.contains("cannot use 'try' with exceptions disabled")
-            || r.diagnostics.contains("cannot use 'throw' with exceptions disabled") {
-            log("try / catch / throw aren't available yet in Idle Pro's C++ (they arrive with the next build).", .info)
         }
         guard let w = r.wasm else {
             return (nil, diags.first { $0.severity == "error" || $0.severity == "fatal error" })
@@ -344,7 +348,7 @@ final class ClangHost: NSObject, ObservableObject, WKScriptMessageHandler, WKNav
         let diagnostics: String
     }
 
-    func compile(args: [String], tree: [String: Any], output: String,
+    func compile(args: [String], tree: [String: Any], output: String, eh: Bool = false,
                  log: @escaping (String, OutLine.Kind) -> Void) async -> Output {
         guard state == .idle else { return Output(wasm: nil, diagnostics: "clang: error: the compiler is busy with another file") }
         guard await download(log: log) else { return Output(wasm: nil, diagnostics: "") }
@@ -355,7 +359,7 @@ final class ClangHost: NSObject, ObservableObject, WKScriptMessageHandler, WKNav
         }
         let id = nextID
         nextID += 1
-        let req: [String: Any] = ["args": args, "files": tree, "output": output]
+        let req: [String: Any] = ["args": args, "files": tree, "output": output, "eh": eh]
         guard let d = try? JSONSerialization.data(withJSONObject: req, options: [.withoutEscapingSlashes]),
               let json = String(data: d, encoding: .utf8) else {
             return Output(wasm: nil, diagnostics: "clang: error: the files couldn't be passed to the compiler")
@@ -393,12 +397,42 @@ final class ClangHost: NSObject, ObservableObject, WKScriptMessageHandler, WKNav
       for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
       return btoa(s);
     }
+    // the C++ library with exceptions: a .tar.gz of the app, unpacked once into a tree for runClang
+    let ehTree = null;
+    async function loadEH() {
+      if (ehTree) return ehTree;
+      const res = await fetch('./clang-eh.tar.gz');
+      if (!res.ok) throw new Error('the C++ library with exceptions is missing');
+      const tar = new Uint8Array(await new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+      const dec = new TextDecoder();
+      const field = function (o, n) { let e = o; while (e < o + n && tar[e] !== 0) e++; return dec.decode(tar.subarray(o, e)); };
+      const root = {};
+      let p = 0;
+      while (p + 512 <= tar.length && tar[p] !== 0) {
+        let name = field(p, 100);
+        const prefix = field(p + 345, 155);
+        if (prefix) name = prefix + '/' + name;
+        const size = parseInt(field(p + 124, 12).trim() || '0', 8);
+        const type = String.fromCharCode(tar[p + 156] || 48);
+        p += 512;
+        if (type === '0') {
+          const parts = name.split('/');
+          let d = root;
+          for (let i = 0; i < parts.length - 1; i++) { if (!d[parts[i]]) d[parts[i]] = {}; d = d[parts[i]]; }
+          d[parts[parts.length - 1]] = tar.slice(p, p + size);
+        }
+        p += Math.ceil(size / 512) * 512;
+      }
+      ehTree = root['__idle_eh'];
+      return ehTree;
+    }
     window.compile = async function (id, req) {
       let diag = '';
       const dec = new TextDecoder();
       const sink = (b) => { if (b) diag += dec.decode(b, { stream: true }); };
       try {
         if (!mod) mod = await import('./bundle.js');
+        if (req.eh) req.files['__idle_eh'] = await loadEH();
         const out = await mod.runClang(req.args, req.files, { stdout: sink, stderr: sink });
         const w = out && out[req.output];
         if (!(w instanceof Uint8Array)) { post({ id, ok: false, diag: diag || 'clang: error: no program was made' }); return; }
@@ -440,6 +474,20 @@ final class ClangScheme: NSObject, WKURLSchemeHandler {
             let d = Data(ClangHost.page.utf8)
             task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
                                             headerFields: ["Content-Type": "text/html; charset=utf-8"])!)
+            task.didReceive(d)
+            task.didFinish()
+            return
+        }
+        if path == "clang-eh.tar.gz" {
+            // the C++ library with exceptions is in the app (Assets › ClangEH)
+            guard let d = NSDataAsset(name: "ClangEH")?.data else {
+                task.didReceive(HTTPURLResponse(url: url, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: [:])!)
+                task.didFinish()
+                return
+            }
+            task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+                                            headerFields: ["Content-Type": "application/octet-stream",
+                                                           "Content-Length": String(d.count)])!)
             task.didReceive(d)
             task.didFinish()
             return
@@ -558,16 +606,18 @@ extension ContentView {
         let flags = CBuild.split(cpp ? CBuild.cppFlags : CBuild.cFlags)
         let base = Workspace.displayName(n).components(separatedBy: ".").first ?? "program"
         let out = ShellOut(py: py, extra: extra)
-        if echo {
-            let cmd = (cpp ? "g++ " : "gcc ") + (flags + [n, "-o", base]).joined(separator: " ") + " && ./" + base
-            if let e = extra { e.write(localTerminalPrompt + cmd, .cmd) } else { echoCommand(cmd) }
-        }
         if extra == nil { terminalTitle = base } else { extra?.runTitle = base }
         CodingStats.shared.addRun()
         let runner: PythonRunner = extra.map { terms.runner(for: $0) } ?? py
         ws.loadTextFiles(forFile: n) { files in
             Task { @MainActor in
                 let sources = CBuild.sources(for: n, files: files)
+                if echo {
+                    // every source that is linked (the file + the others of its folder without main)
+                    let cmd = (cpp ? "g++ " : "gcc ") + (flags + sources + ["-o", base]).joined(separator: " ")
+                        + " && ./" + base
+                    if let e = extra { e.write(localTerminalPrompt + cmd, .cmd) } else { echoCommand(cmd) }
+                }
                 let r = await CBuild.build(sources: sources, files: files, cpp: cpp, flags: flags) { t, k in out.log(t, k) }
                 guard let wasm = r.wasm else {
                     runner.compileFailed(file: r.firstError?.file ?? n, line: r.firstError?.line ?? 0,

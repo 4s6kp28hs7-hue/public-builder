@@ -1535,6 +1535,8 @@ struct ContentView: View {
         if lang == .javascript { return "Run JavaScript File" }
         if lang == .sql { return "Run SQL File" }
         if lang == .python { return "Run Python File" }
+        if CBuild.isC(n) { return "Run C File" }
+        if CBuild.isCpp(n) { return "Run C++ File" }
         return remote.isConnected ? "Run Code" : "Run Python File"
     }
 
