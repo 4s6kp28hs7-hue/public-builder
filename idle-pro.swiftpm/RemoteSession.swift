@@ -1094,12 +1094,12 @@ final class RemoteSession: ObservableObject {
     // MARK: Run the open file on the remote computer
 
     // code-runner.executorMap of settings.json: extension or language → command
-    static var executorMap: [String: String] {
+    nonisolated static var executorMap: [String: String] {
         get { UserDefaults.standard.dictionary(forKey: "remote.executorMap") as? [String: String] ?? [:] }
         set { UserDefaults.standard.set(newValue, forKey: "remote.executorMap") }
     }
 
-    static func canRun(_ file: String) -> Bool {
+    nonisolated static func canRun(_ file: String) -> Bool {
         RemoteTools.canRun(file, language: SyntaxLanguage.of(file).rawValue, custom: executorMap)
     }
 

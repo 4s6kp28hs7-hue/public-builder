@@ -419,7 +419,7 @@ struct ExtraRunnerPane: View {
 struct TerminalPanelActions: View {
     @ObservedObject var terms: TerminalManager
     @ObservedObject var py: PythonRunner
-    @ObservedObject private var remote = RemoteSession.shared
+    @ObservedObject var remote = RemoteSession.shared
     let primaryTitle: String
     let onNew: () -> Void
     let onSplit: () -> Void
