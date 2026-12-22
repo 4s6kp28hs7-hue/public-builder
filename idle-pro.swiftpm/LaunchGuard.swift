@@ -27,7 +27,8 @@ enum LaunchGuard {
     private static var pendingURL: URL { caches.appendingPathComponent("launch-pending") }
 
     // true = the last launch didn't finish: the extras stay off this time
-    static let safe: Bool = FileManager.default.fileExists(atPath: pendingURL.path)
+    // (a mark left by another build says nothing about this one)
+    static let safe: Bool = (try? String(contentsOf: pendingURL, encoding: .utf8)) == AppInfo.build
 
     // the steps of the last launch, the newest last
     static let lastTrail: [String] = {
@@ -40,13 +41,46 @@ enum LaunchGuard {
     static func begin() {
         _ = safe
         _ = lastTrail
-        FileManager.default.createFile(atPath: pendingURL.path, contents: Data())
+        // iOS can prepare the app before it is opened, and close it again: that isn't a launch
+        if ProcessInfo.processInfo.environment["ActivePrewarm"] != "1" { arm() }
+        watchLeaving()
         try? "".write(to: trailURL, atomically: false, encoding: .utf8)
         let before = Perf.processStart.map { Date().timeIntervalSince($0) } ?? 0
         mark(String(format: "starting (%.2f s after the tap on the icon)", before))
         installCrashCatcher()
         startHangWatch()
         if LaunchOptions.current.watchdogs { startLoopWatch() }
+    }
+
+    // The mark "this launch isn't over"
+    private static func arm() {
+        try? AppInfo.build.write(to: pendingURL, atomically: false, encoding: .utf8)
+    }
+
+    // Closing Idle Pro in its first seconds isn't a failed launch: when the user leaves, the main
+    // thread is answering (a frozen app never gets here), so the mark is taken away; coming back
+    // before the launch is over puts it back. A crash puts it back too (see crash), and a window that
+    // is redrawn without end keeps it.
+    private static var away = false
+    private static var looping = false
+
+    private static func watchLeaving() {
+        let center = NotificationCenter.default
+        center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: nil) { _ in
+            lock.lock()
+            away = true
+            let clear = !done && !looping
+            lock.unlock()
+            if clear { try? FileManager.default.removeItem(at: pendingURL) }
+        }
+        center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil) { _ in
+            lock.lock()
+            away = false
+            lastPong = CFAbsoluteTimeGetCurrent()
+            let again = !done
+            lock.unlock()
+            if again { arm() }
+        }
     }
 
     // A frozen launch: if the main thread doesn't answer for 4 seconds, it is interrupted for a
@@ -66,6 +100,8 @@ enum LaunchGuard {
                 usleep(500_000)
                 lock.lock()
                 let isDone = done
+                // in the background iOS stops the whole app: that time isn't a freeze
+                if away { lastPong = CFAbsoluteTimeGetCurrent() }
                 let pong = lastPong
                 lock.unlock()
                 if isDone { return }
@@ -127,6 +163,7 @@ enum LaunchGuard {
                 if total > 400 && !reported {
                     reported = true
                     lock.lock()
+                    looping = true
                     trail.append("ENDLESS REDRAWS (\(total) steps) — drawn the most: \(top)")
                     if !stores.isEmpty { trail.append("stores that changed the most: \(stores)") }
                     let text = trail.joined(separator: "\n")
@@ -161,6 +198,7 @@ enum LaunchGuard {
 
     // A crash: why, and the functions it was in (written at once, read by the next launch)
     static func crash(_ text: String) {
+        if !done { arm() }
         let all = (trail + ["CRASH: " + text]).joined(separator: "\n")
         try? all.write(to: trailURL, atomically: false, encoding: .utf8)
     }
