@@ -389,11 +389,9 @@ extension ContentView {
         })
         m.append(.item("Text File") { focusGroup(i); w.newUntitled("txt", in: folder) })
         m.append(.separator)
-        m.append(.item("Chat with \(chat.provider.name)") {
+        m.append(.item("AI Chat") {
             chat.newChat()
-            chat.showConnector = false
-            chat.settingsOpen = !chat.hasKey
-            if !showChat { toggleChat() }
+            openChat()
         })
         m.append(.item("Browser Tab") {
             focusGroup(i)
@@ -412,8 +410,8 @@ extension ContentView {
                 runAction
             }
             if focused && activeSpecial == nil, let n = ws.activeName, isWebFile(n) {
-                ActionButton(icon: .openPreview, help: "Show Preview (⇧⌘V)", active: showPreview, agentID: "editor.preview") {
-                    if showPreview { closeLivePreview() } else { showLivePreview() }
+                ActionButton(icon: .openPreview, help: "Show Preview (⇧⌘V)", active: previewVisible, agentID: "editor.preview") {
+                    toggleLivePreview()
                 }
                 .keyboardShortcut("v", modifiers: [.command, .shift])
             }
@@ -557,7 +555,7 @@ extension ContentView {
             case .browser:
                 BrowserView(store: BrowserStore.shared, onAddToChat: { text in
                     chat.attach("Browser page", text)
-                    if !showChat { toggleChat() }
+                    openChat()
                 })
             case .ext(let id):
                 AnyView(extEditorView(id))
@@ -1033,22 +1031,47 @@ extension ContentView {
                       role: "problem") { goTo(line: d.line, in: file) }
     }
 
-    // MARK: Secondary side bar: Chat, local AI or Live Preview (PDFs open in their own tab)
+    // MARK: Secondary side bar: the chats with the AIs, and the Live Preview while it's open (two tabs)
 
-    // the secondary side bar is open
-    var secondaryOpen: Bool { showChat || showLocalAI || showPreview }
+    var secondaryOpen: Bool { showChat || showPreview }
+    var previewVisible: Bool { showPreview && (sideTab == .preview || !showChat) }
+    var chatVisible: Bool { showChat && !previewVisible }
 
     @ViewBuilder var secondarySideBar: some View {
-        if showLocalAI {
-            LocalAIPanel(store: localAI) { toggleLocalAI() }
-                .overlay(alignment: .leading) { if !VS.modern { VS.border.frame(width: 1) } }
-        } else if showChat {
-            ChatPanel(store: chat, ws: ws) { toggleChat() }
-                .overlay(alignment: .leading) { if !VS.modern { VS.border.frame(width: 1) } }
-        } else if showPreview {
-            LivePreviewPanel(onClose: { closeLivePreview() })
-                .overlay(alignment: .leading) { if !VS.modern { VS.border.frame(width: 1) } }
+        VStack(spacing: 0) {
+            if showPreview { sideTabs }
+            if previewVisible {
+                LivePreviewPanel(onClose: { closeLivePreview() })
+            } else {
+                ChatPanel(store: chat, ws: ws) { toggleChat() }
+            }
         }
+        .background(VS.sideBar)
+        .overlay(alignment: .leading) { if !VS.modern { VS.border.frame(width: 1) } }
+    }
+
+    // CHAT · PREVIEW, like the tabs of the panel
+    private var sideTabs: some View {
+        HStack(spacing: 2) {
+            sideTabButton("CHAT", "chat", chatVisible) { openChat() }
+            sideTabButton("PREVIEW", "preview", previewVisible) {
+                withAnimation(.easeInOut(duration: 0.15)) { sideTab = .preview }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: VS.tabHeight)
+    }
+
+    private func sideTabButton(_ title: String, _ id: String, _ on: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.system(size: 11)).foregroundStyle(on ? VS.fg : VS.descFg)
+                .padding(.horizontal, 10).frame(height: 24)
+                .background(on ? Color.white.opacity(0.1) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .agentControl("sideTab:" + id, title.capitalized + " (secondary side bar)", role: "tab", selected: on, action: action)
     }
 
     // The page to show: the open HTML file, otherwise the one already shown, otherwise an index.html
@@ -1069,47 +1092,32 @@ extension ContentView {
         p.onConsole = { [weak runner] text, error in runner?.log(text, error ? .err : .out, output: true) }
         if let t = livePreviewTarget() { p.open(t, in: ws) }
         withAnimation(.easeInOut(duration: 0.15)) {
-            showChat = false
-            showLocalAI = false
             showPreview = true
+            sideTab = .preview
         }
     }
 
-    // View › Chat (⌃⌘I), the ✦ of the title bar
+    func toggleLivePreview() {
+        if previewVisible { closeLivePreview() } else { showLivePreview() }
+    }
+
+    // the chats: from anywhere (a page of the browser, a quick prompt, the + of the tabs)
+    func openChat() {
+        withAnimation(.easeInOut(duration: 0.15)) {
+            showChat = true
+            sideTab = .chat
+        }
+    }
+
+    // View › Chat (⌃⌘I): shows the chats, or closes them
     func toggleChat() {
-        withAnimation(.easeInOut(duration: 0.15)) {
-            if showChat {
+        if chatVisible {
+            withAnimation(.easeInOut(duration: 0.15)) {
                 showChat = false
-            } else {
-                showPreview = false
-                    showLocalAI = false
-                showChat = true
+                sideTab = .preview
             }
-        }
-    }
-
-    // the chat icon next to the logo of the AI, ⌃⌘I: the chat with the API key (opens it, or closes it)
-    func toggleAPIChat() {
-        if showChat && chat.source == .api && !chat.settingsOpen {
-            toggleChat()
-            return
-        }
-        chat.source = .api
-        // no key yet: its settings (the chat can't start without one)
-        chat.settingsOpen = !chat.hasKey
-        if !showChat { toggleChat() }
-    }
-
-    // the local AI (the sparkle between Claude and the moon)
-    func toggleLocalAI() {
-        withAnimation(.easeInOut(duration: 0.15)) {
-            if showLocalAI {
-                showLocalAI = false
-            } else {
-                showPreview = false
-                    showChat = false
-                showLocalAI = true
-            }
+        } else {
+            openChat()
         }
     }
 
@@ -1156,7 +1164,17 @@ extension ContentView {
 
     // run_file while a remote folder is open: the file runs on that computer
     private func runRemoteForChat(_ path: String, _ done: @escaping (String) -> Void) {
-        guard ws.names.contains(path), RemoteSession.canRun(path) else {
+        guard ws.names.contains(path) else {
+            // made on that computer a moment ago: it may not be in the copy yet
+            Task { @MainActor in
+                await remote.refreshFromRemote()
+                if ws.names.contains(path) { runRemoteForChat(path, done) } else {
+                    done("\(path) isn't in the open remote folder (\(remote.folder ?? "none")): check the path, or remote refresh and try again.")
+                }
+            }
+            return
+        }
+        guard RemoteSession.canRun(path) else {
             done("Can't run \(path): there is no command for this kind of file (code-runner.executorMap in settings.json can add one).")
             return
         }
@@ -1167,11 +1185,15 @@ extension ContentView {
         bindRemote()
         remote.runFile(path)
         Task { @MainActor in
-            let ended = await remoteWait(120)
+            // under the time limit of the connector; a program that asks something stays there, waiting for the answer
+            let ended = await remoteWait(80, stopAtQuestion: true)
             var t = remoteOutput(after: start)
-            if !ended {
+            let q = py.term.inputPrompt ?? ""
+            if !ended, !q.isEmpty {
+                t += "\n\(q)\n(waiting for input: remote input with text)"
+            } else if !ended {
                 remote.stop()
-                t += "\n(stopped after 2 minutes: the program was still running or waiting for input)"
+                t += "\n(stopped after 80 seconds: the program was still running; terminal_run or remote run leave it running)"
             }
             done(t)
         }

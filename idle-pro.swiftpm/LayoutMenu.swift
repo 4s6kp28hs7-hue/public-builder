@@ -85,13 +85,11 @@ extension ContentView {
     // the AI panel under the robot / logo of the title bar
     @ViewBuilder var aiMenuOverlay: some View {
         if showAIMenu {
-            AIHubMenu(chat: chat, openChat: {
-                if !showChat { toggleChat() }
-            }, onClose: {
+            AIHubMenu {
                 withAnimation(.easeOut(duration: 0.12)) { showAIMenu = false }
-            })
+            }
             .transition(.opacity)
-            .agentWindow("aiPanel", "AI") { showAIMenu = false }
+            .agentWindow("aiPanel", "AI connector") { showAIMenu = false }
         }
     }
 
@@ -99,14 +97,17 @@ extension ContentView {
         withAnimation(.easeOut(duration: 0.12)) { showLayoutMenu = false }
     }
 
-    // the secondary side bar: closes what is open there, or opens the Chat (like VS Code)
+    // the secondary side bar: closes it, or opens it with the chats (and the preview that was there)
     func toggleSecondarySideBar() {
         if secondaryOpen {
+            previewWasOpen = showPreview
             withAnimation(.easeInOut(duration: 0.15)) {
-                showChat = false; showLocalAI = false; showPreview = false
+                showChat = false; showPreview = false
             }
         } else {
-            toggleChat()
+            if previewWasOpen && LivePreview.shared.path != nil { showPreview = true }
+            previewWasOpen = false
+            openChat()
         }
     }
 

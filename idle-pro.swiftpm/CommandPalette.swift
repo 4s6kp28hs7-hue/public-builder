@@ -592,7 +592,10 @@ struct PaletteHost: ViewModifier {
         out.append(PaletteItem(id: "term.kill", title: "Terminal: Kill the Active Terminal Instance", shortcut: nil) { v.killActiveTerminal() })
         out.append(PaletteItem(id: "term.next", title: "Terminal: Focus Next Terminal in Terminal Group", shortcut: "⌥⌘→") { v.focusTerminal(1) })
         out.append(PaletteItem(id: "term.prev", title: "Terminal: Focus Previous Terminal in Terminal Group", shortcut: "⌥⌘←") { v.focusTerminal(-1) })
-        out.append(PaletteItem(id: "chat.toggle", title: "Chat: Open Chat (API key)", shortcut: "⌃⌘I") { v.toggleAPIChat() })
+        out.append(PaletteItem(id: "chat.toggle", title: "Chat: Toggle Chat", shortcut: "⌃⌘I") { v.toggleChat() })
+        out.append(PaletteItem(id: "chat.new", title: "Chat: New Chat", shortcut: nil) { v.chat.newChat(); v.openChat() })
+        out.append(PaletteItem(id: "chat.list", title: "Chat: Show All Chats", shortcut: nil) { v.chat.screen = .list; v.openChat() })
+        out.append(PaletteItem(id: "ai.connector", title: "AI: Connect the Claude, Gemini or ChatGPT App…", shortcut: nil) { v.showAIMenu = true })
         out.append(PaletteItem(id: "win.new", title: "New Window", shortcut: "⇧⌘N") { v.newWindow() })
         out.append(PaletteItem(id: "win.close", title: "Close Window", shortcut: "⇧⌘W") { v.closeWindow() })
         out.append(PaletteItem(id: "win.switch", title: "Window: Switch Window…", shortcut: "⌃W") {
@@ -679,7 +682,8 @@ struct PaletteHost: ViewModifier {
             })
         }
         out.append(PaletteItem(id: "localAI", title: "Local AI: Open Chat (Apple Intelligence)", shortcut: nil) {
-            if !view.showLocalAI { view.toggleLocalAI() }
+            view.chat.choose(.localAI)
+            view.openChat()
         })
         out.append(PaletteItem(id: "claudeFollow",
                                title: ClaudeActivity.shared.follow ? "AI: Don't Follow the AI's Changes" : "AI: Follow the AI's Changes",
@@ -896,7 +900,7 @@ struct PaletteHost: ViewModifier {
         case .killTerminal: view.killActiveTerminal()
         case .focusNextTerminal: view.focusTerminal(1)
         case .focusPreviousTerminal: view.focusTerminal(-1)
-        case .toggleChat: view.toggleAPIChat()
+        case .toggleChat: view.toggleChat()
         case .testChord:
             palette = nil
             view.beginTestChord()

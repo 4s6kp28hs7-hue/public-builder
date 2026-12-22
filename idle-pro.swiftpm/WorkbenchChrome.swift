@@ -100,20 +100,14 @@ extension ContentView {
 
     private var layoutControls: some View {
         HStack(spacing: 4) {
-            // Claude: the Chat in the secondary side bar
+            // the AI app connected (MCP): a robot, then its logo; the chats are in the secondary side bar (the last button)
             if LaunchOptions.current.claudeButton {
-                // the AI: a robot until you choose Claude, Gemini or ChatGPT, then its logo
-                AIHubTitleButton(chat: chat, active: showAIMenu || (showChat && chat.source == .app)) {
+                AIHubTitleButton(active: showAIMenu) {
                     withAnimation(.easeOut(duration: 0.12)) { showAIMenu.toggle() }
                 }
-                .agentControl("title.ai", "AI: Claude, Gemini or ChatGPT (in their app with the connector, or set up an API key)",
+                .agentControl("title.ai", "The AI app connected: Claude, Gemini or ChatGPT (state, access, address, guide)",
                               selected: showAIMenu) { withAnimation(.easeOut(duration: 0.12)) { showAIMenu.toggle() } }
-                // the chat with the API key, next to the logo (only once a key is saved)
-                AIChatTitleButton(chat: chat, active: showChat && chat.source == .api && !chat.settingsOpen) { toggleAPIChat() }
             }
-            // the local AI (Apple Intelligence)
-            LocalAITitleButton(active: showLocalAI) { toggleLocalAI() }
-                .agentControl("title.localAI", "Local AI (Apple Intelligence)", selected: showLocalAI) { toggleLocalAI() }
             // Focus (like iOS): its icon, and the list of your Focus under it
             if LaunchOptions.current.focus {
                 FocusTitleButton(open: showFocusMenu) {
@@ -132,7 +126,7 @@ extension ContentView {
             ActionButton(icon: showPanel ? .layoutPanel : .layoutPanelOff,
                          help: "Toggle Panel (⌘J)", active: showPanel, agentID: "title.togglePanel") { togglePanel(panelTab) }
             ActionButton(icon: secondaryOpen ? .layoutSidebarRight : .layoutSidebarRightOff,
-                         help: "Toggle Secondary Side Bar (⌥⌘B)", active: secondaryOpen,
+                         help: "AI Chats: Toggle Secondary Side Bar (⌥⌘B)", active: secondaryOpen,
                          agentID: "title.toggleSecondarySideBar") { toggleSecondarySideBar() }
         }
     }
@@ -288,7 +282,7 @@ extension ContentView {
         m.append(VSMenuItem.item("Extensions", "⇧⌘X", checked: showSidebar && sideView == .extensions) { showView(.extensions) })
         m.append(VSMenuItem.item("Testing", checked: showSidebar && sideView == .testing) { showView(.testing) })
         m.append(VSMenuItem.item("Aula live", checked: showSidebar && sideView == .liveShare) { showView(.liveShare) })
-        m.append(VSMenuItem.item("Chat", "⌃⌘I", checked: showChat && chat.source == .api) { toggleAPIChat() })
+        m.append(VSMenuItem.item("Chat", "⌃⌘I", checked: chatVisible) { toggleChat() })
         m.append(VSMenuItem.item("Browser", "⌥⌘/", checked: activeSpecial == .browser) { openBrowser() })
         m.append(VSMenuItem.item("Run", "⇧⌘D", checked: debugOn) { showView(.debug) })
         m.append(VSMenuItem.separator)
@@ -302,8 +296,8 @@ extension ContentView {
         m.append(VSMenuItem.item("Panel", "⌘J", checked: showPanel) { togglePanel(panelTab) })
         m.append(VSMenuItem.item("Maximized Panel", checked: panelMaximized) { toggleMaximizedPanel() })
         m.append(VSMenuItem.item("Secondary Side Bar", "⌥⌘B", checked: secondaryOpen) { toggleSecondarySideBar() })
-        m.append(VSMenuItem.item("Live Preview", checked: showPreview) {
-            if showPreview { closeLivePreview() } else { showLivePreview() }
+        m.append(VSMenuItem.item("Live Preview", checked: previewVisible) {
+            toggleLivePreview()
         })
         m.append(VSMenuItem.item("Symbol Bar (touch)", "⌥⌘S", checked: showSymbols) { perform(.toggleSymbols) })
         let st = SettingsStore.shared
@@ -558,7 +552,8 @@ extension ContentView {
                 }
                 .padding(.horizontal, remote.isConnected || remote.status != nil ? 8 : 0)
                 .frame(minWidth: 34, minHeight: VS.statusBarHeight)
-                .background(remote.isConnected || remote.status != nil ? VS.accent : (VS.modern ? Color.clear : VS.accent))
+                // only the bar: a color goes down to the edge of the screen by itself, over the line of the AI at work
+                .background(remote.isConnected || remote.status != nil ? VS.accent : (VS.modern ? Color.clear : VS.accent), ignoresSafeAreaEdges: [])
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -637,7 +632,7 @@ extension ContentView {
                     StatusItem(fg: fg, help: showPreview ? "Close the Live Preview" : "Click to run the Live Preview", agentID: "status.goLive") {
                         Codicon(.broadcast, size: 14, color: fg)
                         Text(showPreview ? "Live" : "Go Live")
-                    } action: { if showPreview { closeLivePreview() } else { showLivePreview() } }
+                    } action: { toggleLivePreview() }
                 }
             }
             // Aula live: the people in the session (like the Live Share item of VS Code)
@@ -650,8 +645,7 @@ extension ContentView {
             // the Claude app connector: connected / working
             if LaunchOptions.current.connector {
             BridgeStatusItem(fg: fg) {
-                chat.showConnector = true
-                if !showChat { toggleChat() }
+                withAnimation(.easeOut(duration: 0.12)) { showAIMenu.toggle() }
             }
             }
             // the items of the extensions (Word Count, Pomodoro…)
@@ -819,7 +813,7 @@ struct StatusItem<Content: View>: View {
                 .fixedSize()
                 .padding(.horizontal, 5)
                 .frame(height: VS.statusBarHeight)
-                .background(hover ? Color.white.opacity(0.12) : Color.clear)
+                .background(hover ? Color.white.opacity(0.12) : Color.clear, ignoresSafeAreaEdges: [])
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

@@ -126,8 +126,7 @@ final class BridgeClient: ObservableObject {
     When the terminal shows lines you typed, they are marked in orange with your name.
     drag moves a tab to another group (editor.tabs.N), a file into a folder, or resizes with a sash (sash.sideBar,
     sash.panel, sash.secondarySideBar, sash.editorGroup.N between split editors, sash.editorGrid.columns / .rows: dx/dy). press_shortcut presses keys like ⇧⌘P, ⌘B, F5. Notebook cells: notebook.cellN
-    (type into it, submit runs it), notebook.cellN.run; the browser: browser.address, inspect.toggle (Chrome DevTools of the page, inspect.dock puts them on the right or at the bottom; browser_devtools sends DevTools Protocol commands); files that aren't text open as previews in their tab (PDFs: viewer.pdf.next / .previous and the pdf tool; images, audio/video, fonts, 3D, SQLite: sqlite.table:<name>, sqlite.query; archives: Extract All); editor.preview also previews Markdown, CSV and SVG (livePreview.fullScreen shows it over the whole window); long_press on explorer.empty, a file or a folder has Paste (files, images or text of the clipboard) and Copy; the chats: chat.input,
-    localAI.input. When you ask before deleting or publishing and the user isn't in Idle Pro, they get a
+    (type into it, submit runs it), notebook.cellN.run; the browser: browser.address, inspect.toggle (Chrome DevTools of the page, inspect.dock puts them on the right or at the bottom; browser_devtools sends DevTools Protocol commands); files that aren't text open as previews in their tab (PDFs: viewer.pdf.next / .previous and the pdf tool; images, audio/video, fonts, 3D, SQLite: sqlite.table:<name>, sqlite.query; archives: Extract All); editor.preview also previews Markdown, CSV and SVG (livePreview.fullScreen shows it over the whole window); long_press on explorer.empty, a file or a folder has Paste (files, images or text of the clipboard) and Copy; the chats inside Idle Pro (another AI, for the user): chat.list, chat.new, chat.agent:<ai>, chat.input, sideTab:chat / sideTab:preview; title.ai is the connector. When you ask before deleting or publishing and the user isn't in Idle Pro, they get a
     notification with Allow / Don't Allow.
     For a task of more than 3 steps call set_plan first (steps, one per line), then set_plan current N at each
     step and finished true at the end: the user follows it in the bar. After starting something long (a run, pip,
@@ -351,6 +350,7 @@ final class BridgeClient: ObservableObject {
 // MARK: - The page of the connector (in the Chat panel)
 
 struct ConnectorView: View {
+    var onHeight: ((CGFloat) -> Void)? = nil             // the panel under the robot is as tall as this page
     @ObservedObject private var hub = AIHub.shared       // name, logo and colors of the chosen AI
     @ObservedObject var bridge = BridgeClient.shared
     @ObservedObject private var activity = ClaudeActivity.shared
@@ -358,6 +358,8 @@ struct ConnectorView: View {
     @State private var copied = false
     @State private var confirmReset = false
     @State private var showConnection = false
+    @State private var showGuide = false
+    @State private var guide: AIAgent?                   // connected: the guide of another AI
 
     private var connected: Bool { bridge.enabled && bridge.status == .connected }
 
@@ -371,6 +373,7 @@ struct ConnectorView: View {
                 }
             }
             .padding(16)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight?($0) }
         }
         .confirmationDialog("Make a new secret address?", isPresented: $confirmReset, titleVisibility: .visible) {
             Button("New Address", role: .destructive) { bridge.resetSecret() }
@@ -402,8 +405,41 @@ struct ConnectorView: View {
             Text("WHAT \(panelAI.name.uppercased()) CAN DO").font(.system(size: 11, weight: .semibold)).foregroundStyle(VS.descFg)
             AgentAccessPicker()
         }
-        activityList
+        VStack(alignment: .leading, spacing: 8) {
+            Text("ADDRESS OF THE CONNECTOR").font(.system(size: 11, weight: .semibold)).foregroundStyle(VS.descFg)
+            addressRow
+        }
+        guideSection
         connectionSection
+        activityList
+    }
+
+    // the same address works in every app: how to add it to another AI
+    private var guideSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            foldTitle("ADD IT TO AN AI APP", showGuide) { showGuide.toggle() }
+            if showGuide {
+                let a = guide ?? panelAI
+                AIAppPicker(selected: a) { guide = $0 }
+                ForEach(Array(AIHub.appSteps(a).enumerated()), id: \.offset) { i, t in
+                    helpLine("\(i + 1)", t)
+                }
+            }
+        }
+    }
+
+    private func foldTitle(_ title: String, _ open: Bool, _ toggle: @escaping () -> Void) -> some View {
+        Button { withAnimation(.easeOut(duration: 0.15)) { toggle() } } label: {
+            HStack(spacing: 6) {
+                Image(systemName: open ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                Text(title).font(.system(size: 11, weight: .semibold))
+                Spacer()
+            }
+            .foregroundStyle(VS.descFg)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     // the bridge is older than the one of this Idle Pro: update it from here
@@ -444,24 +480,13 @@ struct ConnectorView: View {
     // the address, the bridge, off and on: folded away once it works
     private var connectionSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Button { withAnimation(.easeOut(duration: 0.15)) { showConnection.toggle() } } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: showConnection ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                    Text("CONNECTION").font(.system(size: 11, weight: .semibold))
-                    Spacer()
-                }
-                .foregroundStyle(VS.descFg)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
+            foldTitle("CONNECTION", showConnection) { showConnection.toggle() }
             if showConnection {
                 Toggle(isOn: $bridge.enabled) {
                     Text("Connected to the \(panelAI.name) app").font(.system(size: 13)).foregroundStyle(VS.fg)
                 }
                 .tint(Color(hex: panelAI.color))
                 serverField
-                addressRow
                 if let v = bridge.bridgeVersion {
                     Text("Bridge version \(v)").font(.system(size: 11)).foregroundStyle(VS.descFg)
                 }
@@ -475,6 +500,7 @@ struct ConnectorView: View {
 
     @ViewBuilder private var setupPage: some View {
         header
+        AIAppPicker(selected: panelAI) { hub.selected = $0 }
         Toggle(isOn: $bridge.enabled) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Connect to the \(panelAI.name) app").font(.system(size: 13)).foregroundStyle(VS.fg)
@@ -653,7 +679,7 @@ struct BridgeStatusItem: View {
         // shown with the connector on, and while Claude works from the Chat too
         if bridge.enabled || activity.doing != nil {
             StatusItem(fg: fg, help: bridge.status == .connected ? "\(AIHub.shared.connectorAgent.name) app connected" : "AI connector", agentID: "status.claude") {
-                AIAgentMark(agent: panelAI, size: 12)
+                AIAgentMark(agent: activity.doing != nil ? AIAgent.current : panelAI, size: 12)
                     .opacity(bridge.status == .connected || activity.doing != nil ? 1 : 0.45)
                 if let d = activity.doing {
                     Text(activity.busy ? d + "…" : d)

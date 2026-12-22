@@ -12,6 +12,7 @@ struct MyApp: App {
         LaunchGuard.mark("statistics"); _ = CodingStats.shared
         LaunchGuard.mark("notifications"); _ = AppNotifications.shared
         LaunchGuard.mark("extensions (loading)"); _ = ExtensionHost.shared
+        LaunchGuard.mark("chats"); _ = ChatLibrary.shared
         let o = LaunchOptions.current
         if o.focus { LaunchGuard.mark("Focus"); _ = FocusStore.shared }
         if o.connector { LaunchGuard.mark("Claude connector"); _ = BridgeClient.shared }

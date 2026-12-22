@@ -299,6 +299,10 @@ final class AgentTools {
                                undo: ChatUndo(path: path, before: text))
 
         case "delete_file":
+            if ws.documents.contains(path) {         // an image, a PDF…: nothing to show in the chat's Undo
+                ws.delete(path)
+                return ws.documents.contains(path) ? AgentResult(text: "Couldn't delete \(path).", isError: true) : AgentResult(text: "Deleted \(path).")
+            }
             guard ws.names.contains(path) else { return AgentResult(text: "There is no file \(path).", isError: true) }
             let before = ws.readText(path)
             ws.delete(path)

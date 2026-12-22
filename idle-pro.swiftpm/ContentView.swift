@@ -609,7 +609,7 @@ struct ContentView: View {
     // the terminals of the TERMINAL panel (terminal 1 = py; the others have their own Python)
     @StateObject var terms = TerminalManager()
     @StateObject var editor = EditorController()
-    // Claude (the Chat on the right). Kept with @State, not @StateObject: the window doesn't redraw at
+    // The chats with the AIs (on the right). Kept with @State, not @StateObject: the window doesn't redraw at
     // every word Claude writes, only the Chat panel (it observes the store itself)
     @State var chat = ChatStore()
     // where Claude is working (the orange lines in the editor)
@@ -619,9 +619,10 @@ struct ContentView: View {
     // the tests of the folder: Testing view, TEST RESULTS, icons in the margin (Testing.swift)
     @StateObject var tests = TestStore()
     @State var showChat = false
-    // the local AI (Apple Intelligence), in the same place as the Chat
-    @State var showLocalAI = false
-    @State var localAI = LocalChatStore()
+    // the secondary side bar: the chats, and the Live Preview while it's open
+    enum SideTab { case chat, preview }
+    @State var sideTab: SideTab = .chat
+    @State var previewWasOpen = false              // the bar was closed with the preview in it
     @ObservedObject var settings = SettingsStore.shared
     @StateObject var menus = MenuCenter()          // the open menu of this window
     @State var windowRef = WindowRef()             // the iPadOS window that shows this workbench
@@ -1248,17 +1249,12 @@ struct ContentView: View {
         if Workspace.isPython(name) { lint.schedule(ws.fileKey(name), ws.content(of: name), py, delay: 0.4) }
     }
 
-    // A quick prompt from the Command Palette: to the Chat (API key), else to the local AI,
-    // else copied for the Claude app
+    // A quick prompt from the Command Palette: to the chat, else copied for the AI app
     func askAI(_ prompt: String) {
-        if chat.hasKey {
-            chat.source = .api
-            chat.settingsOpen = false
-            if !showChat { toggleChat() }
-            chat.send(prompt)
-        } else if LocalAIAvailability.current == .available {
-            if !showLocalAI { toggleLocalAI() }
-            localAI.send(prompt)
+        chat.library.refreshLocal()
+        if chat.canAsk {
+            openChat()
+            chat.ask(prompt)
         } else {
             UIPasteboard.general.string = prompt
             AppNotifications.shared.post("Copied: paste it in the \(panelAI.name) app (with the Idle Pro connector on).")
@@ -2220,7 +2216,6 @@ struct WorkbenchChanges: ViewModifier {
         }
         view.chat.tools.windowState = { v.agentState() }
         view.chat.tools.windowTool = { name, input in await v.agentWindowTool(name, input) }
-        view.localAI.tools = view.chat.tools
         // the Claude app (connector) works in this window
         LaunchGuard.mark("Claude connector")
         if LaunchOptions.current.connector { BridgeClient.shared.attach(view.chat.tools) }

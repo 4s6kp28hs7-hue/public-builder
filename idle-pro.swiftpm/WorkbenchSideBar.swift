@@ -152,6 +152,8 @@ extension ContentView {
             .padding(.bottom, 12)
         }
         .scrollIndicators(.automatic)
+        // another folder: a new list from the top (going from a long tree to a short one it stayed blank)
+        .id(ws.folderTitle)
     }
 
     private func emptyMenu() -> [VSMenuItem] {

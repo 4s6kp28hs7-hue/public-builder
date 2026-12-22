@@ -2,10 +2,11 @@ import SwiftUI
 import UIKit
 import Combine
 
-// MARK: - The AI in the app (like the Chat of VS Code): a panel on the right that talks to the AI chosen in
-// the AI panel (Claude, ChatGPT or Gemini) through its API with your own key (kept in the Keychain; the
-// backends are in ChatProviders.swift). In Ask mode the AI can read the files; in Agent mode it can also
-// write and edit them and run code to check its work.
+// MARK: - The AI in the app (like the Chat of VS Code): the secondary side bar, with many chats, each one with
+// its own AI: Claude, Gemini or ChatGPT through their API with your own key (kept in the Keychain; the backends
+// are in ChatProviders.swift), or the local AI of Apple (LocalAI.swift). The chats are in ChatConversation.swift.
+// In Ask mode the AI can read the files; in Agent mode it can also write and edit them and run code to check its work.
+// The apps of the AIs (connector, MCP) are apart: the robot of the title bar (AIHub.swift).
 
 enum ChatMode: String, CaseIterable, Identifiable {
     case ask = "Ask", agent = "Agent"
@@ -15,8 +16,8 @@ enum ChatMode: String, CaseIterable, Identifiable {
     }
 }
 
-struct ChatToolCall: Equatable {
-    enum Status: Equatable { case running, done, failed }
+struct ChatToolCall: Equatable, Codable {
+    enum Status: String, Codable { case running, done, failed }
     let id: String
     let name: String
     var title: String
@@ -27,20 +28,20 @@ struct ChatToolCall: Equatable {
 }
 
 // what a file was before Claude changed it (nil = it didn't exist)
-struct ChatUndo: Equatable {
+struct ChatUndo: Equatable, Codable {
     let path: String
     let before: String?
 }
 
-struct ChatBlock: Identifiable, Equatable {
-    let id = UUID()
+struct ChatBlock: Identifiable, Equatable, Codable {
+    var id = UUID()
     var text: String?
     var tool: ChatToolCall?
 }
 
-struct ChatMessage: Identifiable, Equatable {
-    enum Role { case user, assistant }
-    let id = UUID()
+struct ChatMessage: Identifiable, Equatable, Codable {
+    enum Role: String, Codable { case user, assistant }
+    var id = UUID()
     let role: Role
     var blocks: [ChatBlock] = []
     var error: String?
@@ -48,45 +49,22 @@ struct ChatMessage: Identifiable, Equatable {
     var agent: AIAgent = .claude     // who answered
 }
 
+// What a window shows of the chats: the one open, the list, the page of a provider; and what the AIs can do here
+// (the folder, the editor, Python of this window). The chats themselves are in ChatConversation.swift.
 @MainActor
 final class ChatStore: ObservableObject {
-    @Published var messages: [ChatMessage] = []
-    @Published var busy = false {
-        didSet { if busy != oldValue { ClaudeActivity.shared.setThinking(busy) } }
-    }
+    enum Screen: Equatable { case chat, list, setup(AIAgent) }
+
+    let library = ChatLibrary.shared
+    @Published private(set) var current: ChatConversation
+    @Published var screen: Screen = .chat
     @Published var mode: ChatMode {
         didSet { UserDefaults.standard.set(mode.rawValue, forKey: "chat.mode") }
     }
-    // the AI of the API key chat: the one chosen in the AI panel (Claude, ChatGPT, Gemini)
-    @Published private(set) var provider: AIAgent
-    @Published var model: String {
-        didSet {
-            UserDefaults.standard.set(model, forKey: "chat.model." + provider.rawValue)
-            if provider == .claude { UserDefaults.standard.set(model, forKey: "chat.model") }
-        }
-    }
-    @Published private(set) var models: [ChatModel]
-    @Published private(set) var loadingModels = false
-    @Published private(set) var modelsError: String?
     @Published var includeFile: Bool {
         didSet { UserDefaults.standard.set(includeFile, forKey: "chat.includeFile") }
     }
-    // the AIs with a key saved
-    @Published private(set) var keyed: Set<AIAgent> = []
-    var hasKey: Bool { keyed.contains(provider) }
-    func hasKey(for a: AIAgent) -> Bool { keyed.contains(a) }
-    // where you talk to the AI: in its app (connector, with your subscription) or here (API key)
-    enum Source: String { case app, api }
-    @Published var source: Source {
-        didSet { UserDefaults.standard.set(source.rawValue, forKey: "chat.source") }
-    }
-    var showConnector: Bool {
-        get { source == .app }
-        set { source = newValue ? .app : .api }
-    }
     @Published var attachment: ChatAttachment?       // something added to the next question (a browser page…)
-    // the settings of the API key chat (key, model, mode): opened by "API key" in the AI panel and by the gear
-    @Published var settingsOpen = false
 
     // what the AI can do in the folder (shared with the connector of the AI apps)
     let tools = AgentTools()
@@ -96,146 +74,86 @@ final class ChatStore: ObservableObject {
     // runs a file like the Run button and gives back what it printed (set by the window)
     var runFile: ((String, @escaping (String) -> Void) -> Void)? { didSet { tools.runFile = runFile } }
 
-    private var backend: ChatBackend
-    private var task: Task<Void, Never>?
-    private var hubWatch: AnyCancellable?
-
-    static func providerOf(_ a: AIAgent?) -> AIAgent {
-        if let a = a, a.hasAPIChat { return a }
-        return .claude
-    }
-
-    static func backend(for a: AIAgent) -> ChatBackend {
-        switch a {
-        case .chatGPT: return OpenAIBackend()
-        case .gemini: return GeminiBackend()
-        default: return AnthropicBackend()
-        }
-    }
-
-    static func savedModel(_ a: AIAgent, in list: [ChatModel]) -> String {
-        let d = UserDefaults.standard
-        let m = d.string(forKey: "chat.model." + a.rawValue) ?? (a == .claude ? d.string(forKey: "chat.model") : nil)
-        if let m = m, list.contains(where: { $0.id == m }) { return m }
-        return list.first?.id ?? ""
-    }
-
     init() {
         LaunchGuard.mark("Chat")
         let d = UserDefaults.standard
         mode = ChatMode(rawValue: d.string(forKey: "chat.mode") ?? "") ?? .agent
-        let p = ChatStore.providerOf(AIHub.shared.apiAgent)
-        provider = p
-        let list = ChatModel.saved(p)
-        models = list
-        model = ChatStore.savedModel(p, in: list)
-        backend = ChatStore.backend(for: p)
         includeFile = d.object(forKey: "chat.includeFile") as? Bool ?? true
-        var k: Set<AIAgent> = []
-        for a in AIHub.choices where Keychain.read(a.keyAccount) != nil { k.insert(a) }
-        keyed = k
-        if let s = Source(rawValue: d.string(forKey: "chat.source") ?? "") {
-            source = s
+        let lib = ChatLibrary.shared
+        // the chat that was open the last time (its messages are read when the panel shows it)
+        if let s = d.string(forKey: "chat.current"), let c = lib.chats.first(where: { $0.id.uuidString == s }) {
+            current = c
         } else {
-            source = d.bool(forKey: "bridge.enabled") || !k.contains(.claude) ? .app : .api
-        }
-        // the AI chosen for the API key in the AI panel changes: the chat talks to it (a new conversation)
-        hubWatch = AIHub.shared.$apiAgent.sink { [weak self] a in
-            let p = ChatStore.providerOf(a)
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.switchProvider(p) }
-            }
+            let a = lib.defaultAgent
+            current = ChatConversation(agent: a, model: lib.defaultModel(a))
         }
     }
 
-    private func switchProvider(_ p: AIAgent) {
-        guard p != provider else { return }
-        newChat()
-        provider = p
-        backend = ChatStore.backend(for: p)
-        let list = ChatModel.saved(p)
-        models = list
-        model = ChatStore.savedModel(p, in: list)
-        modelsError = nil
+    // MARK: Which chat
+
+    func open(_ c: ChatConversation) {
+        c.load()
+        if c.id != current.id { current = c }
+        screen = .chat
+        UserDefaults.standard.set(c.id.uuidString, forKey: "chat.current")
     }
 
-    var modelName: String { models.first { $0.id == model }?.name ?? model }
-
-    func setKey(_ k: String) {
-        let t = k.trimmingCharacters(in: .whitespacesAndNewlines)
-        if t.isEmpty { Keychain.delete(provider.keyAccount) } else { Keychain.write(t, provider.keyAccount) }
-        if t.isEmpty { keyed.remove(provider) } else { keyed.insert(provider) }
-        if !t.isEmpty { refreshModels() }
-    }
-
-    // the models the key can use (also a check of the key)
-    func refreshModels() {
-        let p = provider
-        guard let key = Keychain.read(p.keyAccount), !loadingModels else { return }
-        loadingModels = true
-        modelsError = nil
-        Task {
-            do {
-                let list = try await ChatModel.fetch(p, key: key)
-                guard p == provider else { loadingModels = false; return }
-                if !list.isEmpty {
-                    ChatModel.save(list, for: p)
-                    models = list
-                    if !list.contains(where: { $0.id == model }) {
-                        // the default it had isn't there: the first of the same kind, else the first
-                        let pick = list.first { m in ChatModel.defaults(p).contains { $0.id == m.id } } ?? list[0]
-                        model = pick.id
-                    }
-                }
-            } catch {
-                if p == provider { modelsError = error.localizedDescription }
-            }
-            loadingModels = false
+    // a new chat (the empty one, if it's already there), with an AI and a model: nil = the last used
+    func newChat(_ agent: AIAgent? = nil, model: String? = nil) {
+        let a = agent ?? library.defaultAgent
+        let m = model ?? library.defaultModel(a)
+        if current.isNew {
+            current.setAgent(a, model: m)
+        } else {
+            current = ChatConversation(agent: a, model: m)
+            UserDefaults.standard.removeObject(forKey: "chat.current")
         }
+        screen = .chat
+    }
+
+    // the AI chosen in a new chat: its chat if it is set up, its page if not
+    func choose(_ a: AIAgent) {
+        if library.isReady(a) { newChat(a) } else { screen = .setup(a) }
+    }
+
+    func choose(model m: String) {
+        current.model = m
+        library.setDefaultModel(m, current.agent)
+        if !current.isNew { library.saveIndex() }
+    }
+
+    func delete(_ c: ChatConversation) {
+        library.delete(c)
+        guard c.id == current.id else { return }
+        let a = library.defaultAgent
+        current = ChatConversation(agent: a, model: library.defaultModel(a))
+        UserDefaults.standard.removeObject(forKey: "chat.current")
+    }
+
+    // MARK: Asking
+
+    var canAsk: Bool { library.anyReady != nil }
+
+    func send(_ text: String) {
+        current.send(text, in: self)
+        if !current.isNew { UserDefaults.standard.set(current.id.uuidString, forKey: "chat.current") }
+    }
+
+    // a question from elsewhere (quick prompts of the palette): in the chat open now, else in a new one
+    func ask(_ prompt: String) {
+        current.load()
+        if !library.isReady(current.agent) || current.busy { newChat(library.anyReady) }
+        screen = .chat
+        send(prompt)
     }
 
     func attach(_ label: String, _ text: String) {
         attachment = ChatAttachment(label: label, text: text)
-        showConnector = false
-        settingsOpen = !hasKey
+        screen = .chat
     }
 
-    func newChat() {
-        stop()
-        messages = []
-        backend.reset()
-    }
-
-    func stop() {
-        task?.cancel()
-        task = nil
-        busy = false
-        for i in messages.indices {
-            for j in messages[i].blocks.indices where messages[i].blocks[j].tool?.status == .running {
-                messages[i].blocks[j].tool?.status = .failed
-            }
-        }
-    }
-
-    // MARK: Sending
-
-    // Stop in the bar over the window stops the answer too
-    private var stopObserver: NSObjectProtocol?
-    private func watchStop() {
-        guard stopObserver == nil else { return }
-        stopObserver = NotificationCenter.default.addObserver(forName: .claudeStop, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.stop() }
-        }
-    }
-
-    func send(_ raw: String) {
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !busy else { return }
-        // a new question: the AI may work again after a Stop
-        ClaudeActivity.shared.resume()
-        ClaudeActivity.shared.setAgent(provider)
-        watchStop()
-        guard let key = Keychain.read(provider.keyAccount) else { keyed.remove(provider); return }
+    // the question with what the user is looking at, and the names of what was added
+    func question(_ text: String) -> (String, String?) {
         var userText = text
         var ctx: String?
         if includeFile, let ws = ws, let n = ws.activeName, Workspace.isText(n) {
@@ -255,11 +173,27 @@ final class ChatStore: ObservableObject {
         if let py = py, let err = py.errorMessage, let f = py.errorFile {
             userText += "\n\n<last_error file=\"\(f)\" line=\"\(py.errorLine ?? 0)\">\(err)</last_error>"
         }
-        messages.append(ChatMessage(role: .user, blocks: [ChatBlock(text: text)], context: ctx))
-        backend.beginTurn(userText)
-        busy = true
-        Perf.phase = "\(provider.name) is answering"
-        task = Task { [weak self] in await self?.loop(key: key) }
+        return (userText, ctx)
+    }
+
+    // the same for the local AI, in a few words: its memory is short, it opens the file with a tool
+    func localQuestion(_ text: String) -> (String, String?) {
+        var parts: [String] = []
+        var ctx: String?
+        if includeFile, let n = ws?.activeName {
+            parts.append("The user has \(n) open" + (editor.map { " (cursor at line \($0.cursor.line))" } ?? ""))
+            if let sel = selectedText(), !sel.isEmpty { parts.append("Selected text:\n" + String(sel.prefix(1500))) }
+            ctx = Workspace.displayName(n)
+        }
+        if let a = attachment {
+            parts.append("\(a.label):\n" + String(a.text.prefix(3000)))
+            ctx = (ctx.map { $0 + " + " } ?? "") + a.label
+            attachment = nil
+        }
+        if let py = py, let e = py.errorMessage {
+            parts.append("Last error: \(py.errorFile ?? "?"), line \(py.errorLine ?? 0): " + e)
+        }
+        return ((parts.isEmpty ? "" : "[Idle Pro: " + parts.joined(separator: ". ") + "]\n\n") + text, ctx)
     }
 
     private func selectedText() -> String? {
@@ -267,11 +201,11 @@ final class ChatStore: ObservableObject {
         return tv.text(in: r)
     }
 
-    private var systemPrompt: String {
+    func systemPrompt(_ agent: AIAgent) -> String {
         let ws = self.ws
         let files = (ws?.names ?? []).prefix(300).joined(separator: "\n")
         var s = """
-        You are \(provider.name), the AI assistant inside Idle Pro, a code editor for iPad that looks and works like VS Code.
+        You are \(agent.name), the AI assistant inside Idle Pro, a code editor for iPad that looks and works like VS Code.
         Python runs in Pyodide (CPython compiled to WebAssembly, version \(PythonStore.shared.active.python)): \
         input() works, files are read and written in the open folder, pure-Python packages can be installed from PyPI, \
         numpy/pandas/matplotlib and the other Pyodide packages are available. There are no subprocesses and no raw sockets.
@@ -305,107 +239,6 @@ final class ChatStore: ObservableObject {
         return s
     }
 
-    // MARK: The conversation loop: stream an answer, run its tools, send back the results…
-
-    private func loop(key: String) async {
-        let agent = provider
-        messages.append(ChatMessage(role: .assistant, agent: agent))
-        defer {
-            busy = false
-            task = nil
-        }
-        let access = mode == .agent ? AgentAccess.current : .read
-        let specs = AgentTools.allSpecs.filter { access.allows($0.name) }
-        let sink = ChatSink(
-            text: { [weak self] t in self?.appendText(t) },
-            toolStarted: { [weak self] id, name in
-                self?.addTool(ChatToolCall(id: id, name: name, title: AgentTools.title(name, [:])))
-            },
-            toolInput: { [weak self] id, name, input in
-                self?.updateTool(id) { $0.title = AgentTools.title(name, input) }
-            })
-        let b = backend
-        for _ in 0..<ChatStore.maxSteps {
-            if Task.isCancelled { return }
-            do {
-                let calls = try await b.step(key: key, model: model, system: systemPrompt, tools: specs, sink: sink)
-                if calls.isEmpty { return }
-                var results: [(ChatCall, AgentResult)] = []
-                for c in calls {
-                    if Task.isCancelled { return }
-                    let r = await runTool(c, agent: agent)
-                    results.append((c, r))
-                }
-                b.addResults(results)
-            } catch is CancellationError {
-                return
-            } catch {
-                if !Task.isCancelled { setError(error.localizedDescription) }
-                // the question goes out of the history, so it can be asked again
-                b.rollback()
-                return
-            }
-        }
-        // the limit of steps: the AI stops, and the user can say to go on
-        appendText("\n\n_Stopped after \(ChatStore.maxSteps) steps: write “continue” to go on._")
-    }
-
-    // the most tool rounds of one answer (computer use needs more than editing code)
-    static let maxSteps = 40
-
-    private func setError(_ s: String) {
-        guard !messages.isEmpty else { return }
-        messages[messages.count - 1].error = s
-    }
-
-    private func appendText(_ s: String) {
-        guard !messages.isEmpty else { return }
-        let i = messages.count - 1
-        if let j = messages[i].blocks.indices.last, messages[i].blocks[j].tool == nil {
-            messages[i].blocks[j].text = (messages[i].blocks[j].text ?? "") + s
-        } else {
-            messages[i].blocks.append(ChatBlock(text: s))
-        }
-    }
-
-    private func addTool(_ call: ChatToolCall) {
-        guard !messages.isEmpty else { return }
-        // Gemini sends a call whole: its row is added once
-        if messages[messages.count - 1].blocks.contains(where: { $0.tool?.id == call.id }) { return }
-        messages[messages.count - 1].blocks.append(ChatBlock(tool: call))
-    }
-
-    private func updateTool(_ id: String, _ f: (inout ChatToolCall) -> Void) {
-        for i in messages.indices.reversed() {
-            for j in messages[i].blocks.indices where messages[i].blocks[j].tool?.id == id {
-                if var t = messages[i].blocks[j].tool {
-                    f(&t)
-                    messages[i].blocks[j].tool = t
-                }
-                return
-            }
-        }
-    }
-
-    // MARK: Tools
-
-    private func runTool(_ c: ChatCall, agent: AIAgent) async -> AgentResult {
-        ClaudeActivity.shared.setAgent(agent)
-        let r = await tools.call(c.name, c.input, access: mode == .agent ? AgentAccess.current : .read)
-        updateTool(c.id) {
-            $0.status = r.isError ? .failed : .done
-            $0.detail = r.detail.isEmpty && r.isError ? r.text : r.detail
-            $0.undo = r.undo
-        }
-        return r
-    }
-
-    func undo(_ call: ChatToolCall) {
-        guard let u = call.undo else { return }
-        tools.undo(u)
-        updateTool(call.id) { $0.undo = u; $0.undone = true }
-    }
-
     // the text of the code block at the cursor of the editor
     func insertAtCursor(_ code: String) {
         guard let tv = editor?.textView, let r = tv.selectedTextRange else { return }
@@ -418,6 +251,9 @@ struct ChatError: LocalizedError {
     let body: String
     var message: String?
     var agent: AIAgent = .claude
+
+    // OpenAI doesn't keep the conversation any more (previous_response_id not found)
+    var conversationLost: Bool { (body + " " + (message ?? "")).lowercased().contains("previous_response") || (body + " " + (message ?? "")).contains("Previous response") }
 
     var errorDescription: String? {
         var m = message ?? ""
@@ -455,126 +291,332 @@ struct ChatError: LocalizedError {
     }
 }
 
-// MARK: - The panel
+// MARK: - The panel: the secondary side bar
 
 struct ChatPanel: View {
-    @ObservedObject private var hub = AIHub.shared       // name, logo and colors of the chosen AI
     @ObservedObject var store: ChatStore
+    @ObservedObject private var library = ChatLibrary.shared
+    let ws: Workspace
     let onClose: () -> Void
-    @State private var input = ""
-    @State private var keyField = ""
-    @FocusState private var inputFocused: Bool
-    @ObservedObject private var ws: Workspace
-
-    init(store: ChatStore, ws: Workspace, onClose: @escaping () -> Void) {
-        self.store = store
-        self.onClose = onClose
-        self.ws = ws
-    }
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            if store.source == .app {
-                ConnectorView()
-            } else if !store.hasKey || store.settingsOpen {
-                settings
-            } else {
-                messageList
-                inputBox
+            switch store.screen {
+            case .list:
+                ChatListView(store: store, onClose: onClose)
+            case .setup(let a):
+                ChatSetupView(store: store, agent: a, onClose: onClose)
+                    .id(a)
+            case .chat:
+                ChatView(store: store, chat: store.current, ws: ws, onClose: onClose)
+                    .id(store.current.id)
             }
         }
         .background(VS.sideBar)
-    }
-
-    private var header: some View {
-        HStack(spacing: 4) {
-            Text(store.source == .app ? "\(panelAI.name) app".uppercased() : store.provider.name.uppercased())
-                .font(.system(size: 11, weight: .regular)).foregroundStyle(VS.fg).tracking(0.4)
-            Spacer()
-            if store.source == .api {
-                ActionButton(icon: .newSession, help: "New Chat") { store.newChat() }
-                ActionButton(icon: .settingsGear, help: "Chat Settings", active: store.settingsOpen) { store.settingsOpen.toggle() }
-            }
-            ActionButton(icon: .close, help: "Close", action: onClose)
+        .onAppear {
+            library.refreshLocal()
+            store.current.load()
         }
-        .padding(.leading, 20).padding(.trailing, 8)
+    }
+}
+
+// the title of each page of the panel
+private struct ChatHeader<Leading: View, Trailing: View>: View {
+    let title: String
+    let onClose: () -> Void
+    @ViewBuilder let leading: () -> Leading
+    @ViewBuilder let trailing: () -> Trailing
+
+    var body: some View {
+        HStack(spacing: 4) {
+            leading()
+            Text(title)
+                .font(.system(size: 12, weight: .semibold)).foregroundStyle(VS.fg)
+                .lineLimit(1).truncationMode(.tail)
+                .padding(.leading, 2)
+            Spacer(minLength: 4)
+            trailing()
+            ActionButton(icon: .close, help: "Close", agentID: "chat.close", action: onClose)
+        }
+        .padding(.horizontal, 8)
         .frame(height: VS.tabHeight)
     }
+}
 
-    // MARK: Settings: the key, the model
+// MARK: The list of the chats, and the providers
 
-    private var settings: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        AIAgentMark(agent: store.provider, size: 22)
-                        Text(store.provider.name).font(.system(size: 20, weight: .semibold)).foregroundStyle(VS.fg)
+struct ChatListView: View {
+    @ObservedObject var store: ChatStore
+    @ObservedObject private var library = ChatLibrary.shared
+    let onClose: () -> Void
+    @State private var renaming: UUID?
+    @State private var newTitle = ""
+    @State private var deleting: ChatConversation?
+    @FocusState private var titleFocused: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ChatHeader(title: "Chats", onClose: onClose) {
+                ActionButton(icon: .arrowLeft, help: "Back to the Chat", agentID: "chat.back") { store.screen = .chat }
+            } trailing: {
+                ActionButton(icon: .newSession, help: "New Chat", agentID: "chat.new") { store.newChat() }
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    if library.chats.isEmpty {
+                        Text("Your chats will be here. They stay on this iPad.")
+                            .font(.system(size: 12)).foregroundStyle(VS.descFg)
+                            .padding(.horizontal, 10).padding(.vertical, 8)
                     }
-                    Text(store.provider.chatIntro)
-                        .font(.system(size: 13)).foregroundStyle(VS.descFg).fixedSize(horizontal: false, vertical: true)
+                    ForEach(groups, id: \.0) { g in
+                        sectionTitle(g.0)
+                        ForEach(g.1) { c in row(c) }
+                    }
+                    sectionTitle("Providers")
+                    ForEach(ChatLibrary.agents, id: \.self) { a in provider(a) }
                 }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("API KEY").font(.system(size: 11, weight: .semibold)).foregroundStyle(VS.descFg)
-                    SecureField("", text: $keyField, prompt: Text(store.hasKey ? "•••••••• (saved)" : store.provider.keyPrompt).foregroundStyle(Color(hex: 0x989898)))
-                        .font(.system(size: 13, design: .monospaced)).foregroundStyle(VS.fg)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .padding(.horizontal, 8).frame(height: 28)
-                        .background(VS.input)
-                        .overlay(RoundedRectangle(cornerRadius: 2).stroke(VS.inputBorder, lineWidth: 1))
-                    HStack(spacing: 8) {
-                        VSButton(title: "Save Key", enabled: !keyField.trimmingCharacters(in: .whitespaces).isEmpty) {
-                            store.setKey(keyField)
-                            keyField = ""
+                .padding(.horizontal, 6).padding(.bottom, 12)
+            }
+        }
+        .confirmationDialog("Delete “\(deleting?.title ?? "")”?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                            titleVisibility: .visible) {
+            // agent: skip only the user confirms
+            Button("Delete Chat", role: .destructive) {
+                if let c = deleting { store.delete(c) }
+                deleting = nil
+            }
+        } message: {
+            Text("Its messages are deleted from this iPad. The files it changed stay as they are.")
+        }
+    }
+
+    private var groups: [(String, [ChatConversation])] {
+        let cal = Calendar.current
+        var out: [(String, [ChatConversation])] = []
+        for c in library.chats {
+            let name = cal.isDateInToday(c.date) ? "Today" : (cal.isDateInYesterday(c.date) ? "Yesterday" : "Earlier")
+            if out.last?.0 == name { out[out.count - 1].1.append(c) } else { out.append((name, [c])) }
+        }
+        return out
+    }
+
+    private func sectionTitle(_ t: String) -> some View {
+        Text(t.uppercased()).font(.system(size: 11, weight: .semibold)).foregroundStyle(VS.descFg)
+            .padding(.horizontal, 10).padding(.top, 12).padding(.bottom, 4)
+    }
+
+    @ViewBuilder private func row(_ c: ChatConversation) -> some View {
+        if renaming == c.id {
+            TextField("", text: $newTitle)
+                .font(.system(size: 13)).foregroundStyle(VS.fg)
+                .focused($titleFocused)
+                .onSubmit { endRename(c) }
+                .onChange(of: titleFocused) { _, f in if !f { endRename(c) } }
+                .agentField("chat.rename", "New name of the chat", text: $newTitle, submit: { endRename(c) }, focus: { titleFocused = true })
+                .padding(.horizontal, 8).frame(height: 28)
+                .background(VS.input)
+                .overlay(RoundedRectangle(cornerRadius: 2).stroke(VS.accent, lineWidth: 1))
+                .padding(.vertical, 6)
+        } else {
+            ChatListRow(chat: c, selected: c.id == store.current.id, onOpen: { store.open(c) }, onDelete: { deleting = c })
+                .vsContextMenu(agent: "chat.item:" + c.title) {
+                    [.item("Open") { store.open(c) },
+                     .item("Rename…") {
+                         newTitle = c.title
+                         renaming = c.id
+                         DispatchQueue.main.async { titleFocused = true }
+                     },
+                     .separator,
+                     .item("Delete…", destructive: true) { deleting = c }]
+                }
+        }
+    }
+
+    private func endRename(_ c: ChatConversation) {
+        guard renaming == c.id else { return }
+        renaming = nil
+        library.rename(c, newTitle)
+    }
+
+    private func provider(_ a: AIAgent) -> some View {
+        let ready = library.isReady(a)
+        return Button { store.screen = .setup(a) } label: {
+            HStack(spacing: 10) {
+                AIAgentMark(agent: a, size: 16).frame(width: 20)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(a.name).font(.system(size: 13)).foregroundStyle(VS.fg)
+                    Text(library.state(a)).font(.system(size: 11)).foregroundStyle(VS.descFg).lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                if ready { Circle().fill(Color(hex: 0x89D185)).frame(width: 7, height: 7) }
+                Codicon(.chevronRight, size: 14, color: VS.descFg)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .listRow(selected: false)
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .agentControl("chat.setup:" + a.rawValue, "\(a.name): " + (ready ? "settings of the chat" : "set it up"), role: "item",
+                      value: library.state(a)) { store.screen = .setup(a) }
+    }
+}
+
+// one chat of the list (it watches the chat: the title, and if it is writing)
+private struct ChatListRow: View {
+    @ObservedObject var chat: ChatConversation
+    let selected: Bool
+    let onOpen: () -> Void
+    let onDelete: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            AIAgentMark(agent: chat.agent, size: 16).frame(width: 20)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(chat.title).font(.system(size: 13)).foregroundStyle(VS.fg).lineLimit(1)
+                Text(chat.busy ? "Writing…" : ChatLibrary.shared.modelName(chat.model, chat.agent) + " · " + when)
+                    .font(.system(size: 11)).foregroundStyle(VS.descFg).lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            if chat.busy {
+                ProgressView().controlSize(.mini).frame(width: 22, height: 22)
+            } else {
+                ActionButton(icon: .trash, help: "Delete Chat", iconSize: 14, color: VS.descFg, agentID: "chat.delete:" + chat.title, action: onDelete)
+            }
+        }
+        .padding(.leading, 10).padding(.trailing, 6).padding(.vertical, 6)
+        .contentShape(Rectangle())
+        .listRow(selected: selected)
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .onTapGesture(perform: onOpen)
+        .agentControl("chat.item:" + chat.title, "\(chat.title) (\(chat.agent.name))", role: "item", selected: selected, action: onOpen)
+    }
+
+    private var when: String {
+        if Calendar.current.isDateInToday(chat.date) || Calendar.current.isDateInYesterday(chat.date) {
+            return chat.date.formatted(date: .omitted, time: .shortened)
+        }
+        return chat.date.formatted(.dateTime.day().month(.abbreviated))
+    }
+}
+
+// MARK: The page of a provider: the key, the model, the mode
+
+struct ChatSetupView: View {
+    @ObservedObject var store: ChatStore
+    let agent: AIAgent
+    @ObservedObject private var library = ChatLibrary.shared
+    let onClose: () -> Void
+    @State private var keyField = ""
+
+    private var ready: Bool { library.isReady(agent) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ChatHeader(title: agent.name, onClose: onClose) {
+                ActionButton(icon: .arrowLeft, help: "Back", agentID: "chat.back") { store.screen = .chat }
+            } trailing: { EmptyView() }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if agent == .localAI && !ready {
+                        LocalAIUnavailable()
+                    } else {
+                        intro
+                        if agent != .localAI {
+                            keySection
+                            modelSection
                         }
-                        if store.hasKey {
-                            VSButton(title: "Remove Key", secondary: true) { store.setKey("") }
-                        }
-                    }
-                    Text(store.provider.keyHelp)
-                        .font(.system(size: 11)).foregroundStyle(VS.descFg).fixedSize(horizontal: false, vertical: true)
-                    Link("Open \(store.provider.consoleName)", destination: URL(string: store.provider.consoleURL)!)
-                        .font(.system(size: 12)).foregroundStyle(VS.accent)
-                        .agentControl("chat.openConsole", "Open \(store.provider.consoleName) (in Safari)", role: "link") {
-                            if let u = URL(string: store.provider.consoleURL) { UIApplication.shared.open(u) }
-                        }
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
-                        Text("MODEL").font(.system(size: 11, weight: .semibold)).foregroundStyle(VS.descFg)
-                        Spacer()
-                        if store.loadingModels {
-                            ProgressView().controlSize(.mini)
-                        } else if store.hasKey {
-                            ActionButton(icon: .refresh, help: "Refresh the list of models", size: 22, iconSize: 13,
-                                         agentID: "chat.refreshModels") { store.refreshModels() }
-                        }
-                    }
-                    if let e = store.modelsError {
-                        Text(e).font(.system(size: 11)).foregroundStyle(Color(hex: 0xF48771)).fixedSize(horizontal: false, vertical: true)
-                    }
-                    ForEach(store.models) { m in
-                        choiceRow(m.name, m.detail, store.model == m.id) { store.model = m.id }
+                        modeSection
+                        if ready { VSButton(title: "Start Chatting") { store.newChat(agent) } }
                     }
                 }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("MODE").font(.system(size: 11, weight: .semibold)).foregroundStyle(VS.descFg)
-                    ForEach(ChatMode.allCases) { m in
-                        choiceRow(m.rawValue, m.detail, store.mode == m) { store.mode = m }
-                    }
+                .padding(16)
+            }
+        }
+    }
+
+    private var intro: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                AIAgentMark(agent: agent, size: 22)
+                Text(agent.name).font(.system(size: 20, weight: .semibold)).foregroundStyle(VS.fg)
+            }
+            Text(agent == .localAI
+                 ? "Apple's model, on this iPad: it works offline and nothing leaves the device. It can read your files, explain errors, change your code and run it."
+                 : agent.chatIntro)
+                .font(.system(size: 13)).foregroundStyle(VS.descFg).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var keySection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("API KEY").font(.system(size: 11, weight: .semibold)).foregroundStyle(VS.descFg)
+            // agent: skip the key is typed only by the user
+            SecureField("", text: $keyField, prompt: Text(ready ? "•••••••• (saved)" : agent.keyPrompt).foregroundStyle(Color(hex: 0x989898)))
+                .font(.system(size: 13, design: .monospaced)).foregroundStyle(VS.fg)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .onSubmit(saveKey)
+                .padding(.horizontal, 8).frame(height: 28)
+                .background(VS.input)
+                .overlay(RoundedRectangle(cornerRadius: 2).stroke(VS.inputBorder, lineWidth: 1))
+            HStack(spacing: 8) {
+                VSButton(title: "Save Key", enabled: !keyField.trimmingCharacters(in: .whitespaces).isEmpty, action: saveKey)
+                if ready { VSButton(title: "Remove Key", secondary: true) { library.setKey("", for: agent) } }
+            }
+            Text(agent.keyHelp)
+                .font(.system(size: 11)).foregroundStyle(VS.descFg).fixedSize(horizontal: false, vertical: true)
+            Link("Open \(agent.consoleName)", destination: URL(string: agent.consoleURL)!)
+                .font(.system(size: 12)).foregroundStyle(VS.accent)
+                .agentControl("chat.openConsole", "Open \(agent.consoleName) (in Safari)", role: "link") {
+                    if let u = URL(string: agent.consoleURL) { UIApplication.shared.open(u) }
                 }
-                if store.mode == .agent {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("WHAT \(store.provider.name.uppercased()) CAN DO (AGENT MODE)").font(.system(size: 11, weight: .semibold)).foregroundStyle(VS.descFg)
-                        AgentAccessPicker()
-                    }
-                }
-                if store.hasKey {
-                    VSButton(title: "Start Chatting", secondary: true) { store.settingsOpen = false }
+        }
+    }
+
+    private func saveKey() {
+        guard !keyField.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        library.setKey(keyField, for: agent)
+        keyField = ""
+    }
+
+    private var modelSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text("MODEL OF THE NEW CHATS").font(.system(size: 11, weight: .semibold)).foregroundStyle(VS.descFg)
+                Spacer()
+                if library.loadingModels.contains(agent) {
+                    ProgressView().controlSize(.mini)
+                } else if ready {
+                    ActionButton(icon: .refresh, help: "Refresh the list of models", size: 22, iconSize: 13,
+                                 agentID: "chat.refreshModels") { library.refreshModels(agent) }
                 }
             }
-            .padding(16)
+            if let e = library.modelsError[agent] {
+                Text(e).font(.system(size: 11)).foregroundStyle(Color(hex: 0xF48771)).fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(library.models(agent)) { m in
+                choiceRow(m.name, m.detail, library.defaultModel(agent) == m.id) {
+                    library.setDefaultModel(m.id, agent)
+                    if store.current.isNew && store.current.agent == agent { store.current.model = m.id }
+                }
+            }
+        }
+    }
+
+    private var modeSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("MODE").font(.system(size: 11, weight: .semibold)).foregroundStyle(VS.descFg)
+                ForEach(ChatMode.allCases) { m in
+                    choiceRow(m.rawValue, m.detail, store.mode == m) { store.mode = m }
+                }
+            }
+            if store.mode == .agent {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("WHAT THE AI CAN DO (AGENT MODE)").font(.system(size: 11, weight: .semibold)).foregroundStyle(VS.descFg)
+                    AgentAccessPicker()
+                }
+            }
         }
     }
 
@@ -585,7 +627,7 @@ struct ChatPanel: View {
                     .font(.system(size: 14)).foregroundStyle(on ? VS.accent : VS.descFg)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).font(.system(size: 13)).foregroundStyle(VS.fg)
-                    Text(detail).font(.system(size: 11)).foregroundStyle(VS.descFg)
+                    if !detail.isEmpty { Text(detail).font(.system(size: 11)).foregroundStyle(VS.descFg) }
                 }
                 Spacer()
             }
@@ -595,6 +637,43 @@ struct ChatPanel: View {
         .buttonStyle(.plain)
         .agentControl("chat.choice:" + title, title + " — " + detail, role: "option", selected: on, action: action)
     }
+}
+
+// MARK: The chat
+
+struct ChatView: View {
+    @ObservedObject var store: ChatStore
+    @ObservedObject var chat: ChatConversation
+    @ObservedObject private var library = ChatLibrary.shared
+    @ObservedObject var ws: Workspace
+    let onClose: () -> Void
+    @FocusState private var inputFocused: Bool
+
+    private var ready: Bool { library.isReady(chat.agent) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ChatHeader(title: chat.isNew ? "New Chat" : chat.title, onClose: onClose) {
+                ActionButton(icon: .history, help: "All Chats", agentID: "chat.list") { store.screen = .list }
+            } trailing: {
+                ActionButton(icon: .newSession, help: "New Chat", enabled: !chat.isNew, agentID: "chat.new") { store.newChat() }
+                ActionButton(icon: .settingsGear, help: "\(chat.agent.name) Settings", agentID: "chat.settings") { store.screen = .setup(chat.agent) }
+            }
+            messageList
+            if ready { inputBox } else { notReady }
+        }
+        .onAppear { chat.load() }
+    }
+
+    // a chat whose AI has no key any more (or a new one with nothing set up)
+    private var notReady: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(chat.agent == .localAI ? "The local AI can't be used now." : "\(chat.agent.name) needs an API key to answer.")
+                .font(.system(size: 12)).foregroundStyle(VS.descFg)
+            VSButton(title: chat.agent == .localAI ? "Why?" : "Set Up \(chat.agent.name)", wide: true) { store.screen = .setup(chat.agent) }
+        }
+        .padding(12)
+    }
 
     // MARK: Messages
 
@@ -602,8 +681,8 @@ struct ChatPanel: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    if store.messages.isEmpty { welcome }
-                    ForEach(store.messages) { m in
+                    if chat.messages.isEmpty { welcome }
+                    ForEach(chat.messages) { m in
                         messageView(m).id(m.id)
                     }
                     Color.clear.frame(height: 4).id("bottom")
@@ -612,25 +691,56 @@ struct ChatPanel: View {
                 .padding(.vertical, 12)
             }
             .scrollDismissesKeyboard(.interactively)
-            .onChange(of: store.messages) { _, _ in proxy.scrollTo("bottom", anchor: .bottom) }
+            .onAppear { if !chat.messages.isEmpty { proxy.scrollTo("bottom", anchor: .bottom) } }
+            .onChange(of: chat.messages) { _, m in if !m.isEmpty { proxy.scrollTo("bottom", anchor: .bottom) } }
         }
     }
 
+    // a new chat: which AI, and a few ideas
     private var welcome: some View {
         VStack(alignment: .leading, spacing: 10) {
-            AIAgentMark(agent: store.provider, size: 30)
-            Text("Ask \(store.provider.name)").font(.system(size: 18, weight: .semibold)).foregroundStyle(VS.fg)
-            Text(store.mode == .agent ? "Agent mode: \(store.provider.name) can edit your files and run them." : "Ask mode: \(store.provider.name) reads your files and answers.")
+            AIAgentMark(agent: chat.agent, size: 30)
+            Text("Ask \(chat.agent.name)").font(.system(size: 18, weight: .semibold)).foregroundStyle(VS.fg)
+            Text(store.mode == .agent ? "Agent mode: \(chat.agent.name) can edit your files and run them." : "Ask mode: \(chat.agent.name) reads your files and answers.")
                 .font(.system(size: 12)).foregroundStyle(VS.descFg)
-            VStack(alignment: .leading, spacing: 6) {
-                suggestion("Explain this file")
-                suggestion("Why does my code give this error?")
-                suggestion("Add comments to the code")
-                suggestion("Write tests for the functions of this file")
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                ForEach(ChatLibrary.agents, id: \.self) { a in agentCard(a) }
             }
-            .padding(.top, 4)
+            .padding(.vertical, 6)
+            if ready {
+                VStack(alignment: .leading, spacing: 6) {
+                    suggestion("Explain this file")
+                    suggestion("Why does my code give this error?")
+                    suggestion("Add comments to the code")
+                    suggestion("Write tests for the functions of this file")
+                }
+            }
         }
-        .padding(.top, 20)
+        .padding(.top, 12)
+    }
+
+    private func agentCard(_ a: AIAgent) -> some View {
+        let on = chat.agent == a
+        let set = library.isReady(a)
+        return Button { store.choose(a) } label: {
+            HStack(spacing: 8) {
+                AIAgentMark(agent: a, size: 18).opacity(set ? 1 : 0.55)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(a.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(set ? VS.fg : VS.descFg)
+                    Text(library.state(a)).font(.system(size: 11)).foregroundStyle(VS.descFg)
+                }
+                .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(on ? Color(hex: a.color).opacity(0.10) : Color.white.opacity(0.03), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(on ? Color(hex: a.color).opacity(0.6) : VS.widgetBorder, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .agentControl("chat.agent:" + a.rawValue, set ? "Chat with \(a.name)" : "Set up \(a.name)", role: "option",
+                      value: library.state(a), selected: on) { store.choose(a) }
     }
 
     private func suggestion(_ s: String) -> some View {
@@ -671,7 +781,7 @@ struct ChatPanel: View {
                     toolRow(call)
                 }
             }
-            if m.role == .assistant && m.blocks.isEmpty && m.error == nil && store.busy && m.id == store.messages.last?.id {
+            if m.role == .assistant && m.blocks.isEmpty && m.error == nil && chat.busy && m.id == chat.messages.last?.id {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
                     Text("Thinking…").font(.system(size: 12)).foregroundStyle(VS.descFg)
@@ -702,9 +812,9 @@ struct ChatPanel: View {
                 if c.undone {
                     Text("Undone").font(.system(size: 11)).foregroundStyle(VS.descFg)
                 } else {
-                    Button("Undo") { store.undo(c) }
+                    Button("Undo") { chat.undo(c, store.tools) }
                         .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(VS.accent)
-                        .agentControl("chat.undo:" + c.title, "Undo: " + c.title) { store.undo(c) }
+                        .agentControl("chat.undo:" + c.title, "Undo: " + c.title) { chat.undo(c, store.tools) }
                 }
             }
         }
@@ -735,16 +845,16 @@ struct ChatPanel: View {
                 .agentControl("chat.includeFile", "Attach the open file " + Workspace.displayName(n) + " to the question", role: "toggle",
                               value: store.includeFile ? "on" : "off", selected: store.includeFile) { store.includeFile.toggle() }
             }
-            QuickPromptList(text: input) { p in
-                input = ""
+            QuickPromptList(text: chat.draft) { p in
+                chat.draft = ""
                 store.send(p.prompt)
             }
-            TextField("", text: $input, prompt: Text(store.mode == .agent ? "Ask \(store.provider.name) to change your code… (/ for quick prompts)" : "Ask \(store.provider.name)… (/ for quick prompts)")
+            TextField("", text: $chat.draft, prompt: Text(store.mode == .agent ? "Ask \(chat.agent.name) to change your code… (/ for quick prompts)" : "Ask \(chat.agent.name)… (/ for quick prompts)")
                 .foregroundStyle(Color(hex: 0x989898)), axis: .vertical)
                 .font(.system(size: 13)).foregroundStyle(VS.fg)
                 .lineLimit(1...10)
                 .focused($inputFocused)
-                .agentField("chat.input", "Message to the \(store.provider.name) chat of Idle Pro (API key)", text: $input,
+                .agentField("chat.input", "Message to \(chat.agent.name) in the chat of Idle Pro", text: $chat.draft,
                             submit: { submit() }, focus: { inputFocused = true })
                 .onKeyPress(.return, phases: .down) { press in
                     if press.modifiers.contains(.shift) { return .ignored }
@@ -764,21 +874,12 @@ struct ChatPanel: View {
                 .agentMenu("chat.mode", "Mode of the chat (Ask / Agent)", value: store.mode.rawValue) {
                     ChatMode.allCases.map { m in VSMenuItem.item(m.rawValue, checked: store.mode == m) { store.mode = m } }
                 }
-                Menu {
-                    ForEach(store.models) { m in
-                        Button { store.model = m.id } label: { Text(m.name + (store.model == m.id ? "  ✓" : "")) }
-                    }
-                } label: {
-                    Text(store.modelName).font(.system(size: 11)).foregroundStyle(VS.descFg).lineLimit(1)
-                }
-                .agentMenu("chat.model", "Model of the chat", value: store.modelName) {
-                    store.models.map { m in VSMenuItem.item(m.name, checked: store.model == m.id) { store.model = m.id } }
-                }
+                modelMenu
                 Spacer()
-                if store.busy {
-                    ActionButton(icon: .stopCircle, help: "Stop", agentID: "chat.stop") { store.stop() }
+                if chat.busy {
+                    ActionButton(icon: .stopCircle, help: "Stop", agentID: "chat.stop") { chat.stop() }
                 } else {
-                    ActionButton(icon: .send, help: "Send (⏎)", color: input.trimmingCharacters(in: .whitespaces).isEmpty ? VS.descFg : VS.accent,
+                    ActionButton(icon: .send, help: "Send (⏎)", color: chat.draft.trimmingCharacters(in: .whitespaces).isEmpty ? VS.descFg : VS.accent,
                                  agentID: "chat.send") {
                         submit()
                     }
@@ -802,10 +903,62 @@ struct ChatPanel: View {
         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
     }
 
+    // the model of this chat; the other AIs start a new chat
+    private var modelMenu: some View {
+        Menu {
+            ForEach(library.models(chat.agent)) { m in
+                Button { store.choose(model: m.id) } label: { Text(m.name + (chat.model == m.id ? "  ✓" : "")) }
+            }
+            Divider()
+            ForEach(others, id: \.self) { a in otherAgent(a) }
+        } label: {
+            HStack(spacing: 4) {
+                AIAgentMark(agent: chat.agent, size: 11)
+                Text(library.modelName(chat.model, chat.agent)).font(.system(size: 11)).foregroundStyle(VS.descFg).lineLimit(1)
+                Codicon(.chevronDown, size: 10, color: VS.descFg)
+            }
+        }
+        .agentMenu("chat.model", "Model of the chat, and the other AIs (in a new chat)", value: library.modelName(chat.model, chat.agent)) { modelItems() }
+    }
+
+    private var others: [AIAgent] { ChatLibrary.agents.filter { $0 != chat.agent } }
+
+    @ViewBuilder private func otherAgent(_ a: AIAgent) -> some View {
+        if !library.isReady(a) {
+            // agent: skip in the menu chat.model
+            Button("Set Up \(a.name)…") { store.screen = .setup(a) }
+        } else if library.models(a).count == 1 {
+            // agent: skip in the menu chat.model
+            Button("New Chat with \(a.name)") { store.newChat(a) }
+        } else {
+            // agent: skip in the menu chat.model
+            Menu("New Chat with \(a.name)") {
+                ForEach(library.models(a)) { m in
+                    // agent: skip in the menu chat.model
+                    Button(m.name) { store.newChat(a, model: m.id) }
+                }
+            }
+        }
+    }
+
+    private func modelItems() -> [VSMenuItem] {
+        var out: [VSMenuItem] = library.models(chat.agent).map { m in
+            VSMenuItem.item(m.name, checked: chat.model == m.id) { store.choose(model: m.id) }
+        }
+        for a in others {
+            if library.isReady(a) {
+                out.append(.item("New Chat with \(a.name)") { store.newChat(a) })
+            } else {
+                out.append(.item("Set Up \(a.name)…") { store.screen = .setup(a) })
+            }
+        }
+        return out
+    }
+
     private func submit() {
-        let t = input
-        guard !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !store.busy else { return }
-        input = ""
+        let t = chat.draft
+        guard !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !chat.busy else { return }
+        chat.draft = ""
         store.send(QuickPrompt.expand(t))
     }
 }

@@ -81,17 +81,18 @@ extension ContentView {
             return AgentTools.ok("Moved \(p) to group \(min(to, groups.count - 1)).")
         case "right":
             switch value {
-            case "claude": if !showChat { toggleChat() }
-            case "local_ai": if !showLocalAI { toggleLocalAI() }
+            case "chat", "claude": openChat()
+            case "local_ai":
+                chat.choose(.localAI)
+                openChat()
             case "preview": showLivePreview()
             case "close":
                 withAnimation(.easeInOut(duration: 0.15)) {
                     showChat = false
-                    showLocalAI = false
                     showPreview = false
                 }
             default:
-                return AgentTools.fail("value must be claude, local_ai, preview or close (PDFs open in a tab: the pdf tool).")
+                return AgentTools.fail("value must be chat, local_ai, preview or close (PDFs open in a tab: the pdf tool).")
             }
             return AgentTools.ok("Right side bar: \(value).")
         case "new_window":

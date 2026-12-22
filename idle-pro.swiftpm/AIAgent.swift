@@ -9,7 +9,7 @@ import UIKit
 // ChatGPT one is a black shape, drawn in the color of the place). The local AI always has the two stars,
 // purple.
 
-enum AIAgent: String, CaseIterable {
+enum AIAgent: String, CaseIterable, Codable {
     case claude, localAI, chatGPT, gemini
 
     // the AI working now (read from any thread: the terminal marks its lines from the Python thread)

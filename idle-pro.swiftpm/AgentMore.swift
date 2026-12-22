@@ -17,7 +17,7 @@ extension AgentTools {
                              "path": str("The file (default: the active one)"), "line": int(), "column": int(),
                              "end_line": int(), "end_column": int()], ["action"])),
         Spec(name: "layout",
-             description: "The window: view (value: explorer, search, scm, debug, extensions, liveShare), hide_side_bar, panel (value: problems, output, debugConsole, terminal, ports), hide_panel, maximize_panel, split (split the editor), layout (value: single, twoColumns, threeColumns, twoRows, grid), close_group (group from 0), tabs (list the tabs of every group), close_tab (path), move_tab (path, group), right (value: claude, local_ai, preview, close), new_window.",
+             description: "The window: view (value: explorer, search, scm, debug, extensions, liveShare), hide_side_bar, panel (value: problems, output, debugConsole, terminal, ports), hide_panel, maximize_panel, split (split the editor), layout (value: single, twoColumns, threeColumns, twoRows, grid), close_group (group from 0), tabs (list the tabs of every group), close_tab (path), move_tab (path, group), right (the secondary side bar; value: chat, local_ai, preview, close), new_window.",
              schema: schema(["action": choice(["view", "hide_side_bar", "panel", "hide_panel", "maximize_panel", "split", "layout", "close_group", "tabs", "close_tab", "move_tab", "right", "new_window"]),
                              "value": str(), "group": int(), "path": str()], ["action"])),
         Spec(name: "theme",

@@ -2,7 +2,7 @@ import SwiftUI
 import Foundation
 
 // MARK: - The API key chat for Claude, ChatGPT and Gemini (phase 2, 17 Dec)
-// The Chat panel (ChatStore) talks to the AI chosen in the AI panel with the user's own key (Keychain):
+// Each chat (ChatConversation) talks to its AI with the user's own key (Keychain):
 //   Claude  → Anthropic Messages API (streaming, tool_use)
 //   ChatGPT → OpenAI Responses API (streaming, function calls; the conversation stays on OpenAI's side through
 //             previous_response_id, so reasoning models keep their reasoning between tool calls)
@@ -78,8 +78,8 @@ struct ChatModel: Identifiable, Hashable {
     static func defaults(_ a: AIAgent) -> [ChatModel] {
         switch a {
         case .claude:
-            return [ChatModel(id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", detail: "Fast and smart: the best for coding"),
-                    ChatModel(id: "claude-opus-5-5", name: "Claude Opus 5.5", detail: "The most capable, for hard problems"),
+            return [ChatModel(id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6", detail: "Fast and smart: the best for coding"),
+                    ChatModel(id: "claude-opus-5-6", name: "Claude Opus 5.6", detail: "The most capable, for hard problems"),
                     ChatModel(id: "claude-haiku-5-5", name: "Claude Haiku 5.5", detail: "The quickest and cheapest")]
         case .chatGPT:
             return [ChatModel(id: "gpt-6.3-astra", name: "GPT-6.3 Astra", detail: "The newest flagship model"),
@@ -90,7 +90,7 @@ struct ChatModel: Identifiable, Hashable {
                     ChatModel(id: "gemini-3.5-flash-lite", name: "Gemini 3.5 Flash-Lite", detail: "The quickest · in the free tier"),
                     ChatModel(id: "gemini-4-argon", name: "Gemini 4 Argon", detail: "The most capable · paid")]
         case .localAI:
-            return []
+            return [ChatModel(id: "apple-on-device", name: "Apple Intelligence", detail: "On this iPad: offline and private")]
         }
     }
 
@@ -193,6 +193,18 @@ protocol ChatBackend: AnyObject {
     func addResults(_ results: [(ChatCall, AgentResult)])
     // the question goes out of the history (an error: it can be asked again)
     func rollback()
+    // the history, as JSON, to keep the chat when the app closes
+    func saved() -> Any?
+    func restore(_ o: Any)
+}
+
+// The history without its pictures (screenshots, figures): megabytes for each one, and seen already
+private func withoutImages(_ v: Any) -> Any {
+    if let a = v as? [Any] { return a.map(withoutImages) }
+    guard let d = v as? [String: Any] else { return v }
+    if (d["type"] as? String) == "image", d["source"] != nil { return ["type": "text", "text": "(a picture, seen before)"] }
+    if d["inlineData"] != nil { return ["text": "(a picture, seen before)"] }
+    return d.mapValues(withoutImages)
 }
 
 // Server-sent events: open the stream (an error answer is read whole and thrown), then the "data:" lines as JSON
@@ -227,6 +239,13 @@ final class AnthropicBackend: ChatBackend {
     private var sendBase = 0                     // where the last question started in it
 
     func reset() { api = []; sendBase = 0 }
+
+    func saved() -> Any? { ["api": withoutImages(api)] }
+
+    func restore(_ o: Any) {
+        api = (o as? [String: Any])?["api"] as? [[String: Any]] ?? []
+        sendBase = api.count
+    }
 
     func beginTurn(_ userText: String) {
         var content: [[String: Any]] = []
@@ -347,6 +366,15 @@ final class OpenAIBackend: ChatBackend {
 
     func reset() { lastResponse = nil; turnStart = nil; next = []; pending = [] }
 
+    func saved() -> Any? { lastResponse.map { ["last": $0, "pending": pending] as [String: Any] } }
+
+    func restore(_ o: Any) {
+        reset()
+        let d = o as? [String: Any]
+        lastResponse = d?["last"] as? String
+        pending = d?["pending"] as? [String] ?? []
+    }
+
     func beginTurn(_ userText: String) {
         var items: [[String: Any]] = pending.map { ["type": "function_call_output", "call_id": $0, "output": "Stopped by the user."] }
         pending = []
@@ -457,6 +485,21 @@ final class GeminiBackend: ChatBackend {
     private var counter = 0
 
     func reset() { contents = []; sendBase = 0; pending = []; withID = []; counter = 0 }
+
+    func saved() -> Any? {
+        ["contents": withoutImages(contents), "pending": pending.map { ["id": $0.id, "name": $0.name] },
+         "withID": Array(withID), "counter": counter] as [String: Any]
+    }
+
+    func restore(_ o: Any) {
+        reset()
+        guard let d = o as? [String: Any] else { return }
+        contents = d["contents"] as? [[String: Any]] ?? []
+        sendBase = contents.count
+        pending = (d["pending"] as? [[String: String]] ?? []).map { ChatCall(id: $0["id"] ?? "", name: $0["name"] ?? "", input: [:]) }
+        withID = Set(d["withID"] as? [String] ?? [])
+        counter = d["counter"] as? Int ?? 0
+    }
 
     private func response(_ c: ChatCall, _ result: [String: Any]) -> [String: Any] {
         var fr: [String: Any] = ["name": c.name, "response": result]

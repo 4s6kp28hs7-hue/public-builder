@@ -226,9 +226,10 @@ enum RemoteTools {
     }
 
     // Run once after connecting. The ones with a slow start (a Java or BEAM machine) don't get --version;
-    // on a Mac without the developer tools /usr/bin/gcc, python3… only open a window that offers to install them.
+    // on a Mac without the developer tools /usr/bin/gcc, python3… only open a window that offers to install them
+    // (after an update of macOS the folder of the tools can still be there, but broken: xcrun says it).
     static let probe: String = """
-    if [ "$(uname -s)" = Darwin ] && ! xcode-select -p >/dev/null 2>&1; then stub=1; fi
+    if [ "$(uname -s)" = Darwin ] && { ! xcode-select -p >/dev/null 2>&1 || ! /usr/bin/xcrun -f clang >/dev/null 2>&1; }; then stub=1; fi
     for t in \(all.joined(separator: " ")); do
       p=$(command -v "$t" 2>/dev/null) || continue
       case "$p" in /*) ;; *) continue ;; esac
