@@ -422,9 +422,7 @@ extension ContentView {
             bindRemote()
             let want = input["path"] as? String ?? ""
             guard !want.isEmpty else { return AgentTools.fail("Give path.") }
-            let before = ws.notice
-            await r.openFolder(want)
-            return ws.notice != before && ws.notice?.hasPrefix("Can't open") == true ? AgentTools.fail(ws.notice ?? "") : AgentTools.ok("Folder open: \(r.folder ?? "")")
+            return await r.openFolder(want) ? AgentTools.ok("Folder open: \(r.folder ?? "")") : AgentTools.fail(ws.notice ?? "Can't open \(want).")
         case "disconnect":
             r.disconnect()
             return AgentTools.ok("Disconnected.")

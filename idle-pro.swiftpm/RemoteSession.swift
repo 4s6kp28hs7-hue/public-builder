@@ -248,12 +248,16 @@ final class RemoteSession: ObservableObject {
     private var closing = false
     private(set) var reconnecting = false
     private var refreshing = false
+    private var opening = false            // a folder is being opened: the refresh of the one before stops
     private var syncTask: Task<Void, Never>?
     private var uploadFailed = Set<String>()
 
     // folders never copied (too big, or not code)
     static let skipFolders: Set<String> = ["node_modules", "__pycache__", "venv", ".venv", "env", "build", "dist",
                                            "target", "Library", "snap", "go", ".git"]
+    // folders that macOS shows as one file (the Photos library, apps…): not source code
+    static let packages: Set<String> = ["photoslibrary", "musiclibrary", "tvlibrary", "imovielibrary", "theater", "fcpbundle",
+                                        "app", "framework", "xcframework", "xcarchive", "bundle", "aplibrary", "logicx", "band"]
     static let maxFiles = 1500
     static let maxText: UInt64 = 2_000_000
     static let maxBinary: UInt64 = 20_000_000
@@ -538,10 +542,10 @@ final class RemoteSession: ObservableObject {
     }
 
     // The files of the folder and its subfolders
-    private func scan(_ s: SFTPClient, _ root: String) async throws -> Scan {
+    private func scan(_ s: SFTPClient, _ root: String, stop: @MainActor () -> Bool = { false }) async throws -> Scan {
         var r = Scan()
         var queue: [(String, String, Int)] = [(root, "", 0)]
-        while !queue.isEmpty {
+        while !queue.isEmpty, !stop() {
             if r.files.count >= RemoteSession.maxFiles { r.truncated = true; break }
             let (abs, rel, depth) = queue.removeFirst()
             let entries: [SFTPEntry]
@@ -554,7 +558,8 @@ final class RemoteSession: ObservableObject {
                 let p = rel.isEmpty ? e.name : rel + "/" + e.name
                 let a = abs == "/" ? "/" + e.name : abs + "/" + e.name
                 if e.isDirectory {
-                    if e.name.hasPrefix(".") || RemoteSession.skipFolders.contains(e.name) || depth >= 8 { continue }
+                    if e.name.hasPrefix(".") || RemoteSession.skipFolders.contains(e.name)
+                        || RemoteSession.packages.contains((e.name as NSString).pathExtension.lowercased()) || depth >= 8 { continue }
                     r.dirs.append(p)
                     queue.append((a, p, depth + 1))
                 } else if e.name != ".DS_Store", e.size <= (Workspace.isText(e.name) ? RemoteSession.maxText : RemoteSession.maxBinary) {
@@ -568,8 +573,14 @@ final class RemoteSession: ObservableObject {
 
     private func key(_ h: RemoteHost, _ path: String) -> String { h.label + ":" + path }
 
-    func openFolder(_ raw: String) async {
-        guard let s = sftp, let h = connected, let ws = ws else { return }
+    @discardableResult
+    func openFolder(_ raw: String) async -> Bool {
+        while opening { try? await Task.sleep(nanoseconds: 50_000_000) }
+        guard let s = sftp, let h = connected, let ws = ws else { return false }
+        opening = true
+        defer { opening = false }
+        // the refresh of the folder open now ends first: its files must not arrive in the new copy
+        while refreshing { try? await Task.sleep(nanoseconds: 30_000_000) }
         ws.flush()
         await drainOps(20)                   // the changes of the folder open now
         status = "Opening \(raw)…"
@@ -583,9 +594,12 @@ final class RemoteSession: ObservableObject {
             let found = try await scan(s, path)
             // the text files first; images, PDFs… arrive right after, with the folder already open
             let list = found.files.filter { Workspace.isText($0.key) }
-            let dir = RemoteSession.mirrorURL(h)
+            // downloaded next to the copy open now, which is replaced only at the end
+            let copy = RemoteSession.mirrorURL(h)
+            let dir = copy.appendingPathExtension("new")
             let fm = FileManager.default
             try? fm.removeItem(at: dir)
+            defer { try? fm.removeItem(at: dir) }
             try fm.createDirectory(at: dir, withIntermediateDirectories: true)
             for d in found.dirs { try? fm.createDirectory(at: dir.appendingPathComponent(d), withIntermediateDirectories: true) }
             var idx: [String: (UInt64, UInt32)] = [:]
@@ -598,6 +612,15 @@ final class RemoteSession: ObservableObject {
                 if bytes.contains(0) { continue }              // not text, whatever its name says
                 Workspace.coordWrite(String(decoding: bytes, as: UTF8.self), to: dir.appendingPathComponent(rel))
             }
+            // what was typed meanwhile goes to the folder open until now
+            for _ in 0..<5 {
+                ws.flush(sync: true)
+                if ops.pending == 0 { break }
+                await drainOps(10)
+            }
+            guard sftp != nil, connected?.id == h.id else { throw SSHError.closed }
+            try? fm.removeItem(at: copy)
+            try fm.moveItem(at: dir, to: copy)
             index = idx
             remoteDirs = Set(found.dirs)
             uploadFailed = []
@@ -605,7 +628,7 @@ final class RemoteSession: ObservableObject {
             cwd = path
             ws.remoteOps = nil
             let name = (path as NSString).lastPathComponent
-            ws.openMirror(dir, title: "\(name.isEmpty ? "/" : name) [SSH: \(h.host)]")
+            ws.openMirror(copy, title: "\(name.isEmpty ? "/" : name) [SSH: \(h.host)]")
             let input = opInput, count = ops
             ws.remoteOps = { op in
                 count.add()
@@ -620,8 +643,10 @@ final class RemoteSession: ObservableObject {
                 notify("The folder is big: only the first \(RemoteSession.maxFiles) files were opened.")
             }
             if found.files.count > list.count { Task { await refreshFromRemote() } }
+            return true
         } catch {
             notify("Can't open \(raw): \(error.localizedDescription)")
+            return false
         }
     }
 
@@ -643,7 +668,7 @@ final class RemoteSession: ObservableObject {
 
     // What changed on the computer comes to the copy; what is only in the copy (files pasted, extracted…) goes there
     func refreshFromRemote(quiet: Bool = true) async {
-        guard let s = sftp, let path = folder, let ws = ws, copyIsOpen, !refreshing else { return }
+        guard let s = sftp, let path = folder, let ws = ws, copyIsOpen, !refreshing, !opening else { return }
         refreshing = true
         defer { refreshing = false }
         do {
@@ -651,8 +676,8 @@ final class RemoteSession: ObservableObject {
             await uploadNewFiles()
             // a change made on the iPad while this reads: the list is already old, the next time will do
             let start = ops.total
-            func stale() -> Bool { ops.total != start || folder != path || sftp == nil || !copyIsOpen }
-            let found = try await scan(s, path)
+            func stale() -> Bool { opening || ops.total != start || folder != path || sftp == nil || !copyIsOpen }
+            let found = try await scan(s, path, stop: stale)
             if stale() { return }
             let dir = ws.absoluteURL("")
             for d in found.dirs where !remoteDirs.contains(d) {

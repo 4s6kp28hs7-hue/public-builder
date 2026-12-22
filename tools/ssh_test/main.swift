@@ -57,6 +57,34 @@ func runAll(_ folder: String) async throws {
     let sftp = try await SFTPClient.open(c)
     print("connected, home \(try await sftp.realpath("."))")
 
+    // many SFTP requests at the same time: every answer goes to its request
+    let base = "/tmp/sftp_test_\(getpid())"
+    try await sftp.mkdir(base)
+    let bad = await withTaskGroup(of: String?.self) { g in
+        for k in 0..<24 {
+            g.addTask {
+                do {
+                    let d = base + "/d\(k)", f = d + "/f\(k).bin"
+                    try await sftp.mkdir(d)
+                    let data = [UInt8](repeating: UInt8(k), count: k % 4 == 0 ? 3_000_000 : 40_000 + k)
+                    try await sftp.write(f, data)
+                    for _ in 0..<10 {
+                        let names = try await sftp.list(d).map(\.name)
+                        if names != ["f\(k).bin"] { return "list \(k): \(names)" }
+                        let real = try await sftp.realpath(d)
+                        if !real.hasSuffix(d) { return "realpath \(k): \(real)" }
+                    }
+                    return try await sftp.read(f) == data ? nil : "read \(k): other bytes"
+                } catch { return "\(k): \(error.localizedDescription)" }
+            }
+        }
+        var out: [String] = []
+        for await r in g { if let r = r { out.append(r) } }
+        return out
+    }
+    check("SFTP requests at the same time", bad.isEmpty, bad.prefix(5).joined(separator: "; "))
+    try? FileManager.default.removeItem(atPath: base)
+
     // languages
     let cap = Capture()
     let pc = try await c.openSession()

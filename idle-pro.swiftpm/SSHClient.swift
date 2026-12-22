@@ -867,60 +867,67 @@ actor SSHClient {
 
 // MARK: - SFTP (version 3) on the "sftp" subsystem
 
-final class SSHByteQueue: @unchecked Sendable {
+// The answers of the server, given to the request they belong to (by its id): requests can be made at the
+// same time (the folder that refreshes, a file that is saved, a folder being opened), and their answers
+// must never be exchanged.
+final class SFTPReplies: @unchecked Sendable {
+    typealias Reply = (type: UInt8, body: [UInt8])
     private var buf: [UInt8] = []
     private var closed = false
-    private var waiter: CheckedContinuation<Void, Never>?
+    private var arrived: [UInt32: Reply] = [:]
+    private var waiting: [UInt32: CheckedContinuation<Reply?, Never>] = [:]
     private let lock = NSLock()
 
     func append(_ b: [UInt8]) {
+        var ready: [(CheckedContinuation<Reply?, Never>, Reply)] = []
+        var broken = false
         lock.lock()
         buf += b
-        let w = waiter
-        waiter = nil
+        var i = 0
+        while buf.count - i >= 4 {
+            let n = Int(buf[i]) << 24 | Int(buf[i + 1]) << 16 | Int(buf[i + 2]) << 8 | Int(buf[i + 3])
+            if n < 5 || n > 64_000_000 { broken = true; break }
+            guard buf.count - i - 4 >= n else { break }
+            let body = Array(buf[(i + 4)..<(i + 4 + n)])
+            i += 4 + n
+            // VERSION (2) has no id: it answers INIT, request 0
+            let id = body[0] == 2 ? 0 : UInt32(body[1]) << 24 | UInt32(body[2]) << 16 | UInt32(body[3]) << 8 | UInt32(body[4])
+            let reply: Reply = (body[0], body)
+            if let k = waiting.removeValue(forKey: id) { ready.append((k, reply)) } else { arrived[id] = reply }
+        }
+        if i > 0 { buf.removeFirst(i) }
         lock.unlock()
-        w?.resume()
+        for (k, r) in ready { k.resume(returning: r) }
+        if broken { close() }
     }
 
     func close() {
         lock.lock()
         closed = true
-        let w = waiter
-        waiter = nil
+        let all = Array(waiting.values)
+        waiting = [:]
         lock.unlock()
-        w?.resume()
+        for k in all { k.resume(returning: nil) }
     }
 
-    // n bytes if they're there; nil = wait (the lock is used only in synchronous code)
-    private func take(_ n: Int) throws -> [UInt8]? {
+    private func park(_ k: CheckedContinuation<Reply?, Never>, _ id: UInt32) {
         lock.lock()
-        defer { lock.unlock() }
-        if buf.count >= n {
-            let out = Array(buf[0..<n])
-            buf.removeFirst(n)
-            return out
-        }
-        if closed { throw SSHError.closed }
-        return nil
-    }
-
-    // the continuation resumes at the next append (or at once if something arrived meanwhile)
-    private func park(_ k: CheckedContinuation<Void, Never>, _ n: Int) {
-        lock.lock()
-        if buf.count >= n || closed {
+        if let r = arrived.removeValue(forKey: id) {
             lock.unlock()
-            k.resume()
-            return
+            k.resume(returning: r)
+        } else if closed {
+            lock.unlock()
+            k.resume(returning: nil)
+        } else {
+            waiting[id] = k
+            lock.unlock()
         }
-        waiter = k
-        lock.unlock()
     }
 
-    func read(_ n: Int) async throws -> [UInt8] {
-        while true {
-            if let out = try take(n) { return out }
-            await withCheckedContinuation { (k: CheckedContinuation<Void, Never>) in park(k, n) }
-        }
+    func reply(to id: UInt32) async throws -> Reply {
+        let r = await withCheckedContinuation { (k: CheckedContinuation<Reply?, Never>) in park(k, id) }
+        guard let r = r else { throw SSHError.closed }
+        return r
     }
 }
 
@@ -933,7 +940,7 @@ struct SFTPEntry {
 
 actor SFTPClient {
     private let channel: SSHChannel
-    private let queue = SSHByteQueue()
+    private let replies = SFTPReplies()
     private var nextID: UInt32 = 0
 
     static func open(_ client: SSHClient) async throws -> SFTPClient {
@@ -946,7 +953,7 @@ actor SFTPClient {
 
     private init(_ c: SSHChannel) {
         channel = c
-        let q = queue
+        let q = replies
         c.setHandler { e in
             switch e {
             case .stdout(let d): q.append(d)
@@ -962,28 +969,36 @@ actor SFTPClient {
         w.byte(1)          // INIT
         w.u32(3)
         try await channel.write(w.bytes)
-        let (t, _) = try await readPacket()
-        guard t == 2 else { throw SSHError.message("SFTP didn't start.") }
+        guard try await replies.reply(to: 0).type == 2 else { throw SSHError.message("SFTP didn't start.") }
     }
 
-    private func readPacket() async throws -> (UInt8, SSHReader) {
-        var lr = SSHReader(try await queue.read(4))
-        let n = Int(try lr.u32())
-        let body = try await queue.read(n)
-        return (body[0], SSHReader(body, at: 1))
+    // One request at a time is written (a long one can stop halfway, waiting for room), the answers are
+    // waited for together
+    private var sending = false
+    private var senders: [CheckedContinuation<Void, Never>] = []
+
+    private func send(_ b: [UInt8]) async throws {
+        while sending { await withCheckedContinuation { (k: CheckedContinuation<Void, Never>) in senders.append(k) } }
+        sending = true
+        defer {
+            sending = false
+            if !senders.isEmpty { senders.removeFirst().resume() }
+        }
+        try await channel.write(b)
     }
 
     private func request(_ type: UInt8, _ body: [UInt8]) async throws -> (UInt8, SSHReader) {
         nextID &+= 1
+        if nextID == 0 { nextID = 1 }
+        let id = nextID
         var w = SSHWriter()
         w.u32(UInt32(body.count + 5))
         w.byte(type)
-        w.u32(nextID)
+        w.u32(id)
         w.bytes += body
-        try await channel.write(w.bytes)
-        var (t, r) = try await readPacket()
-        _ = try r.u32()          // the request id (requests are sent one at a time)
-        return (t, r)
+        try await send(w.bytes)
+        let r = try await replies.reply(to: id)
+        return (r.type, SSHReader(r.body, at: 5))
     }
 
     private func check(_ t: UInt8, _ r: inout SSHReader, _ what: String) throws {
