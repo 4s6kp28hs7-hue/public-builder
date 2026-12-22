@@ -357,6 +357,17 @@ extension ContentView {
 
     // MARK: Remote - SSH
 
+    // what a remote command printed, and if it's still there
+    private func remoteAnswer(_ start: OutLine.ID?, _ seconds: Double = 90) async -> AgentResult {
+        let ended = await remoteWait(seconds, stopAtQuestion: true)
+        var t = remoteOutput(after: start)
+        if !ended {
+            let q = py.term.inputPrompt ?? ""
+            t += q.isEmpty ? "\n(still running: remote interrupt stops it)" : "\n\(q)\n(waiting for input: remote input with text)"
+        }
+        return AgentTools.ok(t.isEmpty ? "(no output)" : String(t.suffix(12_000)))
+    }
+
     private func remoteTool(_ action: String, _ input: [String: Any]) async -> AgentResult {
         let r = remote
         switch action {
@@ -381,14 +392,39 @@ extension ContentView {
             return r.connected != nil ? AgentTools.ok("Connected to \(h.label).") : AgentTools.fail(r.status ?? "Couldn't connect.")
         case "run":
             guard r.isConnected else { return AgentTools.fail("Not connected: remote connect first.") }
-            let start = py.term.lines.count
+            guard !r.running else { return AgentTools.fail("A command is already running: remote input answers it, remote interrupt stops it.") }
+            bindRemote()
+            let start = py.term.lines.last?.id
             r.command(input["command"] as? String ?? "")
-            for _ in 0..<600 {
-                try? await Task.sleep(nanoseconds: 100_000_000)
-                if !r.running && py.term.lines.count > start { break }
-            }
-            let out = py.term.lines.dropFirst(start).filter { !$0.output }.map(\.text).joined(separator: "\n")
-            return AgentTools.ok(out.isEmpty ? "(no output)" : String(out.suffix(12_000)))
+            return await remoteAnswer(start)
+        case "input":
+            guard r.running else { return AgentTools.fail("No program is running there.") }
+            let start = py.term.lines.last?.id
+            r.sendInput(input["text"] as? String ?? "")
+            return await remoteAnswer(start)
+        case "interrupt", "eof":
+            guard r.running else { return AgentTools.ok("Nothing is running.") }
+            let start = py.term.lines.last?.id
+            if action == "eof" { r.sendEOF() } else { r.stop() }
+            return await remoteAnswer(start, 5)
+        case "languages":
+            guard r.isConnected else { return AgentTools.fail("Not connected: remote connect first.") }
+            if r.tools.isEmpty || input["refresh"] as? Bool == true { await r.detectTools() }
+            for _ in 0..<300 where r.detecting { try? await Task.sleep(nanoseconds: 100_000_000) }
+            let l = r.languages.map { g in g.0 + ": " + g.1.map { $0.name + ($0.shortVersion.isEmpty ? "" : " " + $0.shortVersion) }.joined(separator: ", ") }
+            return AgentTools.ok(l.isEmpty ? "Nothing found." : (r.os.isEmpty ? "" : r.os + "\n") + l.joined(separator: "\n"))
+        case "refresh":
+            guard r.isConnected else { return AgentTools.fail("Not connected: remote connect first.") }
+            await r.refreshFromRemote()
+            return AgentTools.ok("The folder is up to date.")
+        case "open_folder":
+            guard r.isConnected else { return AgentTools.fail("Not connected: remote connect first.") }
+            bindRemote()
+            let want = input["path"] as? String ?? ""
+            guard !want.isEmpty else { return AgentTools.fail("Give path.") }
+            let before = ws.notice
+            await r.openFolder(want)
+            return ws.notice != before && ws.notice?.hasPrefix("Can't open") == true ? AgentTools.fail(ws.notice ?? "") : AgentTools.ok("Folder open: \(r.folder ?? "")")
         case "disconnect":
             r.disconnect()
             return AgentTools.ok("Disconnected.")

@@ -132,7 +132,15 @@ final class Workspace: ObservableObject {
     private var contents: [String: String] = [:]
     private var dirty = Set<String>()
     private var saveWork: DispatchWorkItem?
-    private var root: URL = Workspace.localRoot
+    private var root: URL = Workspace.localRoot {
+        didSet {
+            // another folder was opened over the copy of a remote one: its files must not go to that computer
+            if root != oldValue, remoteTitle != nil {
+                remoteOps = nil
+                remoteTitle = nil
+            }
+        }
+    }
     private var scoped: URL?
     private let io = DispatchQueue(label: "ws.io")
     private let bookmarkKey = "ws.bookmark.v1"
@@ -344,6 +352,10 @@ final class Workspace: ObservableObject {
         for (path, text) in writes {
             let u = url(path)
             try? FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if GitHash.isMarker(text) {                       // an image, a PDF…: its bytes
+                Workspace.writeGitFile(text, to: u)
+                continue
+            }
             Workspace.coordWrite(text, to: u)
             if contents[path] != nil, dirty.contains(path) == false {
                 contents[path] = text
@@ -357,6 +369,9 @@ final class Workspace: ObservableObject {
         refresh()
         if openChanged { reloadToken += 1 }
     }
+
+    // typed in the editor and not saved yet
+    func isUnsaved(_ path: String) -> Bool { dirty.contains(path) }
 
     // Opens a folder of Repos/ (a repository cloned from GitHub)
     func openRepoFolder(_ name: String) {
@@ -689,6 +704,7 @@ final class Workspace: ObservableObject {
                 guard GitHash.isBinary(text) else { continue }
                 try? FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
                 Workspace.writeGitFile(text, to: u)
+                remoteOps?(.upload(path))
                 continue
             }
             guard Workspace.isText(path) else { continue }

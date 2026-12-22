@@ -1044,7 +1044,7 @@ struct ContentView: View {
         case .run: if !py.running { runTapped() }
         case .debug:
             if py.debug != nil { py.debugCommand("continue") } else { debugTapped() }
-        case .stop: if py.running { py.stop() }
+        case .stop: if remote.running { remote.stop() } else if py.running { py.stop() }
         case .clearTerminal: clearActiveTerminal()
         case .goToError: goToError()
         case .debugContinue: py.debugCommand("continue")
@@ -1399,6 +1399,7 @@ struct ContentView: View {
             if LaunchOptions.current.settingsFiles { SettingsFiles.sync() }    // settings.json may have been edited in Files
             Perf.phase = "Coming back to the app"
             ws.refreshInBackground()
+            remote.wake()                       // iOS closes the SSH connection in the background: it connects again
             // Settings Sync: changes made on another device arrive when you come back to the app
             let acct = AccountStore.shared
             if acct.autoSync && acct.syncFolderName != nil { acct.syncNow() }
@@ -1512,7 +1513,7 @@ struct ContentView: View {
     var canRunActive: Bool {
         if remote.isConnected {
             // on the remote host: every language it has (python3, gcc, java, node…)
-            return activeSpecial == nil && !remote.running && (ws.activeName.flatMap(RemoteSession.runCommand) != nil)
+            return activeSpecial == nil && !remote.running && (ws.activeName.map(RemoteSession.canRun) ?? false)
         }
         // a file can be run while Python is still loading: it starts by itself when Python is ready
         // (a notebook needs its kernel, so it still waits for Python)
@@ -1530,6 +1531,7 @@ struct ContentView: View {
     // "Run Python File", "Run JavaScript File", "Run SQL File"
     func runTitle(_ n: String?) -> String {
         guard let n = n else { return "Run File" }
+        if remote.isConnected { return "Run Code on \(remote.connected?.host ?? "the Remote Host")" }
         if Workspace.ext(n) == "ipynb" { return "Run All Cells" }
         if TSHost.isTS(n) { return "Run TypeScript File" }
         let lang = SyntaxLanguage.of(n)
@@ -1538,20 +1540,19 @@ struct ContentView: View {
         if lang == .python { return "Run Python File" }
         if CBuild.isC(n) { return "Run C File" }
         if CBuild.isCpp(n) { return "Run C++ File" }
-        return remote.isConnected ? "Run Code" : "Run Python File"
+        return "Run Python File"
     }
 
     func runTapped() {
         if remote.isConnected {
             if remote.running {
                 remote.stop()
-            } else if let n = ws.activeName, RemoteSession.runCommand(for: n) != nil {
+            } else if let n = ws.activeName, RemoteSession.canRun(n) {
                 activeSpecial = nil
                 revealTerminal()
-                ws.flush()
-                terminalTitle = "bash"
+                terminalTitle = "ssh"
                 bindRemote()
-                remote.runFile(n, text: ws.content(of: n))
+                remote.runFile(n)
             }
             return
         }

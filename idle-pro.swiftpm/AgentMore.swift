@@ -90,8 +90,8 @@ extension AgentTools {
                              "value": str("For continuous: on or off"),
                              "output": bool("For results: add the whole report of pytest")], ["action"])),
         Spec(name: "remote",
-             description: "Remote - SSH: hosts (the saved computers), connect (host: user@host; works if the password is saved, otherwise the user types it), run (command, in the remote terminal), status, disconnect.",
-             schema: schema(["action": choice(["hosts", "connect", "run", "status", "disconnect"]), "host": str(), "command": str()], ["action"])),
+             description: "Remote - SSH: hosts (the saved computers), connect (host: user@host; works if the password is saved, otherwise the user types it), run (command, in the shell of the remote terminal, which stays open: cd, export and venvs stay), input (text: answers a program that waits), interrupt (Ctrl-C), eof (Ctrl-D), languages (the compilers and interpreters installed there, with their versions; refresh true looks again), refresh (what changed there comes to the folder), open_folder (path), status, disconnect. While connected run_file, terminal_run and the file tools work on that computer.",
+             schema: schema(["action": choice(["hosts", "connect", "run", "input", "interrupt", "eof", "languages", "refresh", "open_folder", "status", "disconnect"]), "host": str(), "command": str(), "text": str(), "path": str(), "refresh": ["type": "boolean"]], ["action"])),
     ]
 
     static func restTitle(_ name: String, _ input: [String: Any]) -> String? {

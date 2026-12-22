@@ -459,7 +459,7 @@ final class LiveShare: ObservableObject {
             let prefix = a + "/"
             for k in server.keys where k.hasPrefix(prefix) { server[k] = nil }
             scheduleTree()
-        case .deleteFolder, .mkdir:
+        case .deleteFolder, .mkdir, .upload:
             scheduleTree()
         }
     }
@@ -702,6 +702,8 @@ final class LiveShare: ObservableObject {
         case .rename(let a, let b):
             docs[a] = nil
             link.send(["t": "fs", "op": "rename", "path": a, "to": b])
+        case .upload:
+            break                                 // only text goes through the session
         }
     }
 

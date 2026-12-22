@@ -38,10 +38,15 @@ enum SettingsJSON {
             ("idle.visualize.enabled", b(s.vizEnabled)),
             ("idle.cheatSheet.enabled", b(s.cheatEnabled))
         ]
+        // what Run types on a remote computer, by extension or language (like the Code Runner extension)
+        let map = RemoteSession.executorMap
+        let runs = map.isEmpty ? "{}" : "{\n" + map.sorted { $0.key < $1.key }.map { "        \(q($0.key)): \(q($0.value.replacingOccurrences(of: "\\", with: "\\\\")))" }.joined(separator: ",\n") + "\n    }"
+        let all = rows + [("code-runner.executorMap", runs)]
         var out = "// Your settings: change a value and save (⌘S or the Save button) to apply it.\n"
+        out += "// code-runner.executorMap: how Run starts a file on a remote computer (SSH), like {\"py\": \"python3 -u $fileName\"}.\n"
         out += "// workbench.colorTheme and workbench.syntaxColors take the name shown in Settings.\n{\n"
-        out += rows.enumerated().map { pair in
-            "    \"\(pair.element.0)\": \(pair.element.1)" + (pair.offset < rows.count - 1 ? "," : "")
+        out += all.enumerated().map { pair in
+            "    \"\(pair.element.0)\": \(pair.element.1)" + (pair.offset < all.count - 1 ? "," : "")
         }.joined(separator: "\n")
         out += "\n}\n"
         return out
@@ -91,7 +96,11 @@ enum SettingsJSON {
         bool("terminal.hideWhileTyping") { s.hideTerminalWhileTyping = $0 }
         bool("idle.visualize.enabled") { s.vizEnabled = $0 }
         bool("idle.cheatSheet.enabled") { s.cheatEnabled = $0 }
-        let known: Set<String> = ["workbench.colorTheme", "workbench.syntaxColors", "workbench.accentColor",
+        if let v = obj["code-runner.executorMap"] {
+            if let m = v as? [String: String] { RemoteSession.executorMap = m }
+            else { problems.append("code-runner.executorMap must be like {\"py\": \"python3 -u $fileName\"}") }
+        }
+        let known: Set<String> = ["code-runner.executorMap", "workbench.colorTheme", "workbench.syntaxColors", "workbench.accentColor",
                                   "workbench.layout.modern", "editor.fontSize", "editor.minimap.enabled",
                                   "editor.stickyScroll.enabled", "editor.bracketPairColorization.enabled",
                                   "idle.inlineProblems.enabled", "window.menuBarVisibility",

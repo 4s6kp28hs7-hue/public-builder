@@ -8,6 +8,7 @@ struct RemotePickerOverlay: View {
     let onClose: () -> Void
     @State private var query = ""
     @State private var folderMode = false
+    @State private var showLanguages = false
     @State private var path = ""
     @State private var subfolders: [String] = []
     @State private var loading = false
@@ -35,6 +36,8 @@ struct RemotePickerOverlay: View {
                     LazyVStack(spacing: 0) {
                         if folderMode {
                             folderRows
+                        } else if remote.isConnected && showLanguages {
+                            languageRows
                         } else if remote.isConnected {
                             connectedRows
                         } else {
@@ -50,7 +53,11 @@ struct RemotePickerOverlay: View {
             .shadow(color: Color.black.opacity(0.36), radius: 8, y: 2)
             .padding(.top, VS.titleBarHeight + 4)
         }
-        .onAppear { focused = true }
+        .onAppear {
+            focused = true
+            showLanguages = remote.pickLanguages && remote.isConnected
+            remote.pickLanguages = false
+        }
         .background {
             Button("", action: onClose).keyboardShortcut(.cancelAction).opacity(0).allowsHitTesting(false)
         }
@@ -58,6 +65,7 @@ struct RemotePickerOverlay: View {
 
     private var placeholder: String {
         if folderMode { return "Folder on the remote host" }
+        if showLanguages { return "Languages on \(remote.connected?.host ?? "the computer") (a tap copies the path)" }
         return remote.isConnected ? "Select an option" : "Select configured SSH host or enter user@host"
     }
 
@@ -90,6 +98,7 @@ struct RemotePickerOverlay: View {
             onClose()
             Task { await remote.refreshFromRemote(quiet: false) }
         }
+        row(.play, "Languages on This Computer…", languagesDetail) { showLanguages = true }
         row(.key, "Show the Public Key of this iPad…", "") {
             onClose()
             onShowKey()
@@ -97,6 +106,29 @@ struct RemotePickerOverlay: View {
         row(.close, "Close Remote Connection", remote.connected?.label ?? "") {
             onClose()
             remote.disconnect()
+        }
+    }
+
+    // MARK: The compilers and interpreters found there
+
+    private var languagesDetail: String {
+        if remote.detecting { return "looking…" }
+        return remote.languages.prefix(8).map(\.0).joined(separator: ", ") + (remote.languages.count > 8 ? "…" : "")
+    }
+
+    @ViewBuilder private var languageRows: some View {
+        row(.refresh, "Look Again", remote.detecting ? "looking…" : remote.os) { Task { await remote.detectTools() } }
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        ForEach(remote.languages.filter { q.isEmpty || $0.0.lowercased().contains(q) }, id: \.0) { g in
+            row(.check, g.0, g.1.map { $0.name + ($0.shortVersion.isEmpty ? "" : " " + $0.shortVersion) }.joined(separator: " · ")) {
+                UIPasteboard.general.string = g.1.first?.path
+                onClose()
+            }
+        }
+        if remote.languages.isEmpty && !remote.detecting {
+            row(.warning, "No Languages Found", "install one there (python3, gcc, node…) and look again") {
+                Task { await remote.detectTools() }
+            }
         }
     }
 

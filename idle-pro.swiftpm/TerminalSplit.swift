@@ -419,6 +419,7 @@ struct ExtraRunnerPane: View {
 struct TerminalPanelActions: View {
     @ObservedObject var terms: TerminalManager
     @ObservedObject var py: PythonRunner
+    @ObservedObject private var remote = RemoteSession.shared
     let primaryTitle: String
     let onNew: () -> Void
     let onSplit: () -> Void
@@ -429,6 +430,8 @@ struct TerminalPanelActions: View {
         HStack(spacing: 4) {
             if let s = terms.active, !s.primary {
                 ExtraTerminalStatus(session: s)
+            } else if remote.isConnected {
+                status(title: "ssh", ready: remote.status == nil, running: remote.running) { remote.stop() }
             } else {
                 status(title: primaryTitle, ready: py.ready, running: py.running) { py.stop() }
             }
@@ -621,7 +624,13 @@ extension ContentView {
             guard !cmd.isEmpty else { return AgentTools.fail("Give command.") }
             showTerminals()
             let startID = t.log.lines.last?.id
-            if let r = t.runner, t.log.inputPrompt != nil {
+            if t.primary, remote.isConnected {
+                // terminal 1 is the one of the remote computer
+                terminalCommand(cmd)
+                _ = await remoteWait(60, stopAtQuestion: true)
+                let q = remote.running ? "\n" + (t.log.inputPrompt ?? "") + "\n(still running or waiting for input: send the answer with run)" : ""
+                return AgentTools.ok(remoteOutput(after: startID) + q)
+            } else if let r = t.runner, t.log.inputPrompt != nil {
                 r.submitInput(cmd)
             } else {
                 terminalCommand(cmd, in: t)

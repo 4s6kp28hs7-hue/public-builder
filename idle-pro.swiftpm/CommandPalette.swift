@@ -761,6 +761,14 @@ struct PaletteHost: ViewModifier {
             out.append(PaletteItem(id: "sshrefresh", title: "Remote-SSH: Refresh Remote Folder", shortcut: nil) {
                 Task { await rs.refreshFromRemote(quiet: false) }
             })
+            out.append(PaletteItem(id: "sshlang", title: "Remote-SSH: Languages on This Computer", shortcut: nil) {
+                rs.pickLanguages = true
+                v.openRemotePicker()
+            })
+            if rs.running {
+                out.append(PaletteItem(id: "ssheof", title: "Remote-SSH: Send End of Input (Ctrl+D)", shortcut: nil) { rs.sendEOF() })
+                out.append(PaletteItem(id: "sshint", title: "Remote-SSH: Interrupt the Program (Ctrl+C)", shortcut: nil) { rs.stop() })
+            }
         }
         // Git (when the folder is connected to GitHub)
         let git = v.git

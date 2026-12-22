@@ -93,6 +93,9 @@ final class BridgeClient: ObservableObject {
     clang / clang++ files… [-o name] keeps the program, ./name [args] runs it. clang's errors are file:line:col:
     error: …; the first is marked in the editor. C++ exceptions work (try/catch/throw; an uncaught one prints
     "terminate called after throwing…" and exits with 134). The terminal understands a && b and a ; b.
+    On a remote computer (tool remote: connect, open_folder, languages, run, input, interrupt, eof) every language
+    installed there runs: run_file picks the command (python3, gcc / clang with the other sources, javac, go run, cargo run,
+    swift run, dotnet, make…), terminal_run types in its shell, which stays open (cd, export, venv, python3 interactive).
     TypeScript runs offline too (the official compiler 6.0.3, in the app): run_file on a .ts / .mts / .cts first checks
     the types like tsc (strict, the folder's tsconfig.json if there is one) and prints errors as file:line:col - error
     TSxxxx with the line and ~~~; with errors the program doesn't run (fix them). Then the JS runs like a .js file

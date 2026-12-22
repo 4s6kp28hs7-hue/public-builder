@@ -408,7 +408,7 @@ extension ContentView {
     private func editorActions(_ i: Int, focused: Bool) -> some View {
         HStack(spacing: 2) {
             if focused && activeSpecial == nil, let n = ws.activeName,
-               remote.isConnected ? RemoteSession.runCommand(for: n) != nil : Workspace.isRunnable(n) {
+               remote.isConnected ? RemoteSession.canRun(n) : Workspace.isRunnable(n) {
                 runAction
             }
             if focused && activeSpecial == nil, let n = ws.activeName, isWebFile(n) {
@@ -1115,6 +1115,7 @@ extension ContentView {
 
     // run_file of Claude: runs the file like the Run button and gives back what the terminal printed
     func runForChat(_ path: String, _ done: @escaping (String) -> Void) {
+        if remote.isConnected { runRemoteForChat(path, done); return }
         guard ws.names.contains(path), Workspace.isRunnable(path) else {
             done("Can't run \(path): only .py, .js, .sql, .c and .cpp files of the folder can be run.")
             return
@@ -1151,6 +1152,52 @@ extension ContentView {
         }
         activate(path)
         runFile(path)
+    }
+
+    // run_file while a remote folder is open: the file runs on that computer
+    private func runRemoteForChat(_ path: String, _ done: @escaping (String) -> Void) {
+        guard ws.names.contains(path), RemoteSession.canRun(path) else {
+            done("Can't run \(path): there is no command for this kind of file (code-runner.executorMap in settings.json can add one).")
+            return
+        }
+        guard !remote.running else { done("A command is already running on the remote computer."); return }
+        let start = py.term.lines.last?.id
+        activate(path)
+        revealTerminal()
+        bindRemote()
+        remote.runFile(path)
+        Task { @MainActor in
+            let ended = await remoteWait(120)
+            var t = remoteOutput(after: start)
+            if !ended {
+                remote.stop()
+                t += "\n(stopped after 2 minutes: the program was still running or waiting for input)"
+            }
+            done(t)
+        }
+    }
+
+    // until the command ends; stopAtQuestion: also when the program waits for an answer. false = still running
+    func remoteWait(_ seconds: Double, stopAtQuestion: Bool = false) async -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        var asked = 0
+        while Date() < end {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            if !remote.running {
+                try? await Task.sleep(nanoseconds: 200_000_000)     // the last lines
+                return true
+            }
+            // text without a newline, still for a second: a question
+            asked = (py.term.inputPrompt ?? "").isEmpty ? 0 : asked + 1
+            if stopAtQuestion, asked >= 10 { return false }
+        }
+        return false
+    }
+
+    func remoteOutput(after id: OutLine.ID?) -> String {
+        let l = py.term.lines
+        let from = id.flatMap { i in l.firstIndex { $0.id == i } }.map { $0 + 1 } ?? 0
+        return l[min(from, l.count)...].filter { !$0.output && $0.kind != .cmd }.map(\.text).joined(separator: "\n")
     }
 
     func closeLivePreview() {

@@ -470,17 +470,24 @@ extension AgentTools {
     private func terminalRun(_ line: String) async -> AgentResult {
         guard let py = py, let typeLine = terminalCommand else { return AgentResult(text: "The terminal isn't available.", isError: true) }
         let startID = py.term.lines.last?.id
+        let ssh = RemoteSession.shared
         typeLine(line)
         // waits until the command is done and nothing new is printed for a moment (up to 60 seconds)
         var lastCount = -1
         var still = 0
+        var asked = 0
         for _ in 0..<240 {
             try? await Task.sleep(nanoseconds: 250_000_000)
             let n = py.term.lines.count
-            if n == lastCount && !py.running && CBuild.shellBusy == 0 { still += 1 } else { still = 0 }
+            if n == lastCount && !py.running && CBuild.shellBusy == 0 && !ssh.running { still += 1 } else { still = 0 }
             lastCount = n
             if still >= 3 { break }
-            if py.term.inputPrompt != nil { break }          // it waits for input()
+            // it waits for input() (on a remote computer the field is always there: a question is text without a newline)
+            if let q = py.term.inputPrompt {
+                if !ssh.running { break }
+                asked = q.isEmpty ? 0 : asked + 1
+                if asked >= 4 { break }
+            }
         }
         let lines = py.term.lines
         let from = startID.flatMap { id in lines.firstIndex { $0.id == id } }.map { $0 + 1 } ?? 0
@@ -490,7 +497,11 @@ extension AgentTools {
             return l.kind == .err ? Traceback.plain(l.text, file: file) : l.text
         }
         var text = out.joined(separator: "\n")
-        if py.term.inputPrompt != nil { text += "\n(the program is waiting for input: send the answer with terminal_run)" }
+        if ssh.running {
+            let q = py.term.inputPrompt ?? ""
+            text += q.isEmpty ? "\n(still running after 60 seconds: remote interrupt stops it)"
+                              : "\n\(q)\n(the program is waiting for input: send the answer with terminal_run)"
+        } else if py.term.inputPrompt != nil { text += "\n(the program is waiting for input: send the answer with terminal_run)" }
         if (py.running || CBuild.shellBusy > 0) && py.term.inputPrompt == nil { text += "\n(still running after 60 seconds)" }
         return AgentResult(text: String(text.suffix(12_000)).isEmpty ? "(no output)" : String(text.suffix(12_000)))
     }
