@@ -584,29 +584,48 @@ extension ContentView {
                     ws.breakpoints = [:]
                 }
             }
-            if bpOpen, let n = ws.activeName {
-                ForEach(ws.bps(for: n).sorted(), id: \.self) { line in
-                    HStack(spacing: 6) {
-                        Circle().fill(VS.breakpoint).frame(width: 10, height: 10).frame(width: 16)
-                        Text(Workspace.displayName(n)).font(.system(size: 13)).foregroundStyle(VS.fg)
-                        Text(Workspace.parent(n)).font(.system(size: 12)).foregroundStyle(VS.descFg)
-                        Spacer(minLength: 0)
-                        Text("\(line)")
-                            .font(.system(size: 11))
-                            .foregroundStyle(VS.fg)
-                            .padding(.horizontal, 6)
-                            .background(Color(hex: 0x616161), in: Capsule())
-                            .padding(.trailing, 10)
-                    }
-                    .padding(.leading, 20)
-                    .frame(height: VS.rowHeight)
-                    .contentShape(Rectangle())
-                    .listRow(selected: false)
-                    .onTapGesture { goTo(line: line, in: n) }
-                    .vsContextMenu(agent: "debug.breakpoint:" + n + ":\(line)") { [.item("Remove Breakpoint") { ws.toggleBreakpoint(n, line: line) }] }
-                }
+            if bpOpen {
+                // like VS Code: the ones of every file (the debugger goes from one file to another)
+                ForEach(breakpointList) { b in breakpointRow(b.file, b.line) }
             }
         }
+    }
+
+    private struct BreakpointItem: Identifiable {
+        let file: String, line: Int
+        var id: String { file + ":\(line)" }
+    }
+
+    private var breakpointList: [BreakpointItem] {
+        let folder = ws.fileKey("")
+        var l: [BreakpointItem] = []
+        for (key, lines) in ws.breakpoints where key.hasPrefix(folder) {
+            let n = String(key.dropFirst(folder.count))
+            guard ws.names.contains(n) else { continue }
+            for line in lines { l.append(BreakpointItem(file: n, line: line)) }
+        }
+        return l.sorted { $0.file == $1.file ? $0.line < $1.line : $0.file < $1.file }
+    }
+
+    private func breakpointRow(_ n: String, _ line: Int) -> some View {
+        HStack(spacing: 6) {
+            Circle().fill(VS.breakpoint).frame(width: 10, height: 10).frame(width: 16)
+            Text(Workspace.displayName(n)).font(.system(size: 13)).foregroundStyle(VS.fg).lineLimit(1)
+            Text(Workspace.parent(n)).font(.system(size: 12)).foregroundStyle(VS.descFg).lineLimit(1)
+            Spacer(minLength: 0)
+            Text("\(line)")
+                .font(.system(size: 11))
+                .foregroundStyle(VS.fg)
+                .padding(.horizontal, 6)
+                .background(Color(hex: 0x616161), in: Capsule())
+                .padding(.trailing, 10)
+        }
+        .padding(.leading, 20)
+        .frame(height: VS.rowHeight)
+        .contentShape(Rectangle())
+        .listRow(selected: false)
+        .onTapGesture { goTo(line: line, in: n) }
+        .vsContextMenu(agent: "debug.breakpoint:" + n + ":\(line)") { [.item("Remove Breakpoint") { ws.toggleBreakpoint(n, line: line) }] }
     }
 
     private func scopeRow(_ title: String, open: Binding<Bool>) -> some View {

@@ -1527,13 +1527,16 @@ struct ContentView: View {
             && (py.ready || (!notebook && !py.loadFailed))
             && (ws.activeName.map { Workspace.isRunnable($0) || Workspace.ext($0) == "ipynb" } ?? false)
     }
-    // the debugger is for Python and the languages of LangRuntime.swift (on the iPad)
+    // the debugger is for the programs that run on the iPad
     var canDebugActive: Bool {
-        !remote.isConnected && canRunActive && (ws.activeName.map { Workspace.isPython($0) || Languages.isSource($0) } ?? false)
+        !remote.isConnected && canRunActive && (ws.activeName.map { Languages.canDebug($0) } ?? false)
     }
     // only Python can be visualized step by step
     var canVisualizeActive: Bool { canDebugActive && (ws.activeName.map(Workspace.isPython) ?? false) }
-    var debugTitle: String { "Debug \(ws.activeName.flatMap { Languages.of($0)?.name } ?? "Python") File" }
+    var debugTitle: String {
+        guard let n = ws.activeName, canDebugActive else { return "Debug File" }
+        return "Debug" + String(runTitle(n).dropFirst(3))
+    }
 
     // "Run Python File", "Run JavaScript File", "Run SQL File"
     func runTitle(_ n: String?) -> String {
@@ -1610,6 +1613,8 @@ struct ContentView: View {
     func debugTapped() {
         guard canDebugActive, let n = ws.activeName else { return }
         if let l = Languages.of(n) { runLanguageFile(n, l, debugging: true); return }
+        if Languages.isScript(n) { debugScriptFile(n); return }
+        if CBuild.isSource(n) { runCProgram(n, debugging: true); return }
         revealTerminal()
         ws.flush()
         // the debugpy launcher line of the Python Debugger extension (with its leading space)
@@ -1636,7 +1641,7 @@ struct ContentView: View {
     
     // zsh default prompt: user@host folder %
     var terminalPrompt: String {
-        remote.isConnected ? remote.prompt : "pyodide@\(ContentView.hostName) \(ws.folderTitle) % "
+        remote.isConnected ? remote.prompt : localPrompt(nil)
     }
     
     // The prompt shown now: zsh, or >>> / ... inside python3
@@ -1925,7 +1930,7 @@ struct ContentView: View {
     func runShell(_ raw: String, in s: TerminalSession? = nil) {
         let extra = (s?.primary == false) ? s : nil
         let line = raw.trimmingCharacters(in: .whitespaces)
-        if let e = extra { e.write(localTerminalPrompt + line, .cmd) } else { echoCommand(line) }
+        if let e = extra { e.write(localPrompt(e) + line, .cmd) } else { echoCommand(line) }
         guard !line.isEmpty else { return }
         runShellChain(ContentView.shellChain(line), extra: extra)
     }
@@ -1979,11 +1984,80 @@ struct ContentView: View {
         }
     }
 
+    // the words of a command: quotes and \\ keep the spaces inside
+    static func shellWords(_ line: String) -> [String] {
+        var out: [String] = []
+        var cur = ""
+        var any = false
+        var quote: Character?
+        var it = line.makeIterator()
+        while let c = it.next() {
+            if let q = quote {
+                if c == q { quote = nil }
+                else if c == "\\", q == "\"", let n = it.next() { cur += "\"\\$`".contains(n) ? String(n) : "\\" + String(n) }
+                else { cur.append(c) }
+            } else if c == "\"" || c == "'" {
+                quote = c
+                any = true
+            } else if c == "\\", let n = it.next() {
+                cur.append(n)
+                any = true
+            } else if c == " " || c == "\t" {
+                if any || !cur.isEmpty { out.append(cur) }
+                cur = ""
+                any = false
+            } else {
+                cur.append(c)
+            }
+        }
+        if any || !cur.isEmpty { out.append(cur) }
+        return out
+    }
+
+    // "../x" typed in the folder here → its path from the open folder; nil = above it
+    static func shellJoin(_ here: String, _ path: String) -> String? {
+        var l = path.hasPrefix("/") ? [] : here.split(separator: "/").map(String.init)
+        for x in path.split(separator: "/") where x != "." {
+            if x == ".." { if l.isEmpty { return nil }; l.removeLast() } else { l.append(String(x)) }
+        }
+        return l.joined(separator: "/")
+    }
+
+    // an argument that is a file or a folder there; anything else stays as it is
+    private func shellPath(_ a: String, from here: String) -> String {
+        if a.isEmpty || a.hasPrefix("-") || a.hasPrefix("/") || a == "." || (here.isEmpty && !a.contains("..")) { return a }
+        guard let p = ContentView.shellJoin(here, a), !p.isEmpty else { return a }
+        return ws.names.contains(p) || ws.documents.contains(p) || ws.folders.contains(p) ? p : a
+    }
+
+    // cd folder, cd .., cd (the open folder)
+    private func shellCD(_ to: String?, from here: String, extra: TerminalSession?) -> Bool {
+        let out = ShellOut(py: py, extra: extra)
+        var a = to ?? ""
+        if a == "~" || a.isEmpty { terms.move(extra, to: ""); return true }
+        if a.hasPrefix("~/") { a = "/" + String(a.dropFirst(2)) }
+        if a == shellCwd { a = "/" } else if a.hasPrefix(shellCwd + "/") { a = String(a.dropFirst(shellCwd.count)) }
+        guard let p = ContentView.shellJoin(here, a) else {
+            out.log("cd: \(to ?? ""): the terminal stays inside the open folder", .out)
+            return false
+        }
+        guard p.isEmpty || ws.folders.contains(p) else {
+            out.log("cd: \(ws.names.contains(p) || ws.documents.contains(p) ? "not a directory" : "no such file or directory"): \(to ?? "")", .out)
+            return false
+        }
+        terms.move(extra, to: p)
+        return true
+    }
+
     // one command of the line (already echoed); done(ok) when the next one of the chain can start
     func runShellOne(_ line: String, extra: TerminalSession?, done: @escaping (Bool) -> Void) {
         let py = ShellOut(py: self.py, extra: extra)
-        let parts = line.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
+        let here = shellFolder(of: extra)
+        terms.here = here
+        var parts = ContentView.shellWords(line)
         guard !parts.isEmpty else { done(true); return }
+        // after cd, a path that is there becomes the one from the open folder, which the commands use
+        if parts[0] != "echo" { for i in parts.indices.dropFirst() { parts[i] = shellPath(parts[i], from: here) } }
         // gcc / g++ call done themselves when clang has finished
         let compiles = ["gcc", "g++", "clang", "clang++", "cc", "c++"].contains(parts[0])
         var ok = true
@@ -1993,22 +2067,24 @@ struct ContentView: View {
         case "clear", "cls":
             py.clear()
         case "pwd":
-            py.log(shellCwd, .out)
+            py.log(shellCwd + (here.isEmpty ? "" : "/" + here), .out)
+        case "cd":
+            ok = shellCD(ContentView.shellWords(line).dropFirst().first, from: here, extra: extra)
         case "ls":
             // every file, like the Explorer (PDFs and images too); "ls docs" lists a folder; options like -la are ignored
-            var dir = parts.dropFirst().first { !$0.hasPrefix("-") } ?? ""
+            var dir = parts.dropFirst().first { !$0.hasPrefix("-") } ?? here
             while dir.hasPrefix("./") { dir.removeFirst(2) }
             while dir.hasSuffix("/") { dir.removeLast() }
-            if dir == "." { dir = "" }
+            if dir == "." { dir = here }
             guard dir.isEmpty || ws.folders.contains(dir) else {
                 py.log("ls: \(dir): No such file or directory", .out)
                 ok = false
                 break
             }
-            let here = (ws.folders + ws.names + ws.documents).filter { Workspace.parent($0) == dir }
+            let found = (ws.folders + ws.names + ws.documents).filter { Workspace.parent($0) == dir }
                 .map { Workspace.displayName($0) }
-            if !here.isEmpty {
-                py.log(here.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }.joined(separator: "    "), .out)
+            if !found.isEmpty {
+                py.log(found.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }.joined(separator: "    "), .out)
             }
         case "echo":
             // the quotes go away like in zsh: echo "ciao mondo" → ciao mondo
@@ -2033,7 +2109,7 @@ struct ContentView: View {
         case "history":
             for (i, h) in ShellPromptRow.history.enumerated() { py.log(String(format: "%5d  ", i + 1) + h, .out) }
         case "help":
-            py.log("Commands: python3 [file.py], pip install <package>, gcc / g++ / clang <files> [-o name], ./name, node <file.js>, tsx / ts-node <file.ts>, tsc [files] [--noEmit | --init], java <file.java>, javac <file.java>, go run / test / build / fmt, gofmt <file.go>, dotnet run / build / new, csc <file.cs>, csi, php [file.php], lua [file.lua], ruby [file.rb], irb, a && b, ls, pwd, cat <file>, echo, clear, history, date, whoami, exit", .out)
+            py.log("Commands: python3 [file.py], pip install <package>, gcc / g++ / clang <files> [-o name], ./name, node <file.js>, tsx / ts-node <file.ts>, tsc [files] [--noEmit | --init], java <file.java>, javac <file.java>, go run / test / build / fmt, gofmt <file.go>, dotnet run / build / new, csc <file.cs>, csi, php [file.php], perl [file.pl], lua [file.lua], ruby [file.rb], irb, a && b, ls, cd <folder>, pwd, cat <file>, echo, clear, history, date, whoami, exit", .out)
         case "python", "python3", "py", ContentView.pythonPath, "/usr/bin/python3":
             if let e = extra { shellPythonExtra(Array(parts.dropFirst()), e) } else { shellPython(Array(parts.dropFirst())) }
         case "pip", "pip3":
@@ -2047,7 +2123,7 @@ struct ContentView: View {
             shellCompile(cmd, Array(parts.dropFirst()), extra: extra, done: done)
         case "npx":
             // npx tsc / npx tsx file.ts: the tools are in the app
-            if parts.count > 1 { runShellOne(parts.dropFirst().joined(separator: " "), extra: extra) { _ in } }
+            if parts.count > 1 { runShellOne(String(line.dropFirst(3)), extra: extra) { _ in } }
             else { py.log("Usage: npx tsc | npx tsx file.ts", .out) }
         case "tsc":
             shellTSC(Array(parts.dropFirst()), extra: extra)

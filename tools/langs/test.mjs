@@ -14,7 +14,7 @@ const ctx = { console, Intl, TextEncoder, TextDecoder, WebAssembly, Map, Set, UR
     for (const [f, t] of Object.entries(JSON.parse(files))) { FS.mkdirTree(path.dirname('/home/pyodide/ws/' + f)); FS.writeFile('/home/pyodide/ws/' + f, t); }
     FS.mkdirTree('/home/pyodide/ws/' + dir); FS.chdir('/home/pyodide/ws/' + dir); },
   collectFiles: () => {},
-  fetch: async (u) => { const n = u.replace('pyapp://localhost/lang/', ''); const f = [here + '/' + n, here + '/java/' + n, here + '/go/' + n, here + '/php/' + n, lab + '/build/' + n].find(x => fs.existsSync(x)); return f ? new Response(fs.readFileSync(f)) : { ok: false }; } };
+  fetch: async (u) => { const n = u.replace('pyapp://localhost/lang/', ''); const f = [here + '/' + n, here + '/java/' + n, here + '/go/' + n, here + '/php/' + n, here + '/perl/' + n, lab + '/build/' + n].find(x => fs.existsSync(x)); return f ? new Response(fs.readFileSync(f)) : { ok: false }; } };
 ctx.window = ctx; vm.createContext(ctx); vm.runInContext(fs.readFileSync(here + '/host.js', 'utf8'), ctx, { filename: 'host.js' });
 export async function run(o, files, dir = '', a = [], c = []) {
   out = []; answers = a; cmds = c; pauses = [];

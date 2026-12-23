@@ -11,7 +11,7 @@ window.runWasm = function (b64, files, dir, name, args, opts) {
     try {
       await syncFiles(files, dir);
       const FS = pyodide.FS;
-      const module = opts.module ? opts.module : opts.url ? await langModule(opts.url) : await WebAssembly.compile(unbase64(b64));
+      const module = opts.module ? opts.module : opts.url ? await langModule(opts.url) : await WebAssembly.compile(opts.bytes || unbase64(b64));
       let mem = null;
       const decs = [null, new TextDecoder(), new TextDecoder()];
       const pend = ['', '', ''];
@@ -76,6 +76,7 @@ window.runWasm = function (b64, files, dir, name, args, opts) {
         try { FS.mkdir('/idle-tmp'); } catch (e) {}
         fds.set(nextFd++, { kind: 'dir', path: '/idle-tmp', pre: '/tmp' });
       }
+      for (const pre of Object.keys(opts.extra || {})) fds.set(nextFd++, { kind: 'dir', path: opts.extra[pre], pre: pre });
       const chan = new Channel(opts, opts.root === undefined ? dir : opts.root, function () { told = true; }, function () { flushOut(); });
       const resolve = function (dirfd, p) {
         const d = fds.get(dirfd);
@@ -102,6 +103,19 @@ window.runWasm = function (b64, files, dir, name, args, opts) {
       };
       const typeOf = function (mode) { return FS.isDir(mode) ? 3 : 4; };
       const ALL = 0x1FFFFFFFn;
+      // 0, 1, 2: the terminal, unless the program put a file there (or another number for the terminal: dup)
+      const stdOf = function (fd) { const f = fds.get(fd); return f ? (f.kind === 'std' ? f.fd : -1) : fd < 3 ? fd : -1; };
+      const dup = function (from, to) {
+        const std = stdOf(from), f = std >= 0 ? { kind: 'std', fd: std } : fds.get(from);
+        if (!f) return -1;
+        if (to < 0) to = nextFd++; else if (fds.has(to)) wasi.fd_close(to);
+        if (to < 3) { if (pend[to]) { post(to === 2 ? 'err' : 'out', pend[to]); pend[to] = ''; } }
+        if (std === to) { fds.delete(to); return to; }
+        if (f.kind === 'file') { f.more = f.more || { n: 0 }; f.more.n++; }
+        fds.set(to, f.kind === 'std' ? f : Object.assign({}, f));
+        nextFd = Math.max(nextFd, to + 1);
+        return to;
+      };
       const wasi = {
         args_sizes_get: function (c, s) {
           dv().setUint32(c, argv.length, true);
@@ -144,8 +158,9 @@ window.runWasm = function (b64, files, dir, name, args, opts) {
           try {
             for (let i = 0; i < n; i++) {
               const p = dv().getUint32(iovs + i * 8, true), l = dv().getUint32(iovs + i * 8 + 4, true);
-              if (fd === 1 || fd === 2) {
-                emit(fd, decs[fd].decode(u8().slice(p, p + l), { stream: true }));
+              const std = stdOf(fd);
+              if (std === 1 || std === 2) {
+                emit(std, decs[std].decode(u8().slice(p, p + l), { stream: true }));
                 w += l;
               } else {
                 const f = fds.get(fd);
@@ -163,7 +178,7 @@ window.runWasm = function (b64, files, dir, name, args, opts) {
           try {
             for (let i = 0; i < n; i++) {
               const p = dv().getUint32(iovs + i * 8, true), l = dv().getUint32(iovs + i * 8 + 4, true);
-              if (fd === 0) {
+              if (stdOf(fd) === 0) {
                 const c = readStdin(l);
                 u8().set(c, p);
                 r += c.length;
@@ -210,8 +225,8 @@ window.runWasm = function (b64, files, dir, name, args, opts) {
           return 0;
         },
         fd_seek: function (fd, off, whence, np) {
-          if (fd < 3) return 70;
           const f = fds.get(fd);
+          if (stdOf(fd) >= 0) return 70;
           if (!f || f.kind !== 'file') return 8;
           try {
             const pos = FS.llseek(f.stream, Number(off), whence);
@@ -228,10 +243,11 @@ window.runWasm = function (b64, files, dir, name, args, opts) {
         fd_close: function (fd) {
           const f = fds.get(fd);
           if (!f) return fd < 3 ? 0 : 8;
-          try { if (f.kind === 'file') FS.close(f.stream); } catch (e) {}
+          try { if (f.kind === 'file' && !(f.more && f.more.n-- > 0)) FS.close(f.stream); } catch (e) {}
           fds.delete(fd);
           return 0;
         },
+        fd_renumber: function (a, b) { if (dup(a, b) < 0) return 8; if (a !== b && a > 2) wasi.fd_close(a); return 0; },
         fd_sync: function () { return 0; },
         fd_datasync: function () { return 0; },
         fd_advise: function () { return 0; },
@@ -239,7 +255,7 @@ window.runWasm = function (b64, files, dir, name, args, opts) {
         fd_fdstat_set_flags: function () { return 0; },
         fd_fdstat_get: function (fd, p) {
           const d = dv();
-          if (fd < 3) {
+          if (stdOf(fd) >= 0) {
             d.setUint8(p, 2); d.setUint16(p + 2, 0, true);
             d.setBigUint64(p + 8, 66n, true); d.setBigUint64(p + 16, 0n, true);
             return 0;
@@ -251,7 +267,7 @@ window.runWasm = function (b64, files, dir, name, args, opts) {
           return 0;
         },
         fd_filestat_get: function (fd, p) {
-          if (fd < 3) { putStat(p, {}, 2); return 0; }
+          if (stdOf(fd) >= 0) { putStat(p, {}, 2); return 0; }
           const f = fds.get(fd);
           if (!f) return 8;
           try {
@@ -402,8 +418,8 @@ window.runWasm = function (b64, files, dir, name, args, opts) {
         sock_accept: function () { return 52; }, sock_recv: function () { return 52; },
         sock_send: function () { return 52; }, sock_shutdown: function () { return 52; }
       };
-      const imports = { wasi_snapshot_preview1: new Proxy(wasi, { get: function (t, k) { return (k in t) ? t[k] : function () { return 52; }; } }) };
-      if (opts.imports) opts.imports(imports, function () { return mem; });
+      const imports = { wasi_snapshot_preview1: new Proxy(wasi, { get: function (t, k) { return (k in t) ? t[k] : function () { return 52; }; } }), idle: { dup: dup } };
+      if (opts.imports) opts.imports(imports, function () { return mem; }, function () { flushOut(); });
       const inst = await WebAssembly.instantiate(module, imports);
       mem = inst.exports.memory;
       try {
@@ -423,6 +439,8 @@ window.runWasm = function (b64, files, dir, name, args, opts) {
       else if (m.indexOf('ivision by zero') >= 0 || m.indexOf('ivide by zero') >= 0) why = ' (an integer was divided by zero)';
       else if (m.indexOf('call stack') >= 0 || m.indexOf('stack size') >= 0) why = ' (too much recursion)';
       post('err', 'Runtime error: ' + m + why);
+      const at = opts.where && opts.where();          // the debugger knows the line
+      if (at) post('errat', JSON.stringify([at[0], at[1], m + why]));
     }
     fds.forEach(function (f) { try { if (f.kind === 'file') pyodide.FS.close(f.stream); } catch (e) {} });
     collectFiles();

@@ -69,7 +69,9 @@ enum Languages {
                                      "https://registry.yarnpkg.com/@live-codes/blazor-wasm/-/blazor-wasm-0.1.1.tgz"])
                     ], transfer: "about 23 MB")),
         RunLanguage(id: "php", name: "PHP", version: "8.5", exts: ["php"], command: "php",
-                    about: "The official PHP, in the app: it works offline at once. With SQLite (PDO), mbstring, JSON, dates, sessions; no web server, network, MySQL or fibers.")
+                    about: "The official PHP, in the app: it works offline at once. With SQLite (PDO), mbstring, JSON, dates, sessions; no web server, network, MySQL or fibers."),
+        RunLanguage(id: "perl", name: "Perl", version: "5.42", exts: ["pl", "pm"], command: "perl",
+                    about: "The official Perl, in the app: it works offline at once. With its library (List::Util, POSIX, Data::Dumper, JSON::PP, Storable, Encode, Time::Piece, Test::More…); no modules of CPAN, processes or network.")
     ]
 
     static func of(_ path: String) -> RunLanguage? {
@@ -77,6 +79,10 @@ enum Languages {
         return all.first { $0.exts.contains(e) }
     }
     static func isSource(_ path: String) -> Bool { of(path) != nil }
+    static func isScript(_ path: String) -> Bool { ["js", "mjs", "cjs"].contains(Workspace.ext(path)) || TSHost.isTS(path) }
+    // the files that the debugger can run
+    static func canDebug(_ path: String) -> Bool { Workspace.isPython(path) || isSource(path) || isScript(path) || CBuild.isSource(path) }
+    static let debugNames = "Python, JavaScript, TypeScript, C, C++, " + all.map(\.name).joined(separator: ", ")
     // lua, ruby, irb: the language of a command of the terminal
     static func command(_ c: String) -> RunLanguage? {
         all.first { $0.command == c || $0.repl == c || (c == "javac" && $0.id == "java") || (c == "gofmt" && $0.id == "go") || (c == "csc" && $0.id == "csharp") }
@@ -97,7 +103,7 @@ enum Languages {
     // pyapp://localhost/lang/<name>: a file of the app, or a downloaded one
     static func appFile(_ name: String) -> (Data, String)? {
         let sets = ["host.js": "LangHost", "boot.lua": "LangBootLua", "boot.rb": "LangBootRuby", "lua.wasm": "LangLua", "java.bin": "LangJava", "go.bin": "LangGo",
-                    "php.wasm.gz": "LangPHP", "cs.bin": "LangCSharp"]
+                    "php.wasm.gz": "LangPHP", "cs.bin": "LangCSharp", "perl.bin": "LangPerl", "boot.pl": "LangBootPerl"]
         guard let set = sets[name], let d = NSDataAsset(name: set)?.data else { return nil }
         return (d, PyodideScheme.mime(name))
     }
@@ -188,6 +194,24 @@ final class LangStore: ObservableObject {
 // MARK: - Python's page: the engine
 
 extension PythonRunner {
+    // JavaScript and TypeScript in the debugger (tools/langs/js.part.js): bps of every .js and .ts file
+    func debugScript(_ name: String, files: [String: String], bps: [String: [Int]]) {
+        let o: [String: Any] = ["lang": "javascript", "file": Workspace.displayName(name),
+                                "debug": ["bps": bps, "first": !bps.values.contains { !$0.isEmpty }] as [String: Any]]
+        guard let d = try? JSONSerialization.data(withJSONObject: o, options: [.withoutEscapingSlashes]),
+              let j = String(data: d, encoding: .utf8) else { return }
+        startPage(name, files: files, script: "lang/host.js", loaded: "window.runLang", debugging: true, call: "runLang(a[1], a[2], \(j));")
+    }
+
+    // A C or C++ program made by clang with the debugger's options (tools/langs/c.part.js)
+    func debugWasm(_ wasm: Data, name: String, files: [String: String], bps: [String: [Int]]) {
+        let conf: [String: Any] = ["bps": bps, "first": !bps.values.contains { !$0.isEmpty }]
+        guard let d = try? JSONSerialization.data(withJSONObject: [Workspace.displayName(name), conf] as [Any], options: [.withoutEscapingSlashes]),
+              let j = String(data: d, encoding: .utf8) else { return }
+        startPage(name, files: files, script: "lang/host.js", loaded: "window.debugC", debugging: true,
+                  call: "const n = \(j); debugC(\"\(wasm.base64EncodedString())\", a[1], a[2], n[0], [], n[1]);")
+    }
+
     // A program of one of the languages. debug: the breakpoints of every file of that language ([:] = stop at the first
     // line), nil = just run. repl: the interactive mode (name is the folder's file it belongs to, or "")
     func runLanguage(_ l: RunLanguage, name: String, args: [String] = [], files: [String: String],
@@ -228,6 +252,29 @@ extension PythonRunner {
 extension ContentView {
     private func runnerFor(_ extra: TerminalSession?) -> PythonRunner { extra.map { terms.runner(for: $0) } ?? py }
 
+    // the breakpoints of every file of a kind: the debugger goes from one file to another
+    func allBreakpoints(_ of: (String) -> Bool) -> [String: [Int]] {
+        var all: [String: [Int]] = [:]
+        for f in ws.names where of(f) {
+            let lines = ws.bps(for: f)
+            if !lines.isEmpty { all[f] = lines.sorted() }
+        }
+        return all
+    }
+
+    // Debug on a .js or .ts file
+    func debugScriptFile(_ n: String) {
+        revealTerminal()
+        ws.flush()
+        let ts = TSHost.isTS(n)
+        echoCommand("node --inspect-brk \(ts ? "-r ts-node/register " : "")\(shellCwd)/\(n)")
+        terminalTitle = ts ? "ts-node" : "node"
+        CodingStats.shared.addDebug()
+        let bps = allBreakpoints { Languages.isScript($0) }
+        let p = py
+        ws.loadTextFiles(forFile: n) { files in p.debugScript(n, files: files, bps: bps) }
+    }
+
     func runLanguageFile(_ n: String, _ l: RunLanguage, args: [String] = [], extra: TerminalSession? = nil,
                          echo: Bool = true, debugging: Bool = false, check: Bool = false, more: [String: Any] = [:]) {
         if extra == nil { revealTerminal() }
@@ -240,28 +287,19 @@ extension ContentView {
         if echo {
             let verb = l.id == "go" ? (goTest ? "go test -v" : "go run") : l.id == "csharp" ? "dotnet run" : l.command
             let cmd = "\(verb) \(shellCwd)/\(n)"
-            if let e = extra { e.write(localTerminalPrompt + cmd, .cmd) } else { echoCommand(cmd) }
+            if let e = extra { e.write(localPrompt(e) + cmd, .cmd) } else { echoCommand(cmd) }
         }
         if extra == nil { terminalTitle = l.command } else { extra?.runTitle = l.command }
         if debugging { CodingStats.shared.addDebug() } else { CodingStats.shared.addRun() }
         let runner = runnerFor(extra)
         let out = ShellOut(py: py, extra: extra)
-        var bps: [String: [Int]]?
-        if debugging {
-            var all: [String: [Int]] = [:]
-            for f in ws.names where Languages.of(f) == l {
-                let lines = ws.bps(for: f)
-                if !lines.isEmpty { all[f] = lines.sorted() }
-            }
-            bps = all
-        }
-        let breakpoints = bps
+        let breakpoints: [String: [Int]]? = debugging ? allBreakpoints { Languages.of($0) == l } : nil
         Task { @MainActor in
             guard await LangStore.shared.install(l, log: { t, k in out.log(t, k) }) else {
                 runner.compileFailed(file: n, line: 0, message: "\(l.name) isn't on this iPad yet")
                 return
             }
-            ws.loadTextFiles(forFile: l.id == "go" ? goModule(n) : ["csharp", "php"].contains(l.id) ? wholeProject(n) : n) { files in
+            ws.loadTextFiles(forFile: l.id == "go" ? goModule(n) : ["csharp", "php", "perl"].contains(l.id) ? wholeProject(n) : n) { files in
                 runner.runLanguage(l, name: n, args: programArgs, files: files, debug: breakpoints, check: check, more: more)
             }
         }
@@ -292,7 +330,7 @@ extension ContentView {
         }
     }
 
-    // PHP and C#: a program uses folders above its own too (require __DIR__ . "/../src/x.php", the .csproj), so it gets the
+    // PHP, Perl and C#: a program uses folders above its own too (require __DIR__ . "/../src/x.php", the .csproj), so it gets the
     // whole first folder; not when there are too many files in it
     private func wholeProject(_ n: String) -> String {
         guard let top = n.split(separator: "/").first.map(String.init), top != n else { return n }
@@ -306,8 +344,10 @@ extension ContentView {
         while d.hasPrefix("./") { d = String(d.dropFirst(2)) }
         while d.hasPrefix("/") { d = String(d.dropFirst()) }
         while d.hasSuffix("/") { d = String(d.dropLast()) }
-        return d == "." ? "" : d
+        return d == "." ? terms.here : d
     }
+    // the folder where the terminal is, as the name of a file that isn't there ("" = the open folder)
+    private var shellPlace: String { terms.here.isEmpty ? "" : terms.here + "/ " }
 
     // dotnet run [file.cs | --project folder] [args], dotnet build (only the errors), dotnet new console [-n Name], csc file.cs, csi
     private func shellDotnet(_ cmd: String, _ l: RunLanguage, _ args: [String], extra: TerminalSession?) {
@@ -402,6 +442,33 @@ extension ContentView {
         return true
     }
 
+    // perl file.pl [args], perl -c file.pl (only the errors), perl -e "code", -w -n -p… before them. false: the interactive mode
+    private func shellPerl(_ l: RunLanguage, _ args: [String], extra: TerminalSession?) -> Bool {
+        let out = ShellOut(py: py, extra: extra)
+        var flags: [String] = []
+        var rest = args
+        while let a = rest.first, a.hasPrefix("-"), a.count > 1 {
+            rest.removeFirst()
+            if a == "-c" {
+                guard let f = rest.first, let rel = shellFile("perl", f, out) else { return true }
+                runLanguageFile(rel, l, extra: extra, echo: false, check: true)
+                return true
+            }
+            // -e "code", also after other letters (-ne, -lpe)
+            if !a.hasPrefix("--"), a.last == "e" || a.last == "E" {
+                guard let code = rest.first else { out.log("No code specified for \(a).", .err); return true }
+                if a.count > 2 { flags.append(String(a.dropLast())) }
+                langTool(l, extra, ["code": code, "flags": flags, "args": Array(rest.dropFirst())])
+                return true
+            }
+            flags.append(a)
+        }
+        guard let a = rest.first else { return false }
+        guard let rel = shellFile("perl", a, out) else { return true }
+        runLanguageFile(rel, l, args: Array(rest.dropFirst()), extra: extra, echo: false, more: ["flags": flags])
+        return true
+    }
+
     // go run / build / vet file or folder, go test [flags] [folder], gofmt, go mod init: what Go does with the files of the folder
     private func shellGo(_ cmd: String, _ l: RunLanguage, _ args: [String], extra: TerminalSession?) {
         let out = ShellOut(py: py, extra: extra)
@@ -473,7 +540,7 @@ extension ContentView {
                 out.log(rest.first == "tidy" ? "Nothing to do: Go in Idle Pro uses the standard library and the packages of the folder." : "usage: go mod init name", rest.first == "tidy" ? .info : .err)
                 return
             }
-            guard !ws.names.contains("go.mod") else { out.log("go: go.mod already exists", .err); return }
+            guard !ws.names.contains((terms.here.isEmpty ? "" : terms.here + "/") + "go.mod") else { out.log("go: go.mod already exists", .err); return }
             langTool(l, extra, ["mode": "modinit", "name": rest[1]])
         case "get", "work", "generate", "tool":
             out.log("go \(sub) isn't available: Go in Idle Pro can't download modules or start other programs. The source of a module can be put in a folder \"vendor\" of the project.", .err)
@@ -486,7 +553,9 @@ extension ContentView {
     private func langTool(_ l: RunLanguage, _ extra: TerminalSession?, _ more: [String: Any]) {
         let runner = runnerFor(extra)
         ws.flush()
-        ws.loadTextFiles(forFile: nil) { files in runner.runLanguage(l, name: "", files: files, more: more) }
+        let place = shellPlace
+        let o = more.merging(["file": ""]) { mine, _ in mine }
+        ws.loadTextFiles(forFile: nil) { files in runner.runLanguage(l, name: place, files: files, more: o) }
     }
 
     // lua [file] [args] · ruby … · irb: with no file, the interactive mode
@@ -500,6 +569,7 @@ extension ContentView {
         if l.id == "java" { shellJava(cmd, l, args, extra: extra); return }
         if l.id == "csharp" && cmd != l.repl { shellDotnet(cmd, l, args, extra: extra); return }
         if l.id == "php" && shellPHP(l, args, extra: extra) { return }
+        if l.id == "perl" && shellPerl(l, args, extra: extra) { return }
         if let a = args.first(where: { !$0.hasPrefix("-") }), cmd != l.repl {
             guard let rel = shellFile(cmd, a, out) else { return }
             let rest = args.firstIndex(of: a).map { Array(args[(args.index(after: $0))...]) } ?? []
@@ -515,7 +585,8 @@ extension ContentView {
         Task { @MainActor in
             guard await LangStore.shared.install(l, log: { t, k in out.log(t, k) }) else { return }
             out.log(l.id == "lua" ? "os.exit() (or Stop) closes the interactive mode" : "exit\(l.id == "csharp" ? "()" : "") (or Stop) closes the interactive mode", .info)
-            ws.loadTextFiles(forFile: nil) { files in runner.runLanguage(l, name: "", files: files, repl: true) }
+            let place = shellPlace
+            ws.loadTextFiles(forFile: nil) { files in runner.runLanguage(l, name: place, files: files, repl: true, more: ["file": ""]) }
         }
     }
 }
@@ -661,6 +732,10 @@ enum WordCompleter {
             "": "Length Count Add AddRange Remove RemoveAt RemoveAll Insert Clear Contains ContainsKey ContainsValue TryGetValue TryAdd Keys Values Key Value ToString ToUpper ToLower Trim TrimStart TrimEnd Split Replace Substring IndexOf LastIndexOf StartsWith EndsWith PadLeft PadRight ToCharArray Equals CompareTo GetHashCode GetType Where Select SelectMany OrderBy OrderByDescending ThenBy ThenByDescending GroupBy Join First FirstOrDefault Last LastOrDefault Single SingleOrDefault Any All Sum Min Max Average MinBy MaxBy Aggregate Distinct DistinctBy Skip SkipWhile Take TakeWhile Reverse Concat Union Intersect Except Zip Chunk ToList ToArray ToDictionary ToHashSet Sort Find FindAll FindIndex Exists ForEach Push Pop Peek Enqueue Dequeue TryPop TryPeek TryDequeue AddFirst AddLast RemoveFirst RemoveLast Append AppendLine Next NextDouble Shuffle Invoke HasValue GetValueOrDefault Message StackTrace InnerException Year Month Day Hour Minute Second DayOfWeek AddDays AddMonths AddYears AddHours TotalSeconds TotalMilliseconds Elapsed ElapsedMilliseconds Start Stop Restart Result Wait ReadLine ReadToEnd WriteLine Write Flush Close Dispose"
         ],
         // "()": the functions, suggested everywhere; "": after ->
+        "perl": [
+            "()": "print printf say sprintf chomp chop chr ord lc uc lcfirst ucfirst length substr index rindex reverse join split push pop shift unshift splice sort map grep keys values each exists delete defined undef scalar wantarray ref bless die warn eval require open close binmode eof readline opendir readdir closedir mkdir rmdir unlink rename chdir stat sprintf abs int sqrt sin cos atan2 exp log hex oct rand srand time localtime gmtime sleep local our pack unpack sum sum0 max min first any all none uniq shuffle reduce floor ceil strftime Dumper encode_json decode_json",
+            "": "new"
+        ],
         "php": [
             "()": "strlen str_replace substr strpos strrpos str_contains str_starts_with str_ends_with strtoupper strtolower ucfirst ucwords lcfirst trim ltrim rtrim explode implode str_split str_repeat str_pad strrev strcmp sprintf printf print_r var_dump var_export number_format nl2br htmlspecialchars addslashes similar_text levenshtein soundex wordwrap str_word_count substr_count strstr strtr nl_langinfo mb_strlen mb_substr mb_strtoupper mb_strtolower mb_strpos mb_str_split mb_str_pad count array_push array_pop array_shift array_unshift array_merge array_map array_filter array_reduce array_keys array_values array_key_exists array_key_first array_key_last array_first array_last array_find array_any array_all in_array array_search array_slice array_splice array_sum array_product array_unique array_reverse array_flip array_fill array_fill_keys array_combine array_column array_chunk array_diff array_diff_key array_intersect array_intersect_key array_pad array_rand array_walk array_count_values range compact extract sort rsort usort uasort uksort asort arsort ksort krsort shuffle min max abs ceil floor round sqrt pow intdiv fmod pi rand mt_rand random_int mt_srand bindec decbin hexdec dechex base_convert log exp sin cos tan is_int is_string is_array is_bool is_float is_null is_numeric is_callable is_object is_nan intval floatval strval boolval settype gettype get_debug_type isset unset empty json_encode json_decode serialize unserialize date time mktime strtotime microtime hrtime checkdate date_default_timezone_set file_get_contents file_put_contents fopen fclose fgets fgetcsv fputcsv fread fwrite feof file file_exists is_file is_dir mkdir rmdir unlink rename copy scandir glob basename dirname pathinfo realpath readline fscanf sscanf preg_match preg_match_all preg_replace preg_replace_callback preg_split preg_quote md5 sha1 hash crc32 base64_encode base64_decode bin2hex urlencode rawurlencode http_build_query parse_url uniqid random_bytes password_hash password_verify call_user_func call_user_func_array func_get_args function_exists class_exists method_exists property_exists get_class get_object_vars spl_autoload_register iterator_to_array usleep sleep define defined constant error_log trigger_error set_error_handler set_exception_handler memory_get_usage phpversion filter_var ctype_digit ctype_alpha ctype_upper ctype_lower",
             "": "getMessage getCode getLine getFile getTrace getTraceAsString getPrevious format modify add sub diff getTimestamp setDate setTime prepare query exec execute fetch fetchAll fetchColumn bindValue bindParam lastInsertId rowCount beginTransaction commit rollBack current key next rewind valid send getReturn push pop shift unshift top isEmpty enqueue dequeue insert extract count toArray offsetGet offsetSet attach contains"
@@ -700,7 +775,7 @@ enum WordCompleter {
         var list: [Suggestion] = []
         let last = before.last
         let php = language == "php"
-        let dollar = php && last == "$"          // $na…: only the variables
+        let dollar = (php || language == "perl") && (last == "$" || last == "@" && language == "perl")          // $na…: only the variables
         if php ? before.hasSuffix("->") : (last == "." || (last == ":" && language == "lua")) {
             let receiver = php ? "" : String(before.dropLast().reversed().prefix { $0.isLetter || $0.isNumber || $0 == "_" }.reversed())
             let table = members[language] ?? [:]

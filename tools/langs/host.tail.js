@@ -66,7 +66,9 @@ async function kitText(f) {
 window.runLang = async function (files, dir, o) {
   const base = window.IDLE_LANG_BASE || 'pyapp://localhost/lang/';
   try {
-    if (o.lang === 'lua') {
+    if (o.lang === 'javascript') {
+      await debugJS(files, dir, o);
+    } else if (o.lang === 'lua') {
       const kit = { 'boot.lua': await kitText('boot.lua') };
       window.runWasm('', files, dir, 'lua', o.args, {
         url: base + 'lua.wasm', kit: kit, debug: o.debug, env: { IDLE_DEBUG: o.debug ? '1' : '' },
@@ -85,6 +87,8 @@ window.runLang = async function (files, dir, o) {
       await runGo(files, dir, o, base);
     } else if (o.lang === 'php') {
       runPHP(files, dir, o, base);
+    } else if (o.lang === 'perl') {
+      await runPerl(files, dir, o, base);
     } else if (o.lang === 'csharp') {
       await runCSharp(files, dir, o, base);
     } else throw new Error('unknown language ' + o.lang);

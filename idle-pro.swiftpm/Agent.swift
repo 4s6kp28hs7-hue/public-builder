@@ -138,7 +138,7 @@ final class AgentTools {
              schema: obj(["path": ["type": "string"], "old_text": ["type": "string"], "new_text": ["type": "string"]],
                          ["path", "old_text", "new_text"])),
         Spec(name: "delete_file", description: "Delete a file of the folder.", schema: obj(["path": ["type": "string"]], ["path"])),
-        Spec(name: "run_file", description: "Run a .py, .js, .ts, .sql, .c, .cpp, .java, .cs, .go, .php, .lua or .rb file of the folder like the Run button, and get what it printed (for C/C++: clang's errors and warnings first, then the program; the first time the compiler is downloaded, about 100 MB; for TypeScript: tsc's type errors first — with errors it doesn't run — then the program). Programs that wait for input() / cin are stopped after 60 seconds.",
+        Spec(name: "run_file", description: "Run a .py, .js, .ts, .sql, .c, .cpp, .java, .cs, .go, .php, .pl, .lua or .rb file of the folder like the Run button, and get what it printed (for C/C++: clang's errors and warnings first, then the program; the first time the compiler is downloaded, about 100 MB; for TypeScript: tsc's type errors first — with errors it doesn't run — then the program). Programs that wait for input() / cin are stopped after 60 seconds.",
              schema: obj(["path": ["type": "string"]], ["path"])),
         Spec(name: "run_python", description: "Run a piece of Python in a scratch kernel (variables are kept between calls). Returns the output, the value of the last line, and any matplotlib figures as images.",
              schema: obj(["code": ["type": "string"]], ["code"])),

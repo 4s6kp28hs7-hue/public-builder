@@ -87,6 +87,36 @@ enum CBuild {
         return root
     }
 
+    // like bits/stdc++.h of g++ (tools/langs/c/stdc++.h)
+    static let everyHeader: String = {
+        let names = """
+        algorithm any array atomic barrier bit bitset cassert cctype cerrno cfenv cfloat
+        charconv chrono cinttypes climits clocale cmath codecvt compare complex concepts condition_variable coroutine
+        cstdarg cstddef cstdint cstdio cstdlib cstring ctime cuchar cwchar cwctype deque exception
+        execution expected filesystem format forward_list fstream functional future initializer_list iomanip ios iosfwd
+        iostream istream iterator latch limits list locale map memory memory_resource mutex new
+        numbers numeric optional ostream print queue random ranges ratio regex scoped_allocator semaphore
+        set shared_mutex source_location span sstream stack stdexcept stop_token streambuf string string_view syncstream
+        system_error thread tuple type_traits typeindex typeinfo unordered_map unordered_set utility valarray variant vector
+        version
+        """
+        return "#pragma once\n" + CBuild.split(names).map { "#if __has_include(<\($0)>)\n#include <\($0)>\n#endif\n" }.joined()
+    }()
+
+    // tools/langs/c/dbg.c
+    static let debugHook = """
+    #ifdef __cplusplus
+    extern "C" {
+    #endif
+    __attribute__((import_module("idle"), import_name("line"))) void __idle_line(int id, int frame);
+    __attribute__((import_module("idle"), import_name("enter"))) void __idle_enter(int f, int sp);
+    __attribute__((import_module("idle"), import_name("leave"))) void __idle_leave(int f);
+    __attribute__((export_name("__idle_keep"), used)) void __idle_keep(void) { __idle_line(0, 0); __idle_enter(0, 0); __idle_leave(0); }
+    #ifdef __cplusplus
+    }
+    #endif
+    """
+
     struct Diagnostic {
         let file: String
         let line: Int
@@ -131,7 +161,7 @@ enum CBuild {
 
     // Compiles: nil if clang found errors (they're printed). log: lines for the terminal (kind .err / .info / .out)
     @MainActor
-    static func build(sources: [String], files: [String: String], cpp: Bool, flags: [String],
+    static func build(sources: [String], files: [String: String], cpp: Bool, flags: [String], debug: Bool = false,
                       log: @escaping (String, OutLine.Kind) -> Void) async -> (wasm: Data?, firstError: Diagnostic?) {
         var args: [String] = [cpp ? "clang++" : "clang"] + flags
         // C++: try / catch / throw with WebAssembly exceptions (exnref) and the libc++ of wasi-sdk 34 built with
@@ -139,16 +169,31 @@ enum CBuild {
         // An exception that leaves main() prints "terminate called after throwing…" like g++ (idle_catch.o).
         let eh = cpp && !flags.contains("-fno-exceptions")
         if eh { args += ehCompileFlags }
+        // #include <bits/stdc++.h>, the header of g++ with the whole library: clang doesn't have it
+        var everything = false
+        if cpp {
+            for (p, text) in files where sources.contains(p) || headerExts.contains(Workspace.ext(p)) {
+                if text.contains("bits/stdc++.h") { everything = true }
+            }
+        }
+        if everything { args += ["-isystem", "__idle_inc"] }
+        // the debugger (tools/langs/c.part.js) needs the lines and the types, and the three functions of dbg.c
+        let hook = cpp ? "__idle_dbg.cpp" : "__idle_dbg.c"
+        if debug { args += ["-O0", "-gdwarf-4", "-fstandalone-debug"] }
         args += sources
+        if debug { args.append(hook) }
         if eh { args += ehLinkFlags }
         args += ["-o", "__idle_program.wasm"]
-        let t = tree(files, sources: sources)
+        var t = tree(files, sources: sources)
+        if everything { t["__idle_inc"] = ["bits": ["stdc++.h": everyHeader]] as [String: Any] }
+        if debug { t[hook] = debugHook }
         let key = cacheKey(args: args, sources: sources, files: files)
         if let hit = cache[key] { return (hit, nil) }
         let r = await ClangHost.shared.compile(args: args, tree: t, output: "__idle_program.wasm", eh: eh, log: log)
         let diags = diagnostics(r.diagnostics)
         // clang's own text, like a real terminal (errors red, warnings normal)
         for l in r.diagnostics.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) where !l.isEmpty {
+            if debug && l.contains("__idle_dbg") { continue }
             let isErr = l.contains(": error: ") || l.contains(": fatal error: ") || l.hasPrefix("wasm-ld: error")
                 || l.hasPrefix("clang++: error") || l.hasPrefix("clang: error")
             log(l, isErr ? .err : .out)
@@ -601,15 +646,17 @@ struct ClangHostView: UIViewRepresentable {
 
 extension ContentView {
     // ▶ Run on a C / C++ file: what VS Code's Code Runner types (g++ file -o name && ./name)
-    func runCProgram(_ n: String, extra: TerminalSession? = nil, echo: Bool = true) {
+    func runCProgram(_ n: String, extra: TerminalSession? = nil, echo: Bool = true, debugging: Bool = false) {
         if extra == nil { revealTerminal() }
         ws.flush()
         let cpp = CBuild.isCpp(n)
-        let flags = CBuild.split(cpp ? CBuild.cppFlags : CBuild.cFlags)
+        var flags = CBuild.split(cpp ? CBuild.cppFlags : CBuild.cFlags)
+        if debugging { flags = flags.filter { !$0.hasPrefix("-O") && !$0.hasPrefix("-g") } + ["-g"] }
+        let bps = debugging ? allBreakpoints { CBuild.isSource($0) || CBuild.headerExts.contains(Workspace.ext($0)) } : [:]
         let base = Workspace.displayName(n).components(separatedBy: ".").first ?? "program"
         let out = ShellOut(py: py, extra: extra)
         if extra == nil { terminalTitle = base } else { extra?.runTitle = base }
-        CodingStats.shared.addRun()
+        if debugging { CodingStats.shared.addDebug() } else { CodingStats.shared.addRun() }
         let runner: PythonRunner = extra.map { terms.runner(for: $0) } ?? py
         ws.loadTextFiles(forFile: n) { files in
             Task { @MainActor in
@@ -618,15 +665,15 @@ extension ContentView {
                     // every source that is linked (the file + the others of its folder without main)
                     let cmd = (cpp ? "g++ " : "gcc ") + (flags + sources + ["-o", base]).joined(separator: " ")
                         + " && ./" + base
-                    if let e = extra { e.write(localTerminalPrompt + cmd, .cmd) } else { echoCommand(cmd) }
+                    if let e = extra { e.write(localPrompt(e) + cmd, .cmd) } else { echoCommand(cmd) }
                 }
-                let r = await CBuild.build(sources: sources, files: files, cpp: cpp, flags: flags) { t, k in out.log(t, k) }
+                let r = await CBuild.build(sources: sources, files: files, cpp: cpp, flags: flags, debug: debugging) { t, k in out.log(t, k) }
                 guard let wasm = r.wasm else {
                     runner.compileFailed(file: r.firstError?.file ?? n, line: r.firstError?.line ?? 0,
                                          message: r.firstError?.message ?? "compilation failed")
                     return
                 }
-                runner.runWasm(wasm, name: n, files: files)
+                if debugging { runner.debugWasm(wasm, name: n, files: files, bps: bps) } else { runner.runWasm(wasm, name: n, files: files) }
             }
         }
     }

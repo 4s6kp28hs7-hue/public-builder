@@ -92,17 +92,22 @@ final class BridgeClient: ObservableObject {
     input(), fopen/ifstream see the folder, written files are saved). In the terminal (terminal_run): gcc / g++ /
     clang / clang++ files… [-o name] keeps the program, ./name [args] runs it. clang's errors are file:line:col:
     error: …; the first is marked in the editor. C++ exceptions work (try/catch/throw; an uncaught one prints
-    "terminate called after throwing…" and exits with 134). The terminal understands a && b and a ; b.
+    "terminate called after throwing…" and exits with 134). The terminal understands a && b, a ; b and cd (paths start
+    from the folder where it is).
     On a remote computer (tool remote: connect, open_folder, languages, run, input, interrupt, eof) every language
     installed there runs: run_file picks the command (python3, gcc / clang with the other sources, javac, go run, cargo run,
     swift run, dotnet, make…), terminal_run types in its shell, which stays open (cd, export, venv, python3 interactive).
+    The debugger works in C and C++ too (tool debug: breakpoints in every source and header, eval: expressions with variables,
+    members, * & [ ] and x = value, size() / at() / front() of the containers; it can't call other functions).
+    #include <bits/stdc++.h> works.
     TypeScript runs offline too (the official compiler 6.0.3, in the app): run_file on a .ts / .mts / .cts first checks
     the types like tsc (strict, the folder's tsconfig.json if there is one) and prints errors as file:line:col - error
     TSxxxx with the line and ~~~; with errors the program doesn't run (fix them). Then the JS runs like a .js file
     (console.log in the terminal, browser APIs, no Node.js modules): import / export and require('./x') between the
     .ts, .js and .json files of the folder work, runtime errors point at the line of the .ts. In the terminal: tsc
     (every .ts, writes the .js next to them or in outDir), tsc file.ts, tsc --noEmit (only check), tsc --init,
-    tsx / ts-node / node file.ts (npx in front is fine), node file.js.
+    tsx / ts-node / node file.ts (npx in front is fine), node file.js. JavaScript and TypeScript have the debugger too (async
+    functions included; eval: any expression).
     Lua 5.4 (.lua) and Ruby 3.4 (.rb; downloaded the first time, about 10 MB) run offline too: run_file, or lua / ruby file
     [args] in the terminal (lua, irb alone = interactive mode; os.exit() / exit closes it). Input, the files of the folder,
     require of other files and the debugger (tool debug: breakpoints in any file, eval, step_back) work like in Python;
@@ -123,6 +128,10 @@ final class BridgeClient: ObservableObject {
     (PDO and SQLite3), mbstring, JSON, dates, sessions and the debugger (eval: any expression, $x = value) work. What the page
     prints goes to the terminal. Missing: a web server ($_GET, $_POST are empty), network (curl, MySQL), fibers, Composer
     (a folder "vendor" already there works), bcmath, gd.
+    Perl 5.42 (.pl, .pm; the official one, in the app) too: run_file, or in the terminal perl file.pl [args], perl -c file.pl (only
+    the errors), perl -e "code" (also -ne, -pe…), perl alone (interactive). Its library (List::Util, POSIX, Data::Dumper,
+    JSON::PP, Storable, Encode, Time::Piece, Test::More…), files, STDIN and the debugger (eval: any expression) work. Modules
+    of the folder need use lib. Missing: modules of CPAN, sockets, fork, system and backticks.
     C# 14 (.cs; .NET 10 and Roslyn, downloaded the first time, about 23 MB) too: run_file on a file with top-level statements or
     Main (the other files of its .csproj, or of its folder when it uses their classes, are compiled with it), or in the terminal
     dotnet run [file.cs | --project folder] [-- args], dotnet build (only the errors, CSxxxx with file(line,col)), dotnet new

@@ -66,6 +66,10 @@ final class TerminalManager: ObservableObject {
     @Published var listWidth: CGFloat {
         didSet { UserDefaults.standard.set(Double(listWidth), forKey: "terminal.listWidth") }
     }
+    @Published private var places: [Int: String] = [:]         // cd: the folder of each terminal ("" = the open one)
+    var here = ""                                              // the one of the command that is starting
+    func place(_ s: TerminalSession?) -> String { places[s?.primary == false ? s?.number ?? 1 : 1] ?? "" }
+    func move(_ s: TerminalSession?, to folder: String) { places[s?.primary == false ? s?.number ?? 1 : 1] = folder }
     var onFilesWritten: (([String: String]) -> Void)?
     var workspace: (() -> (URL, [String: String])?)?           // the binary files Python sees (PythonRunner.workspace)
     private var nextNumber = 2
@@ -493,7 +497,15 @@ struct ExtraRunnerStatus: View {
 
 extension ContentView {
     // the zsh prompt of this iPad (the extra terminals are never on the remote computer)
-    var localTerminalPrompt: String { "pyodide@\(ContentView.hostName) \(ws.folderTitle) % " }
+    func localPrompt(_ s: TerminalSession?) -> String {
+        let at = shellFolder(of: s)
+        return "pyodide@\(ContentView.hostName) \(at.isEmpty ? ws.folderTitle : Workspace.displayName(at)) % "
+    }
+    // where a terminal is; back to the top when that folder isn't there any more
+    func shellFolder(of s: TerminalSession?) -> String {
+        let at = terms.place(s)
+        return at.isEmpty || ws.folders.contains(at) ? at : ""
+    }
 
     private func showTerminals() {
         panelTab = .terminal

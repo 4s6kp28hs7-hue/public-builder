@@ -933,7 +933,7 @@ extension ContentView {
         let w = ws
         let v = self
         return AnyView(ExtraTerminalPane(session: s, fontSize: CGFloat(max(11, settings.editorFontSize - 1)),
-                                         basePrompt: localTerminalPrompt, active: active,
+                                         basePrompt: localPrompt(s), active: active,
                                          sourceLine: { file, n in
                                              let lines = w.content(of: file).components(separatedBy: "\n")
                                              return n >= 1 && n <= lines.count ? lines[n - 1] : nil

@@ -1834,6 +1834,8 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
           src = fileText(p);
           if (/[.](m|c)?ts$/.test(p)) throw new w.Error("Cannot run " + p + " here: run a .ts file to compile its imports");
         }
+        // the debugger (lang/js.part.js) writes its calls in the text, on the same lines
+        if (mods && mods.prepare) src = mods.prepare(p, src);
         // a script element, not eval: in eval code WebKit's stack has no lines. It ignores the sourceURL (the frames
         // say about:blank) but the lines are right: module k starts at line k * MOD_STRIDE + 1, so the line tells the file
         const k = modOrder.length;
@@ -1894,8 +1896,9 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
         };
       }
       function check() {
-        if (!finished && timeouts.size === 0 && intervals.size === 0) {
+        if (!finished && ((mods && mods.over && mods.over()) || (timeouts.size === 0 && intervals.size === 0))) {
           finished = true;
+          intervals.forEach(function (id) { realClearInterval(id); });
           post('done', '');
         }
       }
@@ -1916,6 +1919,7 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
         const args = Array.prototype.slice.call(arguments, 2);
         const id = realInterval(function () {
           try { if (typeof fn === 'function') fn.apply(null, args); } catch (e) { fail(e); }
+          if (mods && mods.over && mods.over()) check();
         }, ms);
         intervals.add(id);
         return id;
@@ -1932,6 +1936,7 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
                     exit: function () { throw new w.Error('process.exit() is not available here'); } };
       w.addEventListener('unhandledrejection', function (e) { fail(e.reason); });
       w.addEventListener('error', function (e) { if (e.error) fail(e.error); });
+      if (mods && mods.enter) mods.enter(w);
       try {
         // like node, the file is a CommonJS module too (exports, module, require: the output of tsc runs)
         if (!mods) modSrc[entry] = code;

@@ -160,10 +160,10 @@ extension AgentTools {
              description: "Change settings: give only the keys to change, with the names of settings.json (see get_settings), like {\"editor.fontSize\": 16}.",
              schema: schema(["settings": object("The keys to change and their new values")], ["settings"])),
         Spec(name: "terminal_run",
-             description: "Type a line in the terminal of Idle Pro and press Return, like the user: python3 file.py, pip install x, ls, cd, clear, or a line for python3 interactive mode. Returns what it printed.",
+             description: "Type a line in the terminal of Idle Pro and press Return, like the user: python3 file.py, pip install x, ls, cd, clear, or a line for python3 interactive mode. Paths start from the folder where the terminal is (the open folder, until cd). Returns what it printed.",
              schema: schema(["command": str()], ["command"])),
         Spec(name: "debug",
-             description: "Use the debugger of Idle Pro (Python, Java, C#, Go, PHP, Lua, Ruby). action start (path, breakpoints: line numbers) runs the file and stops at the first breakpoint; continue, step_over, step_into, step_out, step_back, reverse_continue move; stop ends it; state tells the line, the variables and the call stack; eval (expression) evaluates an expression of the language while paused; console reads the Debug Console.",
+             description: "Use the debugger of Idle Pro (Python, JavaScript, TypeScript, C, C++, Java, C#, Go, PHP, Perl, Lua, Ruby). action start (path, breakpoints: line numbers) runs the file and stops at the first breakpoint; continue, step_over, step_into, step_out, step_back, reverse_continue move; stop ends it; state tells the line, the variables and the call stack; eval (expression) evaluates an expression of the language while paused; console reads the Debug Console.",
              schema: schema(["action": choice(["start", "continue", "step_over", "step_into", "step_out", "step_back", "reverse_continue", "stop", "state", "eval", "console"]),
                              "path": str("The file to debug (start)"), "expression": str("Python to evaluate (eval)"),
                              "breakpoints": ints("Lines where to stop (start)")],
@@ -516,7 +516,7 @@ extension AgentTools {
         let action = input["action"] as? String ?? "state"
         switch action {
         case "start":
-            guard ws.names.contains(path), Workspace.isPython(path) || Languages.isSource(path) else { return AgentResult(text: "Give a Python, \(Languages.all.map(\.name).joined(separator: " or ")) file of the folder to debug.", isError: true) }
+            guard ws.names.contains(path), Languages.canDebug(path) else { return AgentResult(text: "Give a file of the folder to debug (\(Languages.debugNames)).", isError: true) }
             if py.running { return AgentResult(text: "A program is already running: stop it first.", isError: true) }
             if let lines = input["breakpoints"] as? [Int] {
                 // only the breakpoints asked for
@@ -526,7 +526,7 @@ extension AgentTools {
             openFile?(path, nil)
             try? await Task.sleep(nanoseconds: 400_000_000)
             cmd(.debug)
-            await waitDebug(py, from: nil, seconds: 30)
+            await waitDebug(py, from: nil, seconds: CBuild.isSource(path) ? 120 : 30)      // clang has to compile (the first time it is downloaded)
         case "eval":
             guard py.debug != nil else { return AgentResult(text: "Expressions can be evaluated only while the debugger is paused.", isError: true) }
             let n = py.console.lines.count

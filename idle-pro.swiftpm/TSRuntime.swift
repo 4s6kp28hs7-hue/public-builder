@@ -298,7 +298,7 @@ enum TSHost {
     }
   }
   // ▶ Run, tsx / ts-node / node file.ts: types checked like tsc, then the JS runs (not if there are errors)
-  G.runTS = async function (files, dir, entry, name) {
+  G.runTS = async function (files, dir, entry, name, more) {
     try {
       await ready();
       const map = JSON.parse(files);
@@ -309,7 +309,8 @@ enum TSHost {
         G.post("done", "");
         return;
       }
-      G.runJS(r.modules[entry] || "", files, dir, name, { modules: r.modules, maps: r.maps, entry: entry });
+      // more: the debugger
+      G.runJS(r.modules[entry] || "", files, dir, name, Object.assign(more || {}, { modules: r.modules, maps: r.maps, entry: entry }));
     } catch (e) {
       G.post("err", "TypeScript: " + String((e && e.message) || e));
       G.post("done", "");
@@ -354,7 +355,7 @@ extension ContentView {
         ws.flush()
         if echo {
             let cmd = "ts-node \(shellCwd)/\(n)"
-            if let e = extra { e.write(localTerminalPrompt + cmd, .cmd) } else { echoCommand(cmd) }
+            if let e = extra { e.write(localPrompt(e) + cmd, .cmd) } else { echoCommand(cmd) }
         }
         if extra == nil { terminalTitle = "ts-node" } else { extra?.runTitle = "ts-node" }
         CodingStats.shared.addRun()
@@ -408,8 +409,9 @@ extension ContentView {
             return
         }
         if args.contains("--init") {
-            guard !ws.names.contains("tsconfig.json") else {
-                out.log("error TS5054: A 'tsconfig.json' file is already defined at: '\(shellCwd)/tsconfig.json'.", .err)
+            let at = (terms.here.isEmpty ? "" : terms.here + "/") + "tsconfig.json"
+            guard !ws.names.contains(at) else {
+                out.log("error TS5054: A 'tsconfig.json' file is already defined at: '\(shellCwd)/\(at)'.", .err)
                 return
             }
             let cfg = """
@@ -425,7 +427,7 @@ extension ContentView {
             }
 
             """
-            ws.applyPythonWrites(["tsconfig.json": cfg])
+            ws.applyPythonWrites([at: cfg])
             out.log("Created a new tsconfig.json", .out)
             return
         }

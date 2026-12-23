@@ -1,43 +1,51 @@
 // The debugger, second part: what the calls written by Instrument do. The messages are the ones of host.head.js
-using System; using System.Collections.Generic; using System.IO; using System.Linq; using System.Reflection; using System.Runtime.CompilerServices; using System.Text; using System.Threading;
+using System; using System.Collections.Generic; using System.IO; using System.Linq; using System.Reflection; using System.Runtime.CompilerServices; using System.Text; using System.Threading; using System.Threading.Tasks;
 namespace IdleCS;
 
 public static unsafe class D {
-    struct Frame { public long sp; public int stop; }
-    static bool on, busy, fast; static long raw; static bool[] want = []; static int here;
-    static Frame[] stack = new Frame[256]; static int n;
+    // a call that is going on. The variable __f of every function is its frame (null until its first statement)
+    public sealed class Frame { internal Frame parent, child; internal int depth, stop; internal bool kept, left; }
+    static bool on, busy, fast; static int raw; static bool[] want = []; static int here;
+    static Frame top = new() { kept = true };
     static Stop[] stops = []; internal static Program program;
     internal static Assembly Assembly => program?.assembly;
     static readonly HashSet<Type> seen = [];
 
     internal static void Reset(Program p, bool debug) {
-        program = p; n = 0; busy = false; fast = false; seen.Clear(); Eval.Reset();
+        program = p; top = new() { kept = true }; busy = false; fast = false; seen.Clear(); Eval.Reset();
         stops = p?.debug?.stops.ToArray() ?? []; want = new bool[stops.Length];
         on = debug && stops.Length > 0;
     }
     internal static void Off() { on = false; fast = false; }
 
-    // the frame of the caller is known by the address of its variable __f: deeper calls have higher addresses
-    [MethodImpl(MethodImplOptions.NoInlining)] public static bool At(ref int f, int id) => on && Go((long)Unsafe.AsPointer(ref f), id);
-    [MethodImpl(MethodImplOptions.NoInlining)] public static bool Co(int id) { int f = 0; return on && Go((long)&f, id, true); }
-    static bool Go(long sp, int id, bool moves = false) {
-        if (busy) return false;
-        if (Host.Exiting) throw new Host.ExitException();
-        int k = n, before = -1, f = stops[id].func;
-        // an async method that goes on after an await is called by the thread pool, higher up: its place is where it was
-        if (moves && (id == 0 || stops[id - 1].func == f)) for (int j = n - 1; j >= 0; j--) if (stops[stack[j].stop].func == f) { k = j + 1; sp = stack[j].sp; break; }
-        while (k > 0 && stack[k - 1].sp > sp) k--;
-        if (k > 0 && stack[k - 1].sp == sp) { before = stack[k - 1].stop; stack[k - 1].stop = id; }
-        else {
-            // a function that has ended at about the same height
-            if (k == stack.Length) Array.Resize(ref stack, k * 2);
-            stack[k++] = new Frame { sp = sp, stop = id };
-        }
-        n = k; here = id;
-        if (fast && !want[id] && sp > raw) return false;
-        // the other statements of a line that was already told
-        return before < 0 || before >= id || stops[before].line != stops[id].line || stops[before].func != f;
+    // before a statement: At in the functions that run in one go, Co in the async ones and the iterators
+    [MethodImpl(MethodImplOptions.NoInlining)] public static bool At(ref Frame f, int id) => on && !busy && Go(f ??= Enter(false), id);
+    [MethodImpl(MethodImplOptions.NoInlining)] public static bool Co(ref Frame f, int id) => on && !busy && Go(f ??= Enter(true), id);
+    // the frame of a call under this one is used again for the next, unless an async method or an iterator still has it above
+    static Frame Enter(bool moves) {
+        var up = top;
+        if (moves) { for (var x = up; !x.kept; x = x.parent) x.kept = true; return new Frame { parent = up, depth = up.depth + 1, stop = -1, kept = true }; }
+        var c = up.child;
+        if (c == null || c.kept) up.child = c = new Frame { parent = up, depth = up.depth + 1 };
+        c.stop = -1;
+        return c;
     }
+    static bool Go(Frame f, int id) {
+        if (Host.Exiting) throw new Host.ExitException();
+        // an iterator goes on under who asks for the next value
+        if (f.left) { f.left = false; if (top != f) { f.parent = top; f.depth = top.depth + 1; for (var x = top; !x.kept; x = x.parent) x.kept = true; } }
+        int before = f.stop;
+        top = f; f.stop = id; here = id;
+        if (fast && !want[id] && f.depth > raw) return false;
+        // the other statements of a line that was already told
+        return before < 0 || before >= id || stops[before].line != stops[id].line;
+    }
+    // the end of a function, also by an exception
+    public static void Out(Frame f) { if (f != null && !busy) top = f.parent; }
+    // yield return, and await with something that isn't ready: who called goes on
+    public static void Leave(Frame f) { if (f != null && !busy) { top = f.parent; f.left = true; } }
+    public static T Wait<T>(Frame f, T x) { if (f != null && !busy && x is not Task { IsCompleted: true }) top = f.parent; return x; }
+    public static T Back<T>(Frame f, T x) { if (f != null && !busy) top = f; return x; }
 
     public static void Put<T>(ref T v, object[] a, int i) => v = (T)a[i];
     public static object Text(string s) => new Show.Raw(s);
@@ -60,7 +68,7 @@ public static unsafe class D {
                 }
                 if (r == "stop") { on = false; Host.Exit(0); }
                 if (r.StartsWith("fast:")) {
-                    var p = r.Split('\t'); raw = long.Parse(p[1]); fast = true; Array.Clear(want);
+                    var p = r.Split('\t'); raw = int.Parse(p[1]); fast = true; Array.Clear(want);
                     for (int i = 2; i + 1 < p.Length; i += 2) { var lines = p[i + 1].Split(',').Select(int.Parse).ToHashSet(); foreach (var x in stops) if (x.file == p[i] && lines.Contains(x.line)) want[x.id] = true; }
                 }
                 return changed ? v : null;
@@ -76,10 +84,10 @@ public static unsafe class D {
             foreach (var (name, x) in Show.Fields(me)) locals.Add(["this." + name, x == null ? "" : Show.Type(x.GetType()), Show.Of(x)]);
         }
         foreach (var x in s.vars) { var o = v[k++]; locals.Add([x.name, x.text ? x.type.Name : o == null ? x.type.ToMinimalDisplayString(s.model, s.node.SpanStart) : Show.Type(o.GetType()), Show.Of(o)]); }
-        for (int i = 0; i < n; i++) if (stops[stack[i].stop].type is { } t && Eval.Find(t) is { } y) seen.Add(y);
+        for (var f = top; f.parent != null; f = f.parent) if (stops[f.stop].type is { } t && Eval.Find(t) is { } y) seen.Add(y);
         var frames = new List<object[]>();
-        for (int i = n - 1; i >= 0 && frames.Count < 100; i--) { var x = stops[stack[i].stop]; frames.Add([x.name, x.line, x.file]); }
-        return Host.Js(new Dictionary<string, object> { ["file"] = s.file, ["line"] = s.line, ["func"] = s.name, ["depth"] = n, ["raw"] = stack[n - 1].sp, ["locals"] = locals, ["globals"] = Statics(), ["stack"] = frames, ["thread"] = Thread.CurrentThread.ManagedThreadId });
+        for (var f = top; f.parent != null && frames.Count < 100; f = f.parent) { var x = stops[f.stop]; frames.Add([x.name, x.line, x.file]); }
+        return Host.Js(new Dictionary<string, object> { ["file"] = s.file, ["line"] = s.line, ["func"] = s.name, ["depth"] = top.depth, ["raw"] = top.depth, ["locals"] = locals, ["globals"] = Statics(), ["stack"] = frames, ["thread"] = Thread.CurrentThread.ManagedThreadId });
     }
     // the static fields; a class with its own static constructor is left alone until the program uses it
     static List<string[]> Statics() {

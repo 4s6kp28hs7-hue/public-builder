@@ -3,8 +3,12 @@
 // lab: node_modules/pyodide, build/ with the downloaded files (build/csharp/net.tgz). Playwright, or WebKitWebDriver of the system.
 import fs from 'fs'; import http from 'http'; import path from 'path'; import { spawn, execSync } from 'child_process'; import { createRequire } from 'module';
 const lab = path.resolve(process.argv[2] || '.'), here = path.dirname(new URL(import.meta.url).pathname);
+// what the app has in its Swift files: runJS (PythonRuntime.swift) and the page code of TypeScript (TSRuntime.swift)
+const app = here + '/../../idle-pro.swiftpm/', py = fs.readFileSync(app + 'PythonRuntime.swift', 'utf8'), tsr = fs.readFileSync(app + 'TSRuntime.swift', 'utf8');
+const js = py.slice(py.indexOf('    let jsFrame = null;'), py.indexOf('    // --- SQL files (.sql)')) + '\nwindow.runJS = runJS;';
+const tsHost = tsr.slice(tsr.indexOf('hostJS = #"""') + 13, tsr.lastIndexOf('\n"""#'));
 const page = `<!doctype html><script src="/py/pyodide.js"></script><script>
-window.IDLE_LANG_BASE = '/lang/';
+window.IDLE_LANG_BASE = '/lang/'; window.IDLE_TS_BASE = '/ts/';
 let out, answers, cmds, pauses, finish;
 window.post = function (k, v) { if (k === 'done') finish(); else out.push([k, v]); };
 window.prompt = function (t) { if (t.startsWith('@@DBG@@')) { pauses.push(JSON.parse(t.slice(7))); return cmds.length ? cmds.shift() : 'continue'; } out.push(['ask', t]); return answers.length ? answers.shift() : null; };
@@ -13,14 +17,17 @@ window.syncFiles = async function (files, dir) { const FS = pyodide.FS; pyodide.
   for (const [f, t] of Object.entries(JSON.parse(files))) { FS.mkdirTree(('/home/pyodide/ws/' + f).replace(/[^/]*$/, '')); FS.writeFile('/home/pyodide/ws/' + f, t); } FS.mkdirTree('/home/pyodide/ws/' + dir); FS.chdir('/home/pyodide/ws/' + dir); };
 window.tree = function () { return JSON.parse(pyodide.runPython('import json,os\\njson.dumps({os.path.relpath(os.path.join(d,f),"/home/pyodide/ws"):open(os.path.join(d,f),"rb").read().decode("utf-8","replace")[:2000] for d,_,l in os.walk("/home/pyodide/ws") for f in l})')); };
 window.test = async function (o, files, dir, a, c) { out = []; answers = a; cmds = c; pauses = []; const t = performance.now(), done = new Promise(function (r) { finish = r; });
-  runLang(JSON.stringify(files), dir, o); await done; return { out: out, pauses: pauses, ms: Math.round(performance.now() - t), files: tree() }; };
+  if (o.wasm) debugC(o.wasm, JSON.stringify(files), dir, o.file, o.args || [], o.debug); else runLang(JSON.stringify(files), dir, o); await done; return { out: out, pauses: pauses, ms: Math.round(performance.now() - t), files: tree() }; };
 loadPyodide({ indexURL: '/py/' }).then(function (p) { window.pyodide = p; window.ok = true; }, function (e) { document.title = String(e); });
+${js}
 </script><script src="/lang/host.js"></script>`;
 const kinds = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json' };
 const server = http.createServer((q, s) => {
   const u = decodeURIComponent(q.url.split('?')[0]);
+  if (u === '/ts/host.js') { s.writeHead(200, { 'content-type': 'text/javascript' }); s.end(tsHost); return; }
+  if (u === '/ts/typescript.tar.gz') { s.writeHead(200); s.end(fs.readFileSync(app + 'Assets.xcassets/TypeScript.dataset/typescript.tar.gz')); return; }
   if (u === '/') { s.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); s.end(page); return; }
-  const n = u.replace(/^\/(lang|py)\//, ''), f = (u.startsWith('/py/') ? [lab + '/node_modules/pyodide/' + n] : [here, here + '/java', here + '/go', here + '/php', here + '/cs', lab + '/build'].map(d => d + '/' + n)).find(x => fs.existsSync(x) && fs.statSync(x).isFile());
+  const n = u.replace(/^\/(lang|py)\//, ''), f = (u.startsWith('/py/') ? [lab + '/node_modules/pyodide/' + n] : [here, here + '/java', here + '/go', here + '/php', here + '/perl', here + '/cs', lab + '/build'].map(d => d + '/' + n)).find(x => fs.existsSync(x) && fs.statSync(x).isFile());
   if (!f) { s.writeHead(404); s.end(); return; }
   s.writeHead(200, { 'content-type': kinds[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(s);
 });

@@ -1,5 +1,6 @@
 // The debugger, first part: the calls written in the source. Before every statement
 //     if(D.At(ref __f0,12)){var __v=D.Stop(new object[]{this,a,b});if(__v!=null){D.Put(ref a,__v,1);D.Put(ref b,__v,2);}}
+// and around every body  D.Frame __f0=null;try{ … }finally{D.Out(__f0);}  so that the call stack is always exact.
 // At says (fast) if the app wants to know about statement 12; Stop tells it the line and the values, and gives back the new
 // ones if a variable was changed. Everything is added on the same lines, so the lines of the program don't change. A call
 // that the compiler doesn't accept (a variable that can't be read there) is taken away, and the rest stays.
@@ -34,7 +35,7 @@ sealed class Instrument(CSharpCompilation original) {
                 if (top.Count > 0) {
                     var m = model.GetDeclaredSymbol(root) as IMethodSymbol;
                     var f = new Func(root, functions++, "<Main>", m, Moves(m, root), []);
-                    Add(top[0].SpanStart, $"int __f{f.id}=0;");
+                    Add(top[0].SpanStart, Frame(f));
                     foreach (var g in top) Statement(g.Statement, f);
                 }
                 foreach (var m in root.Members.Where(m => m is not GlobalStatementSyntax)) Member(m);
@@ -115,18 +116,21 @@ sealed class Instrument(CSharpCompilation original) {
         if (body != null) Function(body, f); else Arrow(arrow.ArrowToken, arrow.Expression, semi, f, "", "", Silent(s));
     }
     static bool Silent(IMethodSymbol s) => s == null || s.ReturnsVoid || s.IsAsync && s.ReturnType is INamedTypeSymbol { IsGenericType: false };
+    static string Frame(Func f) => $"{D_}Frame __f{f.id}=null;";
+    static string Out(Func f) => $"}}finally{{{D_}Out(__f{f.id});}}";
     void Function(BlockSyntax b, Func f) {
-        Add(b.OpenBraceToken.Span.End, $"int __f{f.id}=0;");
+        Add(b.OpenBraceToken.Span.End, Frame(f) + "try{");
         foreach (var s in b.Statements) Statement(s, f);
+        Add(b.CloseBraceToken.SpanStart, Out(f), end: true);
     }
-    // => expression  becomes  { int __f=0; (stop) return expression; }
+    // => expression  becomes  { Frame __f=null; try { (stop) return expression; } finally { … } }
     void Arrow(SyntaxToken arrow, ExpressionSyntax e, SyntaxToken semi, Func f, string open, string close, bool silent) {
         bool raises = e is ThrowExpressionSyntax; var r = e as RefExpressionSyntax;
-        Add(arrow.SpanStart, $"{open}{{int __f{f.id}=0;", cut: arrow.Span.Length);
+        Add(arrow.SpanStart, $"{open}{{{Frame(f)}try{{", cut: arrow.Span.Length);
         Tell(e.SpanStart, e, f, f.node);
         Add(e.SpanStart, silent || raises ? "" : "return ");
         Inner(e, f);
-        Add(e.Span.End, ";}" + close, end: true);
+        Add(e.Span.End, ";" + Out(f) + "}" + close, end: true);
         if (semi.RawKind != 0 && semi.Span.Length > 0) Add(semi.SpanStart, "", cut: semi.Span.Length);
     }
 
@@ -166,12 +170,27 @@ sealed class Instrument(CSharpCompilation original) {
             default: Inner(s, f); break;
         }
         if (cond != null) Add(cond.Span.End, ")", stops.Count > 0 && ends.TryGetValue(cond, out var id) ? id : -1, end: true);
+        if (s is YieldStatementSyntax { Expression: { } given } && Element(f.symbol) is { } type) {
+            // the value first, then who asked for it goes on
+            Add(s.SpanStart, $"{{{type} __y{order}=", cut: given.SpanStart - s.SpanStart);
+            Add(s.Span.End, $"{D_}Leave(__f{f.id});yield return __y{order - 1};}}", end: true);
+        }
         if (alone) Add(s.Span.End, "}", end: true);
     }
     readonly Dictionary<SyntaxNode, int> ends = [];
 
-    // the functions inside an expression
+    static string Element(IMethodSymbol m) => m?.ReturnType is INamedTypeSymbol { TypeArguments: [var t] } ? t.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) : m == null ? null : "object";
+
+    // the awaits and the functions inside an expression
+    int extra = 1000000;
     void Inner(SyntaxNode n, Func f) {
+        if (f?.moves == true) {
+            var l = n.DescendantNodesAndSelf(d => d is not AnonymousFunctionExpressionSyntax).OfType<AwaitExpressionSyntax>().ToList();
+            var gives = l.Select(a => a.Parent is not ExpressionStatementSyntax && model.GetTypeInfo(a).Type is { SpecialType: not SpecialType.System_Void, IsRefLikeType: false }).ToList();
+            int first = extra; extra += l.Count;
+            for (int i = 0; i < l.Count; i++) { if (gives[i]) Add(l[i].SpanStart, $"{D_}Back(__f{f.id},", first + i); Add(l[i].Expression.SpanStart, $"{D_}Wait(__f{f.id},", first + i); }
+            for (int i = l.Count - 1; i >= 0; i--) Add(l[i].Span.End, gives[i] ? "))" : ")", first + i, end: true);
+        }
         foreach (var x in n.DescendantNodesAndSelf(d => d == n || d is not AnonymousFunctionExpressionSyntax).OfType<AnonymousFunctionExpressionSyntax>()) {
             // not the ones that become data (Expression<Func<…>>)
             if (model.GetTypeInfo(x).ConvertedType is INamedTypeSymbol { Name: "Expression" } || model.GetSymbolInfo(x).Symbol is not IMethodSymbol m) continue;
@@ -183,11 +202,11 @@ sealed class Instrument(CSharpCompilation original) {
         }
     }
     void Tell2(SyntaxToken arrow, ExpressionSyntax e, Func g, bool silent) {
-        Add(arrow.Span.End, $"{{int __f{g.id}=0;");
+        Add(arrow.Span.End, $"{{{Frame(g)}try{{");
         Tell(e.SpanStart, e, g, g.node);
         Add(e.SpanStart, silent || e is ThrowExpressionSyntax ? "" : "return ");
         Inner(e, g);
-        Add(e.Span.End, ";}", end: true);
+        Add(e.Span.End, ";" + Out(g) + "}", end: true);
     }
     // the variables of the functions around that this one uses
     List<ISymbol> Outer(SyntaxNode n, IMethodSymbol m) {
@@ -220,7 +239,7 @@ sealed class Instrument(CSharpCompilation original) {
             if (v.writable) back.Append($"{D_}Put(ref {v.name},__v,{k});");
             k++;
         }
-        var test = f.moves ? $"{D_}Co({s.id})" : $"{D_}At(ref __f{f.id},{s.id})";
+        var test = $"{D_}{(f.moves ? "Co" : "At")}(ref __f{f.id},{s.id})";
         var array = "new object[]{" + values + "}";
         if (condition) { ends[n] = s.id; Add(at, $"({test}&&{D_}See({array})||true)&&(", s.id); }
         else Add(at, $"if({test}){{var __v={D_}Stop({array});if(__v!=null){{{back}}}}}", s.id);
