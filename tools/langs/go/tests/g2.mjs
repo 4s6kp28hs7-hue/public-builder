@@ -61,4 +61,9 @@ await r('package, generic, panic', { file: 'main.go' }, { 'p/go.mod': 'module p\
 await r('errors', { file: 'a.go' }, { 'a.go': 'package main\nfunc main() {\n\tx := 1\n}\n' }, '', { 'a.go': [3] }, []);
 await r('input, stop', { file: 'a.go' }, { 'a.go': 'package main\n\nimport "fmt"\n\nfunc main() {\n\tvar n int\n\tfmt.Print("n? ")\n\tfmt.Scan(&n)\n\tfmt.Println(n)\n\tfmt.Println("mai")\n}\n' }, '', { 'a.go': [9] }, ['eval:n', 'over', 'stop'], ['12']);
 await r('test', { file: 'a_test.go', args: ['-v'] }, { 'a.go': 'package a\n\nfunc A(x int) int {\n\treturn x + 1\n}\n', 'a_test.go': 'package a\n\nimport "testing"\n\nfunc TestA(t *testing.T) {\n\tif A(1) != 2 {\n\t\tt.Fatal("x")\n\t}\n}\n' }, '', { 'a.go': [4] }, ['over', 'over', 'continue']);
+const deep = 'package main\n\nfunc prof(n int) int {\n\tif n == 0 {\n\t\treturn 0\n\t}\n\treturn 1 + prof(n-1)\n}\n\nfunc main() {\n\tprintln("via")\n\tprintln(prof(10000), prof(300000))\n}\n';
+for (const [b, c] of [[11, ['continue']], [11, ['over', 'back', 'continue']], [13, []]]) await r('deep recursion ' + b, { file: 'a.go' }, { 'a.go': deep }, '', { 'a.go': [b] }, c);
+// the garbage collector starts while the calls are nested
+const gc = 'package main\n\nimport "fmt"\n\nvar keep [64][]byte\n\nfunc prof(n int) int {\n\tkeep[n%64] = make([]byte, 5000)\n\tif n == 0 {\n\t\treturn 0\n\t}\n\treturn 1 + prof(n-1)\n}\n\nfunc main() {\n\tfmt.Println(prof(10000), prof(200000))\n}\n';
+console.log('=== deep recursion with memory'); show(await run({ lang: 'go', args: [], file: 'a.go' }, { 'a.go': gc }));
 process.exit(0);

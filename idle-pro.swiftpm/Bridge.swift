@@ -117,7 +117,18 @@ final class BridgeClient: ObservableObject {
     go.mod: go mod init name); on a file x_test.go it runs go test -v. In the terminal: go run file.go / ., go build and go vet
     (only the errors), go test [-v] [-run Name] [folder], go fmt, gofmt [-w] file.go, go mod init name. Goroutines, the whole
     standard library and the debugger work (every goroutine; eval: expressions, calls of the functions of the program and of
-    strings, strconv, math, fmt…, x = value). Missing: modules to download (a folder "vendor" works), network, cgo. Settings › Languages › Other languages:
+    strings, strconv, math, fmt…, x = value). Missing: modules to download (a folder "vendor" works), network, cgo.
+    PHP 8.5 (.php; the official one, in the app) too: run_file, or in the terminal php file.php [args], php -l file.php (only the
+    errors), php -r "code", php alone (interactive). require / include of the files of the folder, STDIN and readline, SQLite
+    (PDO and SQLite3), mbstring, JSON, dates, sessions and the debugger (eval: any expression, $x = value) work. What the page
+    prints goes to the terminal. Missing: a web server ($_GET, $_POST are empty), network (curl, MySQL), fibers, Composer
+    (a folder "vendor" already there works), bcmath, gd.
+    C# 14 (.cs; .NET 10 and Roslyn, downloaded the first time, about 23 MB) too: run_file on a file with top-level statements or
+    Main (the other files of its .csproj, or of its folder when it uses their classes, are compiled with it), or in the terminal
+    dotnet run [file.cs | --project folder] [-- args], dotnet build (only the errors, CSxxxx with file(line,col)), dotnet new
+    console [-n Name], csc file.cs, csi (interactive). LINQ, async, JSON, Regex, files and the debugger work (eval: any C#
+    expression, x = value). Threads run one at a time, not together. Missing: NuGet packages, network, WinForms / WPF /
+    ASP.NET, unit test packages. Settings › Languages › Other languages:
     settings.language:<id>/download, /remove.
     Testing like VS Code: the tool tests (list, run with ids / path / failed: true, results) runs pytest inside the app
     (unittest classes too, also offline) and returns every failure with its line and traceback: write tests in

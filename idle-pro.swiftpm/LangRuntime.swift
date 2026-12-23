@@ -27,6 +27,7 @@ struct LangDownload: Equatable {
         let name: String                // in the app (and in pyapp://localhost/lang/<id>/)
         let bytes: Int64                // on the iPad
         let sha256: String
+        var urls: [String] = []         // where it is, when it isn't a file inside the package
     }
     let package: String                 // the npm package with its version
     let files: [File]
@@ -59,7 +60,16 @@ enum Languages {
                               sha256: "70a7e359884b09b2e1a622d6ac5cd6e31c334aab519e6dd80dff5e040a9e09e4"),
                         .init(path: "assets/go-1.26.5-wasip1.stdlib.gz.bin", name: "stdlib.gz.bin", bytes: 29_300_578,
                               sha256: "aeffc384fdc624544f174ba5fc3c22395717fdbc3c4387d677d20855b6be80d8")
-                    ], transfer: "about 42 MB"))
+                    ], transfer: "about 42 MB")),
+        RunLanguage(id: "csharp", name: "C#", version: "14", exts: ["cs"], command: "dotnet", repl: "csi",
+                    about: ".NET 10 with Roslyn, the official compiler: the whole standard library, async, projects (.csproj). No NuGet packages, network, windows (WinForms, WPF) or threads at the same time.",
+                    download: LangDownload(package: "@live-codes/blazor-wasm@0.1.1", files: [
+                        .init(path: "", name: "net.tgz", bytes: 23_020_231, sha256: "4b90174a671407f317734fd76161f12c26fb157973e699ae475d82330ec767e6",
+                              urls: ["https://registry.npmjs.org/@live-codes/blazor-wasm/-/blazor-wasm-0.1.1.tgz",
+                                     "https://registry.yarnpkg.com/@live-codes/blazor-wasm/-/blazor-wasm-0.1.1.tgz"])
+                    ], transfer: "about 23 MB")),
+        RunLanguage(id: "php", name: "PHP", version: "8.5", exts: ["php"], command: "php",
+                    about: "The official PHP, in the app: it works offline at once. With SQLite (PDO), mbstring, JSON, dates, sessions; no web server, network, MySQL or fibers.")
     ]
 
     static func of(_ path: String) -> RunLanguage? {
@@ -69,7 +79,7 @@ enum Languages {
     static func isSource(_ path: String) -> Bool { of(path) != nil }
     // lua, ruby, irb: the language of a command of the terminal
     static func command(_ c: String) -> RunLanguage? {
-        all.first { $0.command == c || $0.repl == c || (c == "javac" && $0.id == "java") || (c == "gofmt" && $0.id == "go") }
+        all.first { $0.command == c || $0.repl == c || (c == "javac" && $0.id == "java") || (c == "gofmt" && $0.id == "go") || (c == "csc" && $0.id == "csharp") }
     }
 
     static func folder(_ l: RunLanguage) -> URL {
@@ -86,7 +96,8 @@ enum Languages {
 
     // pyapp://localhost/lang/<name>: a file of the app, or a downloaded one
     static func appFile(_ name: String) -> (Data, String)? {
-        let sets = ["host.js": "LangHost", "boot.lua": "LangBootLua", "boot.rb": "LangBootRuby", "lua.wasm": "LangLua", "java.bin": "LangJava", "go.bin": "LangGo"]
+        let sets = ["host.js": "LangHost", "boot.lua": "LangBootLua", "boot.rb": "LangBootRuby", "lua.wasm": "LangLua", "java.bin": "LangJava", "go.bin": "LangGo",
+                    "php.wasm.gz": "LangPHP", "cs.bin": "LangCSharp"]
         guard let set = sets[name], let d = NSDataAsset(name: set)?.data else { return nil }
         return (d, PyodideScheme.mime(name))
     }
@@ -139,8 +150,9 @@ final class LangStore: ObservableObject {
         let dest = Languages.folder(l).appendingPathComponent(f.name)
         let path = f.path.replacingOccurrences(of: "+", with: "%2B")
         var failure = "no connection"
-        for base in ["https://cdn.jsdelivr.net/npm/", "https://unpkg.com/"] {
-            guard let url = URL(string: base + package + "/" + path) else { continue }
+        let places = f.urls.isEmpty ? ["https://cdn.jsdelivr.net/npm/", "https://unpkg.com/"].map { $0 + package + "/" + path } : f.urls
+        for place in places {
+            guard let url = URL(string: place) else { continue }
             let loader = ClangDownloader()
             let id = l.id
             loader.onProgress = { n in
@@ -226,7 +238,7 @@ extension ContentView {
         if goTest && more.isEmpty && args.isEmpty { args = ["-v"] }
         let programArgs = args
         if echo {
-            let verb = l.id == "go" ? (goTest ? "go test -v" : "go run") : l.command
+            let verb = l.id == "go" ? (goTest ? "go test -v" : "go run") : l.id == "csharp" ? "dotnet run" : l.command
             let cmd = "\(verb) \(shellCwd)/\(n)"
             if let e = extra { e.write(localTerminalPrompt + cmd, .cmd) } else { echoCommand(cmd) }
         }
@@ -249,7 +261,7 @@ extension ContentView {
                 runner.compileFailed(file: n, line: 0, message: "\(l.name) isn't on this iPad yet")
                 return
             }
-            ws.loadTextFiles(forFile: l.id == "go" ? goModule(n) : n) { files in
+            ws.loadTextFiles(forFile: l.id == "go" ? goModule(n) : ["csharp", "php"].contains(l.id) ? wholeProject(n) : n) { files in
                 runner.runLanguage(l, name: n, args: programArgs, files: files, debug: breakpoints, check: check, more: more)
             }
         }
@@ -280,23 +292,124 @@ extension ContentView {
         }
     }
 
+    // PHP and C#: a program uses folders above its own too (require __DIR__ . "/../src/x.php", the .csproj), so it gets the
+    // whole first folder; not when there are too many files in it
+    private func wholeProject(_ n: String) -> String {
+        guard let top = n.split(separator: "/").first.map(String.init), top != n else { return n }
+        return ws.names.filter { $0.hasPrefix(top + "/") }.count > 250 ? n : top + "/ "
+    }
+
+    // ".", "./x", "x" → the folder ("" = the open one)
+    private func shellFolder(_ a: String) -> String {
+        var d = a
+        if d.hasPrefix(shellCwd) { d = String(d.dropFirst(shellCwd.count)) }
+        while d.hasPrefix("./") { d = String(d.dropFirst(2)) }
+        while d.hasPrefix("/") { d = String(d.dropFirst()) }
+        while d.hasSuffix("/") { d = String(d.dropLast()) }
+        return d == "." ? "" : d
+    }
+
+    // dotnet run [file.cs | --project folder] [args], dotnet build (only the errors), dotnet new console [-n Name], csc file.cs, csi
+    private func shellDotnet(_ cmd: String, _ l: RunLanguage, _ args: [String], extra: TerminalSession?) {
+        let out = ShellOut(py: py, extra: extra)
+        if cmd == "csc" {
+            guard let a = args.first(where: { $0.hasSuffix(".cs") }) else {
+                out.log("usage: csc file.cs (shows the errors; dotnet run file.cs runs it)", .err)
+                return
+            }
+            guard let rel = shellFile(cmd, a, out) else { return }
+            runLanguageFile(rel, l, extra: extra, echo: false, check: true)
+            return
+        }
+        let sub = args.first ?? ""
+        var rest = Array(args.dropFirst())
+        switch sub {
+        case "--version":
+            out.log("10.0 (.NET 10.0.11 and C# \(l.version) in WebAssembly, inside Idle Pro)", .out)
+        case "run", "build", _ where sub.hasSuffix(".cs"):
+            if sub.hasSuffix(".cs") { rest.insert(sub, at: 0) }
+            var target: String?
+            var program: [String] = []
+            let valued: Set<String> = ["-c", "--configuration", "-f", "--framework", "-r", "--runtime", "-o", "--output", "-v", "--verbosity", "--launch-profile"]
+            var i = 0
+            while i < rest.count {
+                let a = rest[i]
+                if a == "--" { program += rest[(i + 1)...]; break }
+                if ["--project", "-p", "--file"].contains(a), i + 1 < rest.count {
+                    i += 1
+                    target = rest[i]
+                } else if valued.contains(a) {
+                    i += 1
+                } else if target == nil, program.isEmpty, a.hasSuffix(".cs") || sub == "build" && !a.hasPrefix("-") {
+                    target = a
+                } else if !(program.isEmpty && a.hasPrefix("--no-")) {
+                    program.append(a)
+                }
+                i += 1
+            }
+            let check = sub == "build"
+            if let t = target, t.hasSuffix(".cs") {
+                guard let rel = shellFile("dotnet", t, out) else { return }
+                runLanguageFile(rel, l, args: check ? [] : program, extra: extra, echo: false, check: check)
+                return
+            }
+            var d = shellFolder(target ?? ".")
+            if d.hasSuffix(".csproj") { d = Workspace.parent(d) }
+            guard ws.names.contains(where: { Workspace.parent($0) == d && ($0.hasSuffix(".csproj") || $0.hasSuffix(".cs")) }) else {
+                out.log("dotnet: no C# project in \(d.isEmpty ? shellCwd : d). Give a file (dotnet run file.cs) or a folder (dotnet run --project folder), or make one: dotnet new console", .err)
+                return
+            }
+            runLanguageFile((d.isEmpty ? "" : d + "/") + " ", l, args: check ? [] : program, extra: extra, echo: false, check: check, more: ["file": ""])
+        case "new":
+            guard rest.first == "console" else {
+                out.log("usage: dotnet new console [-n Name] (the console app is the only template here)", rest.isEmpty ? .out : .err)
+                return
+            }
+            let name = rest.firstIndex { $0 == "-n" || $0 == "--name" }.flatMap { $0 + 1 < rest.count ? rest[$0 + 1] : nil }
+            langTool(l, extra, ["mode": "new", "name": name ?? "", "folder": name != nil])
+        case "add", "restore", "test", "publish", "tool", "nuget", "watch":
+            out.log("dotnet \(sub) isn't available: C# in Idle Pro has the standard library of .NET, but can't download NuGet packages or make apps.", .err)
+        default:
+            out.log("usage: dotnet run [file.cs | --project folder] [-- args], dotnet build (only the errors), dotnet new console [-n Name], dotnet --version, csc file.cs, csi (interactive)", sub.isEmpty || sub == "help" || sub == "--help" ? .out : .err)
+        }
+    }
+
+    // php file.php [args], php -l file.php (only the errors), php -r "code", php -a or php (interactive). false: the interactive mode
+    private func shellPHP(_ l: RunLanguage, _ args: [String], extra: TerminalSession?) -> Bool {
+        let out = ShellOut(py: py, extra: extra)
+        guard let first = args.first, first != "-a", first != "--interactive" else { return false }
+        switch first {
+        case "-r":
+            var code = args.dropFirst().joined(separator: " ")
+            if let q = code.first, q == "'" || q == "\"", code.count > 1, code.last == q { code = String(code.dropFirst().dropLast()) }
+            guard !code.isEmpty else { out.log("usage: php -r \"echo 1 + 1;\"", .err); return true }
+            langTool(l, extra, ["code": code])
+        case "-l", "--syntax-check":
+            guard args.count > 1, let rel = shellFile("php", args[1], out) else { return true }
+            runLanguageFile(rel, l, extra: extra, echo: false, check: true)
+        case "-S", "--server", "-t":
+            out.log("php -S isn't available: there is no web server here. php file.php prints the page in the terminal.", .err)
+        default:
+            var rest = args
+            while let a = rest.first, a.hasPrefix("-") { rest.removeFirst(a == "-d" ? min(2, rest.count) : 1) }
+            guard let a = rest.first else {
+                out.log("usage: php file.php [args], php -l file.php (only the errors), php -r \"code\", php -a (interactive), php -v", .err)
+                return true
+            }
+            guard let rel = shellFile("php", a, out) else { return true }
+            runLanguageFile(rel, l, args: Array(rest.dropFirst()), extra: extra, echo: false)
+        }
+        return true
+    }
+
     // go run / build / vet file or folder, go test [flags] [folder], gofmt, go mod init: what Go does with the files of the folder
     private func shellGo(_ cmd: String, _ l: RunLanguage, _ args: [String], extra: TerminalSession?) {
         let out = ShellOut(py: py, extra: extra)
         let sub = cmd == "gofmt" ? "gofmt" : args.first ?? ""
         let rest = cmd == "gofmt" ? args : Array(args.dropFirst())
-        // ".", "./x", "x" → the folder ("" = the open one)
-        func folder(_ a: String) -> String {
-            var d = a
-            if d.hasPrefix(shellCwd) { d = String(d.dropFirst(shellCwd.count)) }
-            while d.hasPrefix("./") { d = String(d.dropFirst(2)) }
-            while d.hasPrefix("/") { d = String(d.dropFirst()) }
-            while d.hasSuffix("/") { d = String(d.dropLast()) }
-            return d == "." ? "" : d
-        }
         // runs with a folder: its name is given with a file that isn't there
         func inFolder(_ a: String, _ args: [String], check: Bool = false, mode: String) {
-            let d = folder(a)
+            let d = shellFolder(a)
             guard ws.names.contains(where: { Workspace.parent($0) == d && $0.hasSuffix(".go") }) else {
                 out.log(d.hasSuffix("...") ? "go: one folder at a time in Idle Pro: go \(sub) ./folder" : "no Go files in \(d.isEmpty ? shellCwd : d)", .err)
                 return
@@ -347,21 +460,21 @@ extension ContentView {
                     guard let rel = shellFile(cmd, a, out) else { return }
                     files.append(rel)
                 } else {
-                    let d = folder(a.hasSuffix("...") ? String(a.dropLast(3)) : a)
+                    let d = shellFolder(a.hasSuffix("...") ? String(a.dropLast(3)) : a)
                     let deep = a.hasSuffix("...")
                     files += ws.names.filter { $0.hasSuffix(".go") && (Workspace.parent($0) == d || deep && (d.isEmpty || $0.hasPrefix(d + "/"))) }
                 }
             }
             guard !files.isEmpty else { out.log("no Go files here", .err); return }
             let write = sub == "fmt" || rest.contains("-w")
-            goTool(l, extra, ["mode": "fmt", "files": files, "write": write, "show": !write && !rest.contains("-l")])
+            langTool(l, extra, ["mode": "fmt", "files": files, "write": write, "show": !write && !rest.contains("-l")])
         case "mod":
             guard rest.first == "init", rest.count > 1 else {
                 out.log(rest.first == "tidy" ? "Nothing to do: Go in Idle Pro uses the standard library and the packages of the folder." : "usage: go mod init name", rest.first == "tidy" ? .info : .err)
                 return
             }
             guard !ws.names.contains("go.mod") else { out.log("go: go.mod already exists", .err); return }
-            goTool(l, extra, ["mode": "modinit", "name": rest[1]])
+            langTool(l, extra, ["mode": "modinit", "name": rest[1]])
         case "get", "work", "generate", "tool":
             out.log("go \(sub) isn't available: Go in Idle Pro can't download modules or start other programs. The source of a module can be put in a folder \"vendor\" of the project.", .err)
         default:
@@ -369,8 +482,8 @@ extension ContentView {
         }
     }
 
-    // gofmt and go mod init: nothing is run, and nothing has to be downloaded
-    private func goTool(_ l: RunLanguage, _ extra: TerminalSession?, _ more: [String: Any]) {
+    // gofmt, go mod init, dotnet new, php -r: no file is run, and nothing has to be downloaded
+    private func langTool(_ l: RunLanguage, _ extra: TerminalSession?, _ more: [String: Any]) {
         let runner = runnerFor(extra)
         ws.flush()
         ws.loadTextFiles(forFile: nil) { files in runner.runLanguage(l, name: "", files: files, more: more) }
@@ -385,6 +498,8 @@ extension ContentView {
             return
         }
         if l.id == "java" { shellJava(cmd, l, args, extra: extra); return }
+        if l.id == "csharp" && cmd != l.repl { shellDotnet(cmd, l, args, extra: extra); return }
+        if l.id == "php" && shellPHP(l, args, extra: extra) { return }
         if let a = args.first(where: { !$0.hasPrefix("-") }), cmd != l.repl {
             guard let rel = shellFile(cmd, a, out) else { return }
             let rest = args.firstIndex(of: a).map { Array(args[(args.index(after: $0))...]) } ?? []
@@ -399,7 +514,7 @@ extension ContentView {
         }
         Task { @MainActor in
             guard await LangStore.shared.install(l, log: { t, k in out.log(t, k) }) else { return }
-            out.log(l.id == "lua" ? "os.exit() (or Stop) closes the interactive mode" : "exit (or Stop) closes the interactive mode", .info)
+            out.log(l.id == "lua" ? "os.exit() (or Stop) closes the interactive mode" : "exit\(l.id == "csharp" ? "()" : "") (or Stop) closes the interactive mode", .info)
             ws.loadTextFiles(forFile: nil) { files in runner.runLanguage(l, name: "", files: files, repl: true) }
         }
     }
@@ -524,6 +639,31 @@ enum WordCompleter {
             "testing": "T B F M Short",
             "t": "Error Errorf Fatal Fatalf Log Logf Run Helper Skip Parallel Cleanup TempDir",
             "": "String Error Len Cap Lock Unlock RLock RUnlock Add Done Wait Go Scan Text Err ReadString WriteString WriteByte WriteRune Write Read Close Flush Reset Buffer Split Format Unix Year Month Day Hour Minute Second Sub Before After Equal Seconds Milliseconds Push Pop Less Swap"
+        ],
+        "csharp": [
+            "Console": "WriteLine Write ReadLine ReadKey Clear Read ForegroundColor BackgroundColor ResetColor Out Error In Title",
+            "Math": "PI E Abs Max Min Pow Sqrt Cbrt Sin Cos Tan Asin Acos Atan Atan2 Exp Log Log2 Log10 Floor Ceiling Round Truncate Sign Clamp DivRem",
+            "string": "Join Format IsNullOrEmpty IsNullOrWhiteSpace Concat Compare Equals Empty",
+            "String": "Join Format IsNullOrEmpty IsNullOrWhiteSpace Concat Compare Equals Empty",
+            "int": "Parse TryParse MaxValue MinValue", "long": "Parse TryParse MaxValue MinValue",
+            "double": "Parse TryParse MaxValue MinValue NaN IsNaN PositiveInfinity NegativeInfinity Epsilon", "decimal": "Parse TryParse MaxValue MinValue Round",
+            "char": "IsDigit IsLetter IsLetterOrDigit IsWhiteSpace IsUpper IsLower IsPunctuation ToUpper ToLower GetNumericValue",
+            "bool": "Parse TryParse", "Convert": "ToInt32 ToDouble ToString ToBoolean ToChar ToDecimal ToInt64 ToByte ToBase64String FromBase64String",
+            "Array": "Sort Reverse IndexOf Find FindAll FindIndex Fill Copy Empty Exists ForEach Resize ConvertAll",
+            "Enumerable": "Range Repeat Empty", "Random": "Shared", "Environment": "NewLine Exit GetCommandLineArgs CurrentDirectory TickCount64 Version",
+            "File": "ReadAllText WriteAllText AppendAllText ReadAllLines WriteAllLines ReadLines Exists Delete Copy Move Create OpenRead OpenWrite OpenText CreateText ReadAllBytes WriteAllBytes",
+            "Directory": "GetFiles GetDirectories CreateDirectory Exists Delete GetCurrentDirectory EnumerateFiles",
+            "Path": "Combine GetFileName GetFileNameWithoutExtension GetExtension GetDirectoryName GetFullPath GetTempPath ChangeExtension",
+            "DateTime": "Now UtcNow Today Parse TryParse ParseExact MinValue MaxValue DaysInMonth IsLeapYear", "TimeSpan": "FromSeconds FromMinutes FromMilliseconds FromHours FromDays Zero Parse",
+            "Task": "Run Delay WhenAll WhenAny FromResult CompletedTask", "Thread": "Sleep CurrentThread", "Stopwatch": "StartNew GetTimestamp GetElapsedTime",
+            "JsonSerializer": "Serialize Deserialize", "Regex": "IsMatch Match Matches Replace Split Escape", "Guid": "NewGuid Empty Parse",
+            "Enum": "GetValues GetNames Parse TryParse IsDefined", "BigInteger": "Pow Parse One Zero GreatestCommonDivisor ModPow",
+            "": "Length Count Add AddRange Remove RemoveAt RemoveAll Insert Clear Contains ContainsKey ContainsValue TryGetValue TryAdd Keys Values Key Value ToString ToUpper ToLower Trim TrimStart TrimEnd Split Replace Substring IndexOf LastIndexOf StartsWith EndsWith PadLeft PadRight ToCharArray Equals CompareTo GetHashCode GetType Where Select SelectMany OrderBy OrderByDescending ThenBy ThenByDescending GroupBy Join First FirstOrDefault Last LastOrDefault Single SingleOrDefault Any All Sum Min Max Average MinBy MaxBy Aggregate Distinct DistinctBy Skip SkipWhile Take TakeWhile Reverse Concat Union Intersect Except Zip Chunk ToList ToArray ToDictionary ToHashSet Sort Find FindAll FindIndex Exists ForEach Push Pop Peek Enqueue Dequeue TryPop TryPeek TryDequeue AddFirst AddLast RemoveFirst RemoveLast Append AppendLine Next NextDouble Shuffle Invoke HasValue GetValueOrDefault Message StackTrace InnerException Year Month Day Hour Minute Second DayOfWeek AddDays AddMonths AddYears AddHours TotalSeconds TotalMilliseconds Elapsed ElapsedMilliseconds Start Stop Restart Result Wait ReadLine ReadToEnd WriteLine Write Flush Close Dispose"
+        ],
+        // "()": the functions, suggested everywhere; "": after ->
+        "php": [
+            "()": "strlen str_replace substr strpos strrpos str_contains str_starts_with str_ends_with strtoupper strtolower ucfirst ucwords lcfirst trim ltrim rtrim explode implode str_split str_repeat str_pad strrev strcmp sprintf printf print_r var_dump var_export number_format nl2br htmlspecialchars addslashes similar_text levenshtein soundex wordwrap str_word_count substr_count strstr strtr nl_langinfo mb_strlen mb_substr mb_strtoupper mb_strtolower mb_strpos mb_str_split mb_str_pad count array_push array_pop array_shift array_unshift array_merge array_map array_filter array_reduce array_keys array_values array_key_exists array_key_first array_key_last array_first array_last array_find array_any array_all in_array array_search array_slice array_splice array_sum array_product array_unique array_reverse array_flip array_fill array_fill_keys array_combine array_column array_chunk array_diff array_diff_key array_intersect array_intersect_key array_pad array_rand array_walk array_count_values range compact extract sort rsort usort uasort uksort asort arsort ksort krsort shuffle min max abs ceil floor round sqrt pow intdiv fmod pi rand mt_rand random_int mt_srand bindec decbin hexdec dechex base_convert log exp sin cos tan is_int is_string is_array is_bool is_float is_null is_numeric is_callable is_object is_nan intval floatval strval boolval settype gettype get_debug_type isset unset empty json_encode json_decode serialize unserialize date time mktime strtotime microtime hrtime checkdate date_default_timezone_set file_get_contents file_put_contents fopen fclose fgets fgetcsv fputcsv fread fwrite feof file file_exists is_file is_dir mkdir rmdir unlink rename copy scandir glob basename dirname pathinfo realpath readline fscanf sscanf preg_match preg_match_all preg_replace preg_replace_callback preg_split preg_quote md5 sha1 hash crc32 base64_encode base64_decode bin2hex urlencode rawurlencode http_build_query parse_url uniqid random_bytes password_hash password_verify call_user_func call_user_func_array func_get_args function_exists class_exists method_exists property_exists get_class get_object_vars spl_autoload_register iterator_to_array usleep sleep define defined constant error_log trigger_error set_error_handler set_exception_handler memory_get_usage phpversion filter_var ctype_digit ctype_alpha ctype_upper ctype_lower",
+            "": "getMessage getCode getLine getFile getTrace getTraceAsString getPrevious format modify add sub diff getTimestamp setDate setTime prepare query exec execute fetch fetchAll fetchColumn bindValue bindParam lastInsertId rowCount beginTransaction commit rollBack current key next rewind valid send getReturn push pop shift unshift top isEmpty enqueue dequeue insert extract count toArray offsetGet offsetSet attach contains"
         ]
     ]
     private static let noWords: Set<String> = ["plaintext", "markdown", "csv", "tsv", "log", "json", "jsonl", "diff", "restructuredtext", "asciidoc"]
@@ -559,8 +699,10 @@ enum WordCompleter {
         func fits(_ n: String) -> Bool { n != prefix && (lower.isEmpty || n.lowercased().hasPrefix(lower)) }
         var list: [Suggestion] = []
         let last = before.last
-        if last == "." || (last == ":" && language == "lua") {
-            let receiver = String(before.dropLast().reversed().prefix { $0.isLetter || $0.isNumber || $0 == "_" }.reversed())
+        let php = language == "php"
+        let dollar = php && last == "$"          // $na…: only the variables
+        if php ? before.hasSuffix("->") : (last == "." || (last == ":" && language == "lua")) {
+            let receiver = php ? "" : String(before.dropLast().reversed().prefix { $0.isLetter || $0.isNumber || $0 == "_" }.reversed())
             let table = members[language] ?? [:]
             let known = table[receiver]
             for n in (known ?? table[""] ?? "").split(separator: " ").map(String.init) where fits(n) {
@@ -569,7 +711,10 @@ enum WordCompleter {
             }
         } else {
             if prefix.isEmpty { return nil }
-            if let spec = LanguageCatalog.specs[language] {
+            for n in (dollar ? "" : members[language]?["()"] ?? "").split(separator: " ").map(String.init) where fits(n) {
+                list.append(Suggestion(name: n, kind: .function, badge: "function", signature: nil, doc: nil, insertText: n))
+            }
+            if !dollar, let spec = LanguageCatalog.specs[language] {
                 for n in spec.builtins + spec.types where fits(n) {
                     list.append(Suggestion(name: n, kind: .function, badge: "builtin", signature: nil, doc: nil, insertText: n))
                 }

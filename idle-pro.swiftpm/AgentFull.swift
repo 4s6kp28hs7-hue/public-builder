@@ -163,7 +163,7 @@ extension AgentTools {
              description: "Type a line in the terminal of Idle Pro and press Return, like the user: python3 file.py, pip install x, ls, cd, clear, or a line for python3 interactive mode. Returns what it printed.",
              schema: schema(["command": str()], ["command"])),
         Spec(name: "debug",
-             description: "Use the debugger of Idle Pro (Python, Java, Go, Lua, Ruby). action start (path, breakpoints: line numbers) runs the file and stops at the first breakpoint; continue, step_over, step_into, step_out, step_back, reverse_continue move; stop ends it; state tells the line, the variables and the call stack; eval (expression) evaluates an expression of the language while paused; console reads the Debug Console.",
+             description: "Use the debugger of Idle Pro (Python, Java, C#, Go, PHP, Lua, Ruby). action start (path, breakpoints: line numbers) runs the file and stops at the first breakpoint; continue, step_over, step_into, step_out, step_back, reverse_continue move; stop ends it; state tells the line, the variables and the call stack; eval (expression) evaluates an expression of the language while paused; console reads the Debug Console.",
              schema: schema(["action": choice(["start", "continue", "step_over", "step_into", "step_out", "step_back", "reverse_continue", "stop", "state", "eval", "console"]),
                              "path": str("The file to debug (start)"), "expression": str("Python to evaluate (eval)"),
                              "breakpoints": ints("Lines where to stop (start)")],

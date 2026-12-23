@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Library</OutputType><Nullable>disable</Nullable><AllowUnsafeBlocks>true</AllowUnsafeBlocks><LangVersion>14</LangVersion>
+    <Optimize>true</Optimize><DebugType>none</DebugType><NoWarn>CA1416;CS0169;CS0649;CS1701;CS1702</NoWarn><GenerateDependencyFile>false</GenerateDependencyFile></PropertyGroup>
+  <ItemGroup><Reference Include="$(Roslyn)/Microsoft.CodeAnalysis.dll" Private="false" /><Reference Include="$(Roslyn)/Microsoft.CodeAnalysis.CSharp.dll" Private="false" /></ItemGroup>
+</Project>

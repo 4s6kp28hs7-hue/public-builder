@@ -36,8 +36,8 @@ change("runtime/asm_wasm.s", [("""	loop:
 			Call runtime·idleguard(SB)
 			Drop
 			// Get PC_B & PC_F from -8(SP)
-"""), ("TEXT wasm_pc_f_loop(SB),NOSPLIT,$0\n", """// The limit of the nested calls: g.stackguard0 = max(g.stack.lo+stackGuard, SP-8192), not for g0, not while a preemption is
-// asked; +16 = the next function has a big frame, the whole stack is allowed
+"""), ("TEXT wasm_pc_f_loop(SB),NOSPLIT,$0\n", """// The limit of the nested calls: g.stackguard0 = g.stackguard1 = max(g.stack.lo+stackGuard, SP-8192), not for g0; +16 = the next
+// function has a big frame, the whole stack is allowed. If a preemption is asked only stackguard1 is written
 TEXT runtime·idleguard(SB),NOSPLIT|NOFRAME,$0
 	MOVD g_m(g), R1
 	Get R1
@@ -50,37 +50,36 @@ TEXT runtime·idleguard(SB),NOSPLIT|NOFRAME,$0
 		I64Ne
 		If
 			MOVD g_stackguard0(g), R0
+			MOVD (g_stack+stack_lo)(g), R1
+			Get R1
+			I64Const $const_stackGuard
+			I64Add
+			Set R1
+			Get R0
+			Get R1
+			I64Const $16
+			I64Add
+			I64Ne
+			If
+				Get SP
+				I64ExtendI32U
+				I64Const $8192
+				I64Sub
+				Set R2
+				Get R2
+				Get R1
+				Get R2
+				Get R1
+				I64GtS
+				Select
+				Set R1
+			End
+			MOVD R1, g_stackguard1(g)
 			Get R0
 			I64Const $0xffff0000
 			I64LtU
 			If
-				MOVD (g_stack+stack_lo)(g), R1
-				Get R1
-				I64Const $const_stackGuard
-				I64Add
-				Set R1
-				Get R0
-				Get R1
-				I64Const $16
-				I64Add
-				I64Eq
-				If
-					MOVD R1, g_stackguard0(g)
-				Else
-					Get SP
-					I64ExtendI32U
-					I64Const $8192
-					I64Sub
-					Set R2
-					Get R2
-					Get R1
-					Get R2
-					Get R1
-					I64GtS
-					Select
-					Set R1
-					MOVD R1, g_stackguard0(g)
-				End
+				MOVD R1, g_stackguard0(g)
 			End
 		End
 	End
@@ -90,5 +89,17 @@ TEXT runtime·idleguard(SB),NOSPLIT|NOFRAME,$0
 TEXT wasm_pc_f_loop(SB),NOSPLIT,$0
 """)], same_lines=False)
 # 1 GB of stack for a recursion that never ends would close the app: 64 MB are about a million calls
-change("runtime/proc.go", [("		maxstacksize = 1000000000\n", "		maxstacksize = 100000000\n")])
+# After a call that waits Go puts back the limit of the whole stack: it must be the one of the nested calls, kept in
+# stackguard1 (which goroutines don't use)
+# the garbage collector does the same to the goroutine that started it, while its calls are still nested
+change("runtime/preempt.go", [("""			gp.preempt = false
+			gp.stackguard0 = gp.stack.lo + stackGuard
+""", """			gp.preempt = false
+			gp.stackguard0 = gp.stackguard1
+""")])
+change("runtime/proc.go", [("""we clobbered it in entersyscall/entersyscallblock.
+			gp.stackguard0 = gp.stack.lo + stackGuard
+""", """we clobbered it in entersyscall/entersyscallblock.
+			gp.stackguard0 = gp.stackguard1
+"""), ("		maxstacksize = 1000000000\n", "		maxstacksize = 100000000\n")])
 json.dump({"Replace": over}, open(out + "/overlay.json", "w"), indent=1)

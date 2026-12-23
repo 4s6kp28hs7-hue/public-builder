@@ -35,6 +35,27 @@ function rubyParts() {
   };
 }
 
+// --- PHP: php.wasm (tools/langs/php) is the official PHP with idle.c, which is also the debugger. "/" is the open folder, and the
+// program starts in the folder of its file, so require __DIR__ . '/../x.php' works too
+function runPHP(files, dir, o, base) {
+  const all = JSON.parse(files), full = o.file ? (dir ? dir + '/' + o.file : o.file) : '';
+  if (full && all[full] === undefined) throw new Error('file not found: ' + full);
+  if (full && !/<\?(php|=)/i.test(all[full])) post('info', 'There is no <?php in this file, so PHP prints it as it is: the code goes after <?php');
+  const place = /(^|\s|\()\/((?:[^\s:()]|\\ )+\.\w+)(?=[:(]| on line |$)/g;
+  // o.check: php -l, o.code: php -r
+  const args = o.repl ? [] : [o.code || '/' + full].concat(o.args || []);
+  window.runWasm('', files, dir, 'php', [], {
+    url: base + 'php.wasm.gz', kit: {}, tmp: true, top: true, root: '', debug: o.debug, argv: ['php'].concat(args),
+    env: { IDLE_JOB: o.code ? 'line' : o.check ? 'lint' : '', IDLE_DEBUG: o.debug ? '1' : '', IDLE_DIR: '/' + dir, IDLE_ZONE: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', HOME: '/', USER: 'idle', TMPDIR: '/tmp', IDLE_INI: o.ini || '' },
+    // the files as they're called in the app: without the first /
+    onErr: function (l) {
+      const n = /^#(\d+) /.exec(l);                 // too much recursion: not the whole stack
+      if (n && +n[1] >= 20) return +n[1] === 20 ? '  …' : null;
+      return l.replace(place, function (m, a, f) { return all[f] === undefined ? m : a + f; });
+    }
+  });
+}
+
 const kits = new Map();
 async function kitText(f) {
   if (!kits.has(f)) kits.set(f, new TextDecoder().decode(await bytesOf('pyapp://localhost/lang/' + f)));
@@ -62,6 +83,10 @@ window.runLang = async function (files, dir, o) {
       await runJava(files, dir, o, base);
     } else if (o.lang === 'go') {
       await runGo(files, dir, o, base);
+    } else if (o.lang === 'php') {
+      runPHP(files, dir, o, base);
+    } else if (o.lang === 'csharp') {
+      await runCSharp(files, dir, o, base);
     } else throw new Error('unknown language ' + o.lang);
   } catch (e) {
     post('err', 'Runtime error: ' + String((e && e.message) || e));

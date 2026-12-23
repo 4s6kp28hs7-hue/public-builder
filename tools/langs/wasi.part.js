@@ -60,7 +60,8 @@ window.runWasm = function (b64, files, dir, name, args, opts) {
         return c;
       };
       // the C library resolves every path from "/": "/" of the program is the folder of the file (like Python's cwd)
-      fds.set(3, { kind: 'dir', path: FS.cwd(), pre: '/' });
+      // (top: "/" is the open folder, and the program goes to the folder of the file by itself)
+      fds.set(3, { kind: 'dir', path: opts.top ? '/home/pyodide/ws' : FS.cwd(), pre: '/' });
       let nextFd = 4;
       // the folder /.idle of the language: its start-up files, and "ch", the channel with the app (errors, debugger)
       if (opts.kit) {
