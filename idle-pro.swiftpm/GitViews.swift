@@ -238,7 +238,7 @@ struct GitGraphSection: View {
                             .onTapGesture { toggle(c.id) }
                             .agentControl("gitHistory.commit:" + String(c.id.prefix(7)), c.title + " — " + c.author + " (tap: show its files)",
                                           role: "item") { toggle(c.id) }
-                            .vsContextMenu {
+                            .vsContextMenu(agent: "gitHistory.commit:" + String(c.id.prefix(7))) {
                                 [VSMenuItem.item("Copy Commit ID") { UIPasteboard.general.string = c.id },
                                  VSMenuItem.item("Copy Commit Message") { UIPasteboard.general.string = c.message }]
                             }

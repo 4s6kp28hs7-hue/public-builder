@@ -131,8 +131,13 @@ final class ChatLibrary: ObservableObject {
                     ChatModel.save(list, for: a)
                     lists[a] = list
                     if !list.contains(where: { $0.id == wanted }) {
-                        // the model it had isn't there: the first of the usual ones, else the first
-                        let pick = list.first { m in ChatModel.defaults(a).contains { $0.id == m.id } } ?? list[0]
+                        // the model it had isn't there: the first of the usual ones, else the newest that isn't one of
+                        // the expensive "pro" models (nor a dated copy of another)
+                        let pick = list.first { m in ChatModel.defaults(a).contains { $0.id == m.id } }
+                            ?? list.first { m in
+                                let id = m.id.lowercased()
+                                return !id.contains("-pro") && id.range(of: "[0-9]{4}-[0-9]{2}-[0-9]{2}", options: .regularExpression) == nil
+                            } ?? list[0]
                         setDefaultModel(pick.id, a)
                     }
                     // the empty chats and the ones whose model is gone take the default
@@ -356,13 +361,12 @@ final class ChatConversation: ObservableObject, Identifiable {
         ClaudeActivity.shared.resume()
         ClaudeActivity.shared.setAgent(agent)
         watchStop()
-        let (question, context) = agent == .localAI ? host.localQuestion(text) : host.question(text)
+        let (question, context, paths) = agent == .localAI ? host.localQuestion(text) : host.question(text)
         if messages.isEmpty, title == "New Chat" {
             let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? text
             title = line.count > 48 ? String(line.prefix(48)).trimmingCharacters(in: .whitespaces) + "…" : line
         }
         messages.append(ChatMessage(role: .user, blocks: [ChatBlock(text: text)], context: context))
-        if agent != .localAI { backend.beginTurn(question) }
         AIHub.shared.apiAgent = agent
         ChatLibrary.shared.touch(self)
         save()
@@ -370,8 +374,18 @@ final class ChatConversation: ObservableObject, Identifiable {
         ChatLibrary.shared.began()
         Perf.phase = "\(agent.name) is answering"
         let mine = agent
+        let sources = host.sources(paths)
+        let canRun = host.mode == .agent
         task = Task { [weak self] in
-            if mine == .localAI { await self?.localLoop(question, host) } else { await self?.loop(key: key, question: question, host) }
+            // the files are read here: iCloud may have to download them
+            let files = await ChatFiles.load(sources, for: mine, canRun: canRun)
+            if Task.isCancelled { return }
+            let asked = question + files.text
+            if mine == .localAI {
+                await self?.localLoop(asked, host)
+            } else {
+                await self?.loop(key: key, question: asked, files: files.parts, host)
+            }
             if !Task.isCancelled { self?.finish() }
         }
     }
@@ -380,7 +394,8 @@ final class ChatConversation: ObservableObject, Identifiable {
     static let maxSteps = 40
 
     // stream an answer, run its tools, send back the results…
-    private func loop(key: String, question: String, _ host: ChatStore) async {
+    private func loop(key: String, question: String, files: [ChatFilePart], _ host: ChatStore) async {
+        backend.beginTurn(question, files)
         messages.append(ChatMessage(role: .assistant, agent: agent))
         let access = host.mode == .agent ? AgentAccess.current : .read
         let specs = AgentTools.allSpecs.filter { access.allows($0.name) }
@@ -412,7 +427,7 @@ final class ChatConversation: ObservableObject, Identifiable {
                 // again with what was said
                 again = true
                 b.reset()
-                b.beginTurn("<earlier_in_this_chat>\n\(transcript(40_000, skipLast: 2))\n</earlier_in_this_chat>\n\n" + question)
+                b.beginTurn("<earlier_in_this_chat>\n\(transcript(40_000, skipLast: 2))\n</earlier_in_this_chat>\n\n" + question, files)
             } catch {
                 if !Task.isCancelled { setError(error.localizedDescription) }
                 // the question goes out of the history, so it can be asked again

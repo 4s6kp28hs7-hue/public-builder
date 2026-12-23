@@ -217,6 +217,7 @@ extension ContentView {
         .vsContextMenu(agent: id) {
             [VSMenuItem.item("Open") { openOther(row.path) },
              VSMenuItem.item("Open to the Side") { openToSide(row.path) },
+             VSMenuItem.item("Add File to Chat") { attachToChat(row.path) },
              VSMenuItem.item("Share…") { shareOther(row.path) },
              VSMenuItem.separator,
              VSMenuItem.item("Copy") { ws.copyToClipboard(row.path) },
@@ -317,6 +318,7 @@ extension ContentView {
         }
         list += [
             .separator,
+            .item("Add File to Chat") { attachToChat(path) },
             .item("Share…") { shareFile(path) },
             .item("Share as GitHub Gist") { shareGist(path) },
             .separator,
@@ -599,7 +601,7 @@ extension ContentView {
                     .contentShape(Rectangle())
                     .listRow(selected: false)
                     .onTapGesture { goTo(line: line, in: n) }
-                    .vsContextMenu { [.item("Remove Breakpoint") { ws.toggleBreakpoint(n, line: line) }] }
+                    .vsContextMenu(agent: "debug.breakpoint:" + n + ":\(line)") { [.item("Remove Breakpoint") { ws.toggleBreakpoint(n, line: line) }] }
                 }
             }
         }
@@ -634,7 +636,7 @@ extension ContentView {
         .contentShape(Rectangle())
         .listRow(selected: false)
         .help("\(v.name): \(v.type) = \(v.value)")
-        .vsContextMenu {
+        .vsContextMenu(agent: "debug.variable:" + v.name) {
             [.item("Copy Value") { UIPasteboard.general.string = v.value },
              .item("Copy as Expression") { UIPasteboard.general.string = v.name }]
         }
@@ -1142,7 +1144,7 @@ struct WatchSection: View {
                 .padding(.leading, 20).padding(.trailing, 8)
                 .frame(height: VS.rowHeight)
                 .listRow(selected: false)
-                .vsContextMenu {
+                .vsContextMenu(agent: "debug.watch:" + e) {
                     [.item("Copy Value") { UIPasteboard.general.string = v?.value ?? "" },
                      .item("Remove Expression", destructive: true) { py.removeWatch(e) }]
                 }

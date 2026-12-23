@@ -57,7 +57,13 @@ final class ChatStore: ObservableObject {
 
     let library = ChatLibrary.shared
     @Published private(set) var current: ChatConversation
-    @Published var screen: Screen = .chat
+    @Published var screen: Screen = .chat {
+        didSet { if case .setup = screen, oldValue != screen { before = oldValue } }
+    }
+    private var before: Screen = .chat               // where the page of a provider was opened from
+    func back() {
+        if case .setup = screen, before == .list { screen = .list } else { screen = .chat }
+    }
     @Published var mode: ChatMode {
         didSet { UserDefaults.standard.set(mode.rawValue, forKey: "chat.mode") }
     }
@@ -65,6 +71,16 @@ final class ChatStore: ObservableObject {
         didSet { UserDefaults.standard.set(includeFile, forKey: "chat.includeFile") }
     }
     @Published var attachment: ChatAttachment?       // something added to the next question (a browser page…)
+
+    @Published var files: [String] = []              // other files of the folder for the next question (+, any type)
+    @Published var pickingFiles = false              // the list of the files, over the box
+
+    func addFile(_ path: String) {
+        guard ws?.isListed(path) ?? false, !files.contains(path) else { return }
+        files.append(path)
+    }
+
+    func removeFile(_ path: String) { files.removeAll { $0 == path } }
 
     // what the AI can do in the folder (shared with the connector of the AI apps)
     let tools = AgentTools()
@@ -152,10 +168,34 @@ final class ChatStore: ObservableObject {
         screen = .chat
     }
 
-    // the question with what the user is looking at, and the names of what was added
-    func question(_ text: String) -> (String, String?) {
+    // the files that go with the question (the open one too when it isn't text: a PDF, a picture); the list is emptied
+    private func takeFiles() -> [String] {
+        var out = files.filter { ws?.isListed($0) ?? false }
+        if includeFile, let n = ws?.activeName {
+            out.removeAll { $0 == n }
+            if !Workspace.isText(n) { out.insert(n, at: 0) }
+        }
+        files = []
+        pickingFiles = false
+        return out
+    }
+
+    private static func names(_ ctx: String?, _ files: [String]) -> String? {
+        let all = (ctx.map { [$0] } ?? []) + files.map { Workspace.displayName($0) }
+        return all.isEmpty ? nil : all.joined(separator: " + ")
+    }
+
+    // what ChatFiles needs to read them away from the interface
+    func sources(_ paths: [String]) -> [ChatFiles.Source] {
+        guard let ws = ws else { return [] }
+        return paths.map { ChatFiles.Source(path: $0, url: ws.absoluteURL($0), text: ws.cachedText($0)) }
+    }
+
+    // the question with what the user is looking at, the names of what was added, and the files to read
+    func question(_ text: String) -> (String, String?, [String]) {
         var userText = text
         var ctx: String?
+        let more = takeFiles()
         if includeFile, let ws = ws, let n = ws.activeName, Workspace.isText(n) {
             let content = String(ws.content(of: n).prefix(60_000))
             var extra = "\n\n<current_file path=\"\(n)\">\n\(content)\n</current_file>"
@@ -173,14 +213,15 @@ final class ChatStore: ObservableObject {
         if let py = py, let err = py.errorMessage, let f = py.errorFile {
             userText += "\n\n<last_error file=\"\(f)\" line=\"\(py.errorLine ?? 0)\">\(err)</last_error>"
         }
-        return (userText, ctx)
+        return (userText, ChatStore.names(ctx, more), more)
     }
 
     // the same for the local AI, in a few words: its memory is short, it opens the file with a tool
-    func localQuestion(_ text: String) -> (String, String?) {
+    func localQuestion(_ text: String) -> (String, String?, [String]) {
         var parts: [String] = []
         var ctx: String?
-        if includeFile, let n = ws?.activeName {
+        let more = takeFiles()
+        if includeFile, let n = ws?.activeName, Workspace.isText(n) {
             parts.append("The user has \(n) open" + (editor.map { " (cursor at line \($0.cursor.line))" } ?? ""))
             if let sel = selectedText(), !sel.isEmpty { parts.append("Selected text:\n" + String(sel.prefix(1500))) }
             ctx = Workspace.displayName(n)
@@ -193,7 +234,8 @@ final class ChatStore: ObservableObject {
         if let py = py, let e = py.errorMessage {
             parts.append("Last error: \(py.errorFile ?? "?"), line \(py.errorLine ?? 0): " + e)
         }
-        return ((parts.isEmpty ? "" : "[Idle Pro: " + parts.joined(separator: ". ") + "]\n\n") + text, ctx)
+        return ((parts.isEmpty ? "" : "[Idle Pro: " + parts.joined(separator: ". ") + "]\n\n") + text,
+                ChatStore.names(ctx, more), more)
     }
 
     private func selectedText() -> String? {
@@ -206,6 +248,7 @@ final class ChatStore: ObservableObject {
         let files = (ws?.names ?? []).prefix(300).joined(separator: "\n")
         var s = """
         You are \(agent.name), the AI assistant inside Idle Pro, a code editor for iPad that looks and works like VS Code.
+        Version of the app: \(AppInfo.forAI).
         Python runs in Pyodide (CPython compiled to WebAssembly, version \(PythonStore.shared.active.python)): \
         input() works, files are read and written in the open folder, pure-Python packages can be installed from PyPI, \
         numpy/pandas/matplotlib and the other Pyodide packages are available. There are no subprocesses and no raw sockets.
@@ -514,7 +557,7 @@ struct ChatSetupView: View {
     var body: some View {
         VStack(spacing: 0) {
             ChatHeader(title: agent.name, onClose: onClose) {
-                ActionButton(icon: .arrowLeft, help: "Back", agentID: "chat.back") { store.screen = .chat }
+                ActionButton(icon: .arrowLeft, help: "Back", agentID: "chat.back") { store.back() }
             } trailing: { EmptyView() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
@@ -768,7 +811,7 @@ struct ChatView: View {
                 if let c = m.context {
                     HStack(spacing: 3) {
                         FileIcon(path: c, size: 12)
-                        Text(c).font(.system(size: 11)).foregroundStyle(VS.descFg)
+                        Text(c).font(.system(size: 11)).foregroundStyle(VS.descFg).lineLimit(2)
                     }
                     .padding(.horizontal, 6).padding(.vertical, 1)
                     .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
@@ -827,23 +870,13 @@ struct ChatView: View {
 
     private var inputBox: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let a = store.attachment { attachmentChip(a) }
-            if let n = ws.activeName {
-                Button { store.includeFile.toggle() } label: {
-                    HStack(spacing: 4) {
-                        FileIcon(path: n, size: 12)
-                        Text(Workspace.displayName(n)).font(.system(size: 11))
-                            .foregroundStyle(store.includeFile ? VS.fg : VS.descFg)
-                            .strikethrough(!store.includeFile)
-                        Text(store.includeFile ? "Current file" : "Not attached").font(.system(size: 10)).foregroundStyle(VS.descFg)
-                    }
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
-                }
-                .buttonStyle(.plain)
-                .help("Attach the open file to your question")
-                .agentControl("chat.includeFile", "Attach the open file " + Workspace.displayName(n) + " to the question", role: "toggle",
-                              value: store.includeFile ? "on" : "off", selected: store.includeFile) { store.includeFile.toggle() }
+            if store.pickingFiles { ChatFilePicker(store: store, ws: ws) }
+            ChipFlow {
+                if let n = ws.activeName { currentFileChip(n) }
+                if let a = store.attachment { attachmentChip(a) }
+                ForEach(shownFiles, id: \.self) { p in fileChip(p) }
+                ActionButton(icon: .add, help: "Add files to your question", size: 20, iconSize: 14,
+                             active: store.pickingFiles, agentID: "chat.attach") { store.pickingFiles.toggle() }
             }
             QuickPromptList(text: chat.draft) { p in
                 chat.draft = ""
@@ -862,17 +895,12 @@ struct ChatView: View {
                     return .handled
                 }
             HStack(spacing: 6) {
-                Menu {
-                    ForEach(ChatMode.allCases) { m in
-                        Button { store.mode = m } label: { Text(m.rawValue + (store.mode == m ? "  ✓" : "")) }
-                    }
-                } label: {
+                VSMenuControl(id: "chat.mode", label: "Mode of the chat (Ask / Agent)", value: store.mode.rawValue) {
+                    ChatMode.allCases.map { m in VSMenuItem.item(m.rawValue, checked: store.mode == m) { store.mode = m } }
+                } content: {
                     Text(store.mode.rawValue).font(.system(size: 11)).foregroundStyle(VS.fg)
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
-                }
-                .agentMenu("chat.mode", "Mode of the chat (Ask / Agent)", value: store.mode.rawValue) {
-                    ChatMode.allCases.map { m in VSMenuItem.item(m.rawValue, checked: store.mode == m) { store.mode = m } }
                 }
                 modelMenu
                 Spacer()
@@ -892,6 +920,52 @@ struct ChatView: View {
         .padding(10)
     }
 
+    // the files added with + (the open file has its own chip)
+    private var shownFiles: [String] {
+        store.files.filter { !(store.includeFile && $0 == ws.activeName) && ws.isListed($0) }
+    }
+
+    private func currentFileChip(_ n: String) -> some View {
+        Button { store.includeFile.toggle() } label: {
+            HStack(spacing: 4) {
+                FileIcon(path: n, size: 12)
+                Text(Workspace.displayName(n)).font(.system(size: 11))
+                    .foregroundStyle(store.includeFile ? VS.fg : VS.descFg)
+                    .strikethrough(!store.includeFile)
+                    .lineLimit(1)
+                Text(store.includeFile ? "Current file" : "Not attached").font(.system(size: 10)).foregroundStyle(VS.descFg)
+            }
+            .padding(.horizontal, 6).frame(height: 20)
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
+        }
+        .buttonStyle(.plain)
+        .help("Attach the open file to your question")
+        .agentControl("chat.includeFile", "Attach the open file " + Workspace.displayName(n) + " to the question", role: "toggle",
+                      value: store.includeFile ? "on" : "off", selected: store.includeFile) { store.includeFile.toggle() }
+    }
+
+    private func unseenNote(_ p: String) -> String {
+        let how = store.mode == .agent ? "it can open it with Python" : "in Agent mode it can open it with Python"
+        return "\(p) — \(chat.agent.name) can't read this type in a message, it gets only its name (\(how))"
+    }
+
+    private func fileChip(_ p: String) -> some View {
+        // what this AI can't read in the message is given by name: said here, before sending
+        let seen = ChatFiles.canSee(p, chat.agent)
+        let note = seen ? p : unseenNote(p)
+        return HStack(spacing: 4) {
+            FileIcon(path: p, size: 12)
+            Text(Workspace.displayName(p)).font(.system(size: 11)).foregroundStyle(VS.fg).lineLimit(1)
+            if !seen { Text("by name").font(.system(size: 10)).foregroundStyle(VS.descFg) }
+            Button { store.removeFile(p) } label: { Codicon(.close, size: 11, color: VS.descFg).contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .agentControl("chat.removeFile:" + p, "Remove " + note) { store.removeFile(p) }
+        }
+        .padding(.horizontal, 6).frame(height: 20)
+        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
+        .help(note)
+    }
+
     private func attachmentChip(_ a: ChatAttachment) -> some View {
         HStack(spacing: 4) {
             Codicon(.globe, size: 12, color: VS.descFg)
@@ -899,52 +973,29 @@ struct ChatView: View {
             Button { store.attachment = nil } label: { Codicon(.close, size: 11, color: VS.descFg) }.buttonStyle(.plain)
                 .agentControl("chat.removeAttachment", "Remove the attachment “\(a.label)”") { store.attachment = nil }
         }
-        .padding(.horizontal, 6).padding(.vertical, 2)
+        .padding(.horizontal, 6).frame(height: 20)
         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
     }
 
     // the model of this chat; the other AIs start a new chat
     private var modelMenu: some View {
-        Menu {
-            ForEach(library.models(chat.agent)) { m in
-                Button { store.choose(model: m.id) } label: { Text(m.name + (chat.model == m.id ? "  ✓" : "")) }
-            }
-            Divider()
-            ForEach(others, id: \.self) { a in otherAgent(a) }
-        } label: {
+        VSMenuControl(id: "chat.model", label: "Model of the chat, and the other AIs (in a new chat)",
+                      value: library.modelName(chat.model, chat.agent), items: { modelItems() }) {
             HStack(spacing: 4) {
                 AIAgentMark(agent: chat.agent, size: 11)
                 Text(library.modelName(chat.model, chat.agent)).font(.system(size: 11)).foregroundStyle(VS.descFg).lineLimit(1)
                 Codicon(.chevronDown, size: 10, color: VS.descFg)
             }
         }
-        .agentMenu("chat.model", "Model of the chat, and the other AIs (in a new chat)", value: library.modelName(chat.model, chat.agent)) { modelItems() }
     }
 
     private var others: [AIAgent] { ChatLibrary.agents.filter { $0 != chat.agent } }
-
-    @ViewBuilder private func otherAgent(_ a: AIAgent) -> some View {
-        if !library.isReady(a) {
-            // agent: skip in the menu chat.model
-            Button("Set Up \(a.name)…") { store.screen = .setup(a) }
-        } else if library.models(a).count == 1 {
-            // agent: skip in the menu chat.model
-            Button("New Chat with \(a.name)") { store.newChat(a) }
-        } else {
-            // agent: skip in the menu chat.model
-            Menu("New Chat with \(a.name)") {
-                ForEach(library.models(a)) { m in
-                    // agent: skip in the menu chat.model
-                    Button(m.name) { store.newChat(a, model: m.id) }
-                }
-            }
-        }
-    }
 
     private func modelItems() -> [VSMenuItem] {
         var out: [VSMenuItem] = library.models(chat.agent).map { m in
             VSMenuItem.item(m.name, checked: chat.model == m.id) { store.choose(model: m.id) }
         }
+        out.append(.separator)
         for a in others {
             if library.isReady(a) {
                 out.append(.item("New Chat with \(a.name)") { store.newChat(a) })

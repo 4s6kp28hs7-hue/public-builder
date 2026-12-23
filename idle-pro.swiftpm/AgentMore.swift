@@ -520,6 +520,9 @@ extension AgentTools {
             guard m.settings.contains(where: { $0.key == key }) else {
                 return AgentTools.fail("\(m.name) has no setting \(key): " + m.settings.map(\.key).joined(separator: ", "))
             }
+            if m.id == "idle.pets", key == "pet", input["value"] as? String == "claude", !ClaudePresence.shared.on {
+                return AgentTools.fail("The pet of Claude is there only while Claude is connected (its app, or an API key).")
+            }
             h.setConfig(m.id, key, input["value"] as? String ?? "")
             return AgentTools.ok("\(m.name): \(key) = " + (input["value"] as? String ?? ""))
         case "docs":

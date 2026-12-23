@@ -484,7 +484,7 @@ final class AgentUI {
                            changes(since: before, in: w), detail: it.info.label)
     }
 
-    private func menuCenter(in w: UIWindow) -> MenuCenter? {
+    func menuCenter(in w: UIWindow) -> MenuCenter? {
         anchors.allObjects.first { $0.window === w && $0.info.menuCenter != nil }?.info.menuCenter
     }
 

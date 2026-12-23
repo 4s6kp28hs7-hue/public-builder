@@ -39,7 +39,7 @@ enum LocalAIAvailability: Equatable {
 enum LocalAIRunner {
     // the tools the local model gets (few: their descriptions take room in its short memory)
     static let chosen: [String: String] = [
-        "get_state": "What Idle Pro shows now: folder, open tabs, cursor, panels, last error.",
+        "get_state": "Version and build of Idle Pro, and what it shows now: folder, open tabs, cursor, panels, last error.",
         "get_open_file": "The file open in the editor: path, text, cursor line, selection.",
         "list_files": "List the files of the folder.",
         "read_file": "Read a file of the folder.",

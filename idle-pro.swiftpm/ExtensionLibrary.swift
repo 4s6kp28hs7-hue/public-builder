@@ -275,7 +275,7 @@ extension ExtensionGallery {
         // @version 2.1.0
         // @icon pawprint.fill
         // @color #E2C08D
-        // @setting pet choice:dog,cat,fox,duck,claude = dog | Your pet (dog is a golden retriever; claude, an orange sprout, needs Claude set up)
+        // @setting pet choice:dog,cat,fox,duck,claude = dog | Your pet
         // @setting name text = Biscotto | Its name
         // @setting talk bool = true | Little comments on your runs
         function activate(idle) {

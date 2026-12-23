@@ -114,7 +114,7 @@ extension AgentTools {
 
     static let moreSpecs: [Spec] = [
         Spec(name: "get_state",
-             description: "What Idle Pro shows now: the folder, the open tabs and the active one, the cursor, the side bar and the panel, the theme, the Python version, Git, the debugger, the browser tabs, the Focus. Start here to see where the user is.",
+             description: "The version and build of Idle Pro in use, and what it shows now: the folder, the open tabs and the active one, the cursor, the side bar and the panel, the theme, the Python version, Git, the debugger, the browser tabs, the Focus. Start here to see where the user is.",
              schema: schema([:], [])),
         Spec(name: "app_screenshot",
              description: "A screenshot of the whole Idle Pro window, to see the interface exactly as the user sees it. marks true: an orange number on every control Claude can use (tap_element takes the number); tap_point and scroll use the pixels of the last screenshot.",
@@ -198,7 +198,7 @@ extension AgentTools {
         let path = AgentTools.cleanPath(input["path"] as? String ?? "")
         switch name {
         case "get_state":
-            return AgentResult(text: windowState?() ?? "Idle Pro is open on the folder \(ws.folderTitle).")
+            return AgentResult(text: windowState?() ?? "\(AppInfo.forAI) is open on the folder \(ws.folderTitle).")
 
         case "app_screenshot":
             return AgentUI.shared.screenshot(marks: input["marks"] as? Bool ?? false)

@@ -341,7 +341,7 @@ struct SourceControlPanel: View {
         .padding(.leading, 22).padding(.trailing, 12)
         .frame(height: VS.rowHeight)
         .contentShape(Rectangle())
-        .vsContextMenu {
+        .vsContextMenu(agent: "scm.commit:" + c.message) {
             var m: [VSMenuItem] = []
             if c.id == git.link?.pending.last?.id {
                 m.append(.item("Undo Last Commit") { git.undoLastCommit(ws) })

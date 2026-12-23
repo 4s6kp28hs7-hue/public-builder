@@ -87,6 +87,7 @@ final class AppNotifications: ObservableObject {
 // The toasts and the center, in the bottom right corner over the status bar
 struct NotificationsLayer: View {
     @ObservedObject var store: AppNotifications
+    @ObservedObject private var settings = SettingsStore.shared       // the status bar can be hidden
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 8) {
@@ -109,7 +110,7 @@ struct NotificationsLayer: View {
             }
         }
         .padding(.trailing, 10)
-        .padding(.bottom, VS.statusBarHeight + 8)
+        .padding(.bottom, (settings.showStatusBar ? VS.statusBarHeight : 0) + 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
         .animation(.spring(response: 0.35, dampingFraction: 0.9), value: store.toasts)
         .animation(.spring(response: 0.35, dampingFraction: 0.9), value: store.centerOpen)

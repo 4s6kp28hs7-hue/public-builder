@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import Combine
 
 // MARK: - The pet of the extensions: a small pixel animal that lives over the status bar.
@@ -272,6 +273,69 @@ struct PixelPet: View {
     }
 }
 
+// MARK: - Is Claude connected?
+
+// Claude's pet exists only with Claude: its app connected through the connector, or an API key in the chats.
+// Without Claude the pet is the dog and "claude" isn't in the list. The choice stays saved: when Claude comes
+// back, so does its pet. A connection that drops for a moment (network, app in the background) isn't a goodbye.
+@MainActor
+final class ClaudePresence: ObservableObject {
+    static let shared = ClaudePresence()
+    @Published private(set) var on: Bool
+    private var bag = Set<AnyCancellable>()
+    private var leaving: DispatchWorkItem?
+    private static let grace: TimeInterval = 20
+
+    private static var hasKey: Bool { ChatLibrary.shared.isReady(.claude) }
+    private static var connectorOn: Bool { BridgeClient.shared.enabled && AIHub.shared.selected == .claude }
+    private static var connected: Bool { hasKey || (connectorOn && BridgeClient.shared.status == .connected) }
+
+    private init() {
+        // at launch the connector is still connecting: it counts, for the time of the grace
+        on = ClaudePresence.hasKey || ClaudePresence.connectorOn
+        watch(BridgeClient.shared.$status)
+        watch(BridgeClient.shared.$enabled)
+        watch(AIHub.shared.$selected)
+        watch(ChatLibrary.shared.$keyed)
+        watch(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification))
+        watch(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification))
+    }
+
+    private func watch<P: Publisher>(_ p: P) where P.Failure == Never {
+        // on the next turn: @Published speaks before the value changes
+        p.receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.update() } }
+            .store(in: &bag)
+    }
+
+    private func update() {
+        if ClaudePresence.connected {
+            stay()
+            if !on { on = true }
+        } else if !ClaudePresence.connectorOn {
+            stay()
+            if on { on = false }            // turned off, or another AI is connected: at once
+        } else if UIApplication.shared.applicationState == .background {
+            stay()                          // the connection is always down there: decided when the app is back
+        } else if on, leaving == nil {      // one wait only: the connector tries again every few seconds
+            let w = DispatchWorkItem { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self = self else { return }
+                    self.leaving = nil
+                    if !ClaudePresence.connected { self.on = false }
+                }
+            }
+            leaving = w
+            DispatchQueue.main.asyncAfter(deadline: .now() + ClaudePresence.grace, execute: w)
+        }
+    }
+
+    private func stay() {
+        leaving?.cancel()
+        leaving = nil
+    }
+}
+
 // MARK: - The overlay
 
 struct PetOverlay: View {
@@ -279,13 +343,13 @@ struct PetOverlay: View {
     // the pet stays out of the activity bar and the side bar (it covered Settings and OUTLINE / TIMELINE)
     var leadingInset: CGFloat = 0
     @StateObject private var brain = PetBrain()
-    // Claude's pet appears only with Claude set up (the connector on, or an API key)
-    @State private var claudeOn = UserDefaults.standard.bool(forKey: "bridge.enabled") || Keychain.read("anthropic.apiKey") != nil
+    @ObservedObject private var settings = SettingsStore.shared       // the status bar can be hidden
+    @ObservedObject private var claude = ClaudePresence.shared
 
     var body: some View {
         if let pet = host.pet, LaunchOptions.current.pets {
             GeometryReader { geo in
-                let bottom = geo.size.height - VS.statusBarHeight
+                let bottom = geo.size.height - (settings.showStatusBar ? VS.statusBarHeight : 0)
                 let st = brain.s
                 ZStack(alignment: .topLeading) {
                     if let b = st.boneX {
@@ -319,7 +383,7 @@ struct PetOverlay: View {
 
     @ViewBuilder private func petBody(_ pet: String, _ st: PetSnapshot) -> some View {
         ZStack(alignment: .bottom) {
-            if let sp = PetSpecies.of(pet == "claude" && !claudeOn ? "dog" : pet) {
+            if let sp = PetSpecies.of(pet == "claude" && !claude.on ? "dog" : pet) {
                 PixelPet(species: sp, frame: st.frame, facingRight: st.facingRight)
             } else {
                 Text(pet).font(.system(size: 30))

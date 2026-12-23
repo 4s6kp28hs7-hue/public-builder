@@ -216,29 +216,19 @@ struct MenuButton<Label: View>: View {
     }
 }
 
-// Right click (pointer) or long press (touch): the same items in the system context menu
+// Right click (pointer) or long press (touch): opened by ContextMenus.swift, in the style of the app.
+// The menu is an anchor of the computer use ("<id>/menu": an AI opens it with long_press)
 struct VSContextMenu: ViewModifier {
-    var agent: String? = nil             // computer use: "<id>/menu" (Claude opens it with long_press)
+    let agent: String
     let items: () -> [VSMenuItem]
     
     func body(content: Content) -> some View {
-        content
-            .agentMenu(agent.map { $0 + "/menu" }, "Long-press menu", items: items)
-            .contextMenu {
-            ForEach(items()) { it in
-                if it.isSeparator {
-                    Divider()
-                } else {
-                    Button(it.title, role: it.destructive ? .destructive : nil) { it.action?() }
-                        .disabled(!it.enabled)
-                }
-            }
-        }
+        content.agentMenu(agent + "/menu", "Long-press menu", items: items)
     }
 }
 
 extension View {
-    func vsContextMenu(agent: String? = nil, _ items: @escaping () -> [VSMenuItem]) -> some View {
+    func vsContextMenu(agent: String, _ items: @escaping () -> [VSMenuItem]) -> some View {
         modifier(VSContextMenu(agent: agent, items: items))
     }
 }
@@ -261,7 +251,7 @@ struct MenuLayer: View {
                             .onTapGesture { center.close() }
                             .agentControl("menu.close", "Close the menu (tap outside it, or Esc)") { center.close() }
                     }
-                    MenuPanel(items: center.items) { center.close() }
+                    MenuPanel(items: center.items, maxHeight: max(120, geo.size.height - 12)) { center.close() }
                         .fixedSize()
                         .alignmentGuide(.leading) { d in
                             let w = d.width
@@ -290,14 +280,19 @@ struct MenuLayer: View {
         .background {
             AgentAnchor(info: AgentControlInfo(id: "__menucenter", label: "", menuCenter: center))
         }
+        .background { ContextClickInstaller() }
     }
 }
 
 struct MenuPanel: View {
     let items: [VSMenuItem]
+    var maxHeight: CGFloat = .infinity
     let onDone: () -> Void
 
-    var body: some View {
+    // the rows are 26 pt, the separators 9
+    private var height: CGFloat { items.reduce(0) { $0 + ($1.isSeparator ? 9 : 26) } }
+
+    private var rows: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(items) { it in
                 if it.isSeparator {
@@ -305,6 +300,17 @@ struct MenuPanel: View {
                 } else {
                     MenuRow(item: it, onDone: onDone)
                 }
+            }
+        }
+    }
+
+    var body: some View {
+        Group {
+            // taller than the window (a file with many folders to move to): it scrolls
+            if height + 8 > maxHeight {
+                ScrollView { rows }.frame(height: maxHeight - 8)
+            } else {
+                rows
             }
         }
         .padding(.vertical, 4)

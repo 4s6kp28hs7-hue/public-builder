@@ -168,7 +168,7 @@ struct TimelinePanel: View {
         .onTapGesture { onOpen(e) }
         .agentControl("timeline.entry:" + e.date.formatted(date: .abbreviated, time: .standard),
                       "Local History of " + e.date.formatted(date: .abbreviated, time: .standard) + ": compare it", role: "item") { onOpen(e) }
-        .vsContextMenu {
+        .vsContextMenu(agent: "timeline.entry:" + e.date.formatted(date: .abbreviated, time: .standard)) {
             var items: [VSMenuItem] = [
                 .item("Compare with File") { onOpen(e) },
                 .item("Restore Contents") { onRestore(e) },

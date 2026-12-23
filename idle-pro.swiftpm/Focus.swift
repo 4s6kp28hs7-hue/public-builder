@@ -499,17 +499,14 @@ struct FocusEditor: View {
             HStack {
                 label("Theme", "The colors of the workbench")
                 Spacer()
-                Picker("", selection: Binding(get: { m.theme ?? "" }, set: { m.theme = $0.isEmpty ? nil : $0 })) {
-                    Text("Keep the profile's").tag("")
-                    ForEach(AppBackground.all) { t in Text(t.name).tag(t.id) }
-                }
-                .pickerStyle(.menu).tint(VS.fg)
-                .agentMenu("focusEditor.theme", "Theme while the Focus is on", value: m.theme ?? "Keep the profile's") {
+                VSMenuControl(id: "focusEditor.theme", label: "Theme while the Focus is on", value: m.theme ?? "Keep the profile's") {
                     var l = [VSMenuItem.item("Keep the profile's", checked: m.theme == nil) { m.theme = nil }]
                     for t in AppBackground.all {
                         l.append(.item(t.name, checked: m.theme == t.id) { m.theme = t.id })
                     }
                     return l
+                } content: {
+                    VSMenuValue(text: AppBackground.all.first { $0.id == m.theme }?.name ?? "Keep the profile's")
                 }
             }
             HStack {

@@ -117,8 +117,10 @@ final class BridgeClient: ObservableObject {
     (activity.explorer, editor.run, panel.tab:terminal, explorer.file:main.py, debug.stepOver…); tap_element taps one
     (the user sees an orange pointer); type_text and press_key type in fields (terminal.input, search.query…);
     scroll; app_screenshot with marks true numbers the controls; tap_point taps a pixel of the last screenshot.
+    In the chats inside the app chat.attach (+) opens the list of the files: chat.attachSearch, chat.attachFile:<path>
+    (tap again: removed), chat.removeFile:<path>; also "Add File to Chat" in the menu of a file.
     Menus: tap menu:menubar.File (or menu:editor.more.0, menu:explorer.more…) then menuitem:<title>; long_press opens the
-    long-press menu of a file, a tab or the gear. title.customizeLayout opens Customize Layout (customizeLayout.menuBar, .activityBar, .primarySideBar, .secondarySideBar, .panel, .statusBar, .zenMode toggles). title.commandCenter opens Quick Open: type in palette.input
+    right-click / long-press menu of a file, a tab, the code (editor.code:<file>), a commit, a variable or the gear. title.customizeLayout opens Customize Layout (customizeLayout.menuBar, .activityBar, .primarySideBar, .secondarySideBar, .panel, .statusBar, .zenMode toggles). title.commandCenter opens Quick Open: type in palette.input
     (">" for commands), then tap palette.item:<title>. Settings (activity.settings): settings.<name> switches,
     settings.theme:<name>, settings.fontSize.increase…
     Windows (Accounts, Select Interpreter, Git, Visualize, Focus, About, extensions…): <id>.close closes them; their
@@ -195,7 +197,8 @@ final class BridgeClient: ObservableObject {
         let folder = tools?.ws?.folderTitle ?? ""
         // the tools and how to use them: the bridge gives them to Claude (new tools need no new bridge)
         send(["type": "hello", "folder": folder, "app": "Idle Pro",
-              "tools": AgentTools.mcpTools(), "instructions": BridgeClient.instructions])
+              "tools": AgentTools.mcpTools(), "instructions": BridgeClient.instructions + "\nVersion of the app in use: " + AppInfo.forAI
+                  + " (it can be updated while a chat is open: get_state always gives the current one)."])
         // a ping every 25 seconds keeps the connection open (the bridge answers "pong" by itself)
         let timer = Timer(timeInterval: 25, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.ping(gen) }

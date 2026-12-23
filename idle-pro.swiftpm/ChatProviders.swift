@@ -187,7 +187,8 @@ struct ChatSink {
 protocol ChatBackend: AnyObject {
     func reset()
     // a new question (the tool calls left without an answer by a Stop are closed first)
-    func beginTurn(_ userText: String)
+    // files: pictures, PDFs… as the provider wants them (the text files are already in userText)
+    func beginTurn(_ userText: String, _ files: [ChatFilePart])
     // one answer, streamed; the tool calls it asks for (none: the answer is finished)
     func step(key: String, model: String, system: String, tools: [AgentTools.Spec], sink: ChatSink) async throws -> [ChatCall]
     func addResults(_ results: [(ChatCall, AgentResult)])
@@ -203,7 +204,8 @@ private func withoutImages(_ v: Any) -> Any {
     if let a = v as? [Any] { return a.map(withoutImages) }
     guard let d = v as? [String: Any] else { return v }
     if (d["type"] as? String) == "image", d["source"] != nil { return ["type": "text", "text": "(a picture, seen before)"] }
-    if d["inlineData"] != nil { return ["text": "(a picture, seen before)"] }
+    if (d["type"] as? String) == "document", d["source"] != nil { return ["type": "text", "text": "(a file, seen before)"] }
+    if d["inlineData"] != nil { return ["text": "(a picture or a file, seen before)"] }
     return d.mapValues(withoutImages)
 }
 
@@ -247,7 +249,7 @@ final class AnthropicBackend: ChatBackend {
         sendBase = api.count
     }
 
-    func beginTurn(_ userText: String) {
+    func beginTurn(_ userText: String, _ files: [ChatFilePart]) {
         var content: [[String: Any]] = []
         // a conversation stopped in the middle: its unfinished tools are closed, or the API refuses it
         if let last = api.last, (last["role"] as? String) == "user" { api.removeLast() }
@@ -256,6 +258,14 @@ final class AnthropicBackend: ChatBackend {
             for b in blocks where (b["type"] as? String) == "tool_use" {
                 content.append(["type": "tool_result", "tool_use_id": b["id"] as? String ?? "",
                                 "content": "Stopped by the user.", "is_error": true])
+            }
+        }
+        for f in files {
+            let source: [String: Any] = ["type": "base64", "media_type": f.mime, "data": f.data]
+            if f.kind == .image {
+                content.append(["type": "image", "source": source])
+            } else {
+                content.append(["type": "document", "source": source, "title": f.name])
             }
         }
         content.append(["type": "text", "text": userText])
@@ -375,10 +385,16 @@ final class OpenAIBackend: ChatBackend {
         pending = d?["pending"] as? [String] ?? []
     }
 
-    func beginTurn(_ userText: String) {
+    func beginTurn(_ userText: String, _ files: [ChatFilePart]) {
         var items: [[String: Any]] = pending.map { ["type": "function_call_output", "call_id": $0, "output": "Stopped by the user."] }
         pending = []
-        items.append(["role": "user", "content": [["type": "input_text", "text": userText]]])
+        var content: [[String: Any]] = files.map { f -> [String: Any] in
+            let url = "data:\(f.mime);base64,\(f.data)"
+            if f.kind == .image { return ["type": "input_image", "image_url": url] }
+            return ["type": "input_file", "filename": f.name, "file_data": url]
+        }
+        content.append(["type": "input_text", "text": userText])
+        items.append(["role": "user", "content": content])
         turnStart = lastResponse
         next = items
     }
@@ -507,10 +523,11 @@ final class GeminiBackend: ChatBackend {
         return ["functionResponse": fr]
     }
 
-    func beginTurn(_ userText: String) {
+    func beginTurn(_ userText: String, _ files: [ChatFilePart]) {
         if let last = contents.last, (last["role"] as? String) == "user" { contents.removeLast() }
         var parts: [[String: Any]] = pending.map { response($0, ["error": "Stopped by the user."]) }
         pending = []
+        for f in files { parts.append(["inlineData": ["mimeType": f.mime, "data": f.data]]) }
         parts.append(["text": userText])
         sendBase = contents.count
         contents.append(["role": "user", "parts": parts])

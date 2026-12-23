@@ -804,6 +804,10 @@ struct CellEditor: UIViewRepresentable {
 
         func textViewDidBeginEditing(_ tv: UITextView) { parent.onFocus() }
 
+        func textView(_ tv: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
+            EditMenuDelegate.replace(tv)
+        }
+
         func textViewDidChange(_ tv: UITextView) {
             highlight(tv)
             parent.text = tv.text

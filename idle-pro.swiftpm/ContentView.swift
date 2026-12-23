@@ -739,7 +739,6 @@ struct ContentView: View {
         .background(webHost)
         .coordinateSpace(.workbench)
         .modifier(ShakeOnTick(tick: extensions.shake))
-        .overlay { MenuLayer() }
         .overlay { settingsOverlay }
         .overlay { interpreterOverlay }
         .overlay { accountOverlay }
@@ -748,6 +747,7 @@ struct ContentView: View {
         .overlay { vizOverlay }
         .overlay { LivePreviewFullScreen() }
         .modifier(PaletteHost(view: self))
+        .overlay { MenuLayer() }        // over everything: the menus of the windows (Settings, Focus…) too
         .background(WindowProbe(ref: windowRef, title: ws.folderTitle))
         .preferredColorScheme(.dark)
         .tint(VS.accent)
@@ -2509,6 +2509,7 @@ struct SelectableTerminalText: UIViewRepresentable {
         let v = UITextView()
         v.isEditable = false
         v.isSelectable = true
+        v.delegate = EditMenuDelegate.shared
         v.backgroundColor = .clear
         v.textColor = UIColor(white: 0.8, alpha: 1)
         v.font = MonoFont.ui(fontSize)
@@ -2533,7 +2534,7 @@ struct SelectableTerminalText: UIViewRepresentable {
 // MARK: - What the window shows, in words (Claude's get_state)
 extension ContentView {
     func agentState() -> String {
-        var out: [String] = []
+        var out: [String] = ["App: " + AppInfo.forAI]
         out.append("Folder: " + ws.folderTitle + " (\(ws.names.count) files)")
         let tabs = ws.openNames.map { $0 == ws.activeName ? $0 + " (active)" : $0 }
         out.append("Open tabs: " + (tabs.isEmpty ? "none" : tabs.joined(separator: ", ")))

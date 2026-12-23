@@ -5,8 +5,10 @@ enum AppInfo {
     static let version = "2.0.0 Pro"
     // The version of GitHub: the IPA gets it from the build workflow (Info.plist "IdleBuild"); a Swift
     // Playgrounds zip shows the build it will become and the commit it starts from
-    static let playgroundsBuild = "build-95 · 67836c3 (non-store)"
+    static let playgroundsBuild = "build-96 · f3a63ae (non-store)"
     static var build: String { (Bundle.main.object(forInfoDictionaryKey: "IdleBuild") as? String) ?? playgroundsBuild }
+    // what the connected AI reads (get_state, the instructions of the connector and of the chats)
+    static var forAI: String { "Idle Pro \(version), \(build)" }
     static let author = "Tommaso Lancaster"
     static let year = "2026"
 }
@@ -205,12 +207,8 @@ struct SettingsOverlay: View {
                 HStack(spacing: 14) {
                     ForEach(AppBackground.builtIn) { b in bgTile(b) }
                     ForEach(custom.workbench) { b in
-                        bgTile(b).contextMenu {
-                            Button { themeEditor = .workbench(b) } label: { Label("Edit", systemImage: "slider.horizontal.3") }
-                            Button(role: .destructive) { custom.deleteWorkbench(b.id) } label: { Label("Delete", systemImage: "trash") }
-                        }
-                        // the long-press menu for Claude (long_press settings.theme:<name>)
-                        .agentMenu("settings.theme:" + b.name + "/menu", "Long-press menu of the theme " + b.name) {
+                        bgTile(b)
+                        .vsContextMenu(agent: "settings.theme:" + b.name) {
                             [VSMenuItem.item("Edit") { themeEditor = .workbench(b) },
                              VSMenuItem.item("Delete", destructive: true) { custom.deleteWorkbench(b.id) }]
                         }
@@ -337,11 +335,8 @@ struct SettingsOverlay: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 12)], spacing: 12) {
                 ForEach(SyntaxTheme.builtIn) { t in syntaxTile(t) }
                 ForEach(custom.syntax) { t in
-                    syntaxTile(t).contextMenu {
-                        Button { themeEditor = .syntax(t) } label: { Label("Edit", systemImage: "slider.horizontal.3") }
-                        Button(role: .destructive) { custom.deleteSyntax(t.id) } label: { Label("Delete", systemImage: "trash") }
-                    }
-                    .agentMenu("settings.syntax:" + t.name + "/menu", "Long-press menu of the syntax colors " + t.name) {
+                    syntaxTile(t)
+                        .vsContextMenu(agent: "settings.syntax:" + t.name) {
                         [VSMenuItem.item("Edit") { themeEditor = .syntax(t) },
                          VSMenuItem.item("Delete", destructive: true) { custom.deleteSyntax(t.id) }]
                     }
@@ -696,32 +691,12 @@ struct BrowserEnginePicker: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
-            Menu {
-                ForEach(SearchEngine.allCases) { e in
-                    Button {
-                        store.searchEngine = e
-                    } label: {
-                        if store.searchEngine == e {
-                            Label(e.rawValue, systemImage: "checkmark")
-                        } else {
-                            Text(e.rawValue)
-                        }
-                    }
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    Text(store.searchEngine.rawValue).font(.system(size: 13))
-                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold))
-                }
-                .foregroundStyle(Color.white)
-                .padding(.horizontal, 10).frame(height: 28)
-                .background(VS.input, in: RoundedRectangle(cornerRadius: 4))
-                .overlay(RoundedRectangle(cornerRadius: 4).stroke(VS.inputBorder, lineWidth: 1))
-            }
-            .agentMenu("settings.searchEngine", "Search engine of the browser", value: store.searchEngine.rawValue) {
+            VSMenuControl(id: "settings.searchEngine", label: "Search engine of the browser", value: store.searchEngine.rawValue) {
                 SearchEngine.allCases.map { e in
                     VSMenuItem.item(e.rawValue, checked: store.searchEngine == e) { store.searchEngine = e }
                 }
+            } content: {
+                VSMenuValue(text: store.searchEngine.rawValue)
             }
         }
     }

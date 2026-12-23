@@ -1861,6 +1861,11 @@ struct CodeEditor: UIViewRepresentable {
             parent.controller.refreshUndo()
         }
         
+        // the menu of the text in the style of the app (ContextMenus.swift)
+        func textView(_ tv: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
+            EditMenuDelegate.replace(tv)
+        }
+
         func textViewDidEndEditing(_ tv: UITextView) {
             parent.controller.hideCompletions()
             DispatchQueue.main.async {

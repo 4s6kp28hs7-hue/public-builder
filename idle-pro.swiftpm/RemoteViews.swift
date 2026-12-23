@@ -79,7 +79,7 @@ struct RemotePickerOverlay: View {
         }
         ForEach(remote.hosts.filter { q.isEmpty || $0.label.lowercased().contains(q) }) { h in
             row(.remote, h.label, h.folder.isEmpty ? "" : h.folder) { connect(h) }
-                .vsContextMenu { [VSMenuItem.item("Remove Host") { remote.forget(h) }] }
+                .vsContextMenu(agent: "remote.host:" + h.label) { [VSMenuItem.item("Remove Host") { remote.forget(h) }] }
         }
         if typed == nil {
             row(.add, "Add New SSH Host…", "type user@host above (also user@host:port)") { focused = true }

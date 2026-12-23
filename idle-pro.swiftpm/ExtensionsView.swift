@@ -465,10 +465,15 @@ struct ExtSettingRow: View {
     let ext: String
     let s: ExtSetting
     @ObservedObject var host: ExtensionHost
+    @ObservedObject private var claude = ClaudePresence.shared
+
+    // the pet of Claude is in the list only while Claude is connected (else the pet is the dog)
+    private var noClaude: Bool { ext == "idle.pets" && s.key == "pet" && !claude.on }
 
     var body: some View {
-        let value = host.configValue(ext, s)
-        let binding = Binding<String>(get: { host.configValue(ext, s) }, set: { host.setConfig(ext, s.key, $0) })
+        let saved = host.configValue(ext, s)
+        let value = noClaude && saved == "claude" ? "dog" : saved
+        let binding = Binding<String>(get: { noClaude ? value : host.configValue(ext, s) }, set: { host.setConfig(ext, s.key, $0) })
         HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(s.title).font(.system(size: 13)).foregroundStyle(VS.fg).fixedSize(horizontal: false, vertical: true)
@@ -481,14 +486,12 @@ struct ExtSettingRow: View {
                     .labelsHidden().tint(VS.accent)
                     .agentToggle("extSetting:" + s.key, s.title,
                                  isOn: Binding(get: { value == "true" }, set: { host.setConfig(ext, s.key, $0 ? "true" : "false") }))
-            case .choice(let options):
-                Picker("", selection: binding) {
-                    ForEach(options, id: \.self) { o in Text(o).tag(o) }
-                }
-                .pickerStyle(.menu)
-                .tint(VS.fg)
-                .agentMenu("extSetting:" + s.key, s.title, value: value) {
+            case .choice(let all):
+                let options = noClaude ? all.filter { $0 != "claude" } : all
+                VSMenuControl(id: "extSetting:" + s.key, label: s.title, value: value) {
                     options.map { o in VSMenuItem.item(o, checked: value == o) { host.setConfig(ext, s.key, o) } }
+                } content: {
+                    VSMenuValue(text: value)
                 }
             case .number, .text:
                 TextField("", text: binding)

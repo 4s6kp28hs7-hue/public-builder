@@ -641,7 +641,52 @@ extension ContentView {
             focusGroup(i)
             _ = editor.textView?.becomeFirstResponder()
         }
+        .vsContextMenu(agent: "editor.code:" + name) {
+            if !focused { focusGroup(i) }
+            return codeMenu(name)
+        }
         .id("\(gid)#\(name)#\(ws.reloadToken)")
+    }
+
+    // Right click (or long press) in the code: the menu of VS Code
+    private func codeMenu(_ name: String) -> [VSMenuItem] {
+        let tv = editor.textView
+        let selected = (tv?.selectedRange.length ?? 0) > 0
+        let editable = tv?.isEditable ?? false
+        func send(_ s: Selector) {
+            guard let t = editor.textView else { return }
+            t.becomeFirstResponder()
+            UIApplication.shared.sendAction(s, to: t, from: nil, for: nil)
+        }
+        var m: [VSMenuItem] = []
+        m.append(.item("Go to Definition") { goToDefinition() })
+        m.append(.item("Go to Symbol in Editor…") { ExtraCommand.goToSymbol.send() })
+        m.append(.separator)
+        m.append(.item("Quick Fix…", "⌘.") { quickFix() })
+        m.append(.item("Select All Occurrences", "⇧⌘L", enabled: editable) {
+            (editor.textView as? CodeTextView)?.selectAllOccurrences()
+        })
+        m.append(.item("Format Document", "⇧⌥F", enabled: editable) { formatDocument() })
+        m.append(.item("Toggle Line Comment", "⌘/", enabled: editable) { editor.toggleComment() })
+        m.append(.separator)
+        m.append(.item("Cut", "⌘X", enabled: editable && selected) { send(#selector(UIResponderStandardEditActions.cut(_:))) })
+        m.append(.item("Copy", "⌘C", enabled: selected) { send(#selector(UIResponderStandardEditActions.copy(_:))) })
+        m.append(.item("Paste", "⌘V", enabled: editable && UIPasteboard.general.hasStrings) {
+            send(#selector(UIResponderStandardEditActions.paste(_:)))
+        })
+        m.append(.item("Select All", "⌘A") { send(#selector(UIResponderStandardEditActions.selectAll(_:))) })
+        m.append(.separator)
+        if canRunActive && ws.activeName == name { m.append(.item(runTitle(name)) { runTapped() }) }
+        m.append(.item("Add File to Chat") { attachToChat(name) })
+        m.append(.separator)
+        m.append(.item("Command Palette…", "⇧⌘P") { AppCommand.commandPalette.send() })
+        return m
+    }
+
+    // "Add File to Chat" (Explorer, the code): the file is attached to the next question
+    func attachToChat(_ path: String) {
+        chat.addFile(path)
+        openChat()
     }
 
     // The empty editor: the list of shortcuts of VS Code (without its logo)
