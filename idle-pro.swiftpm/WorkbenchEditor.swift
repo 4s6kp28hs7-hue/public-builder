@@ -679,7 +679,7 @@ extension ContentView {
         if canRunActive && ws.activeName == name { m.append(.item(runTitle(name)) { runTapped() }) }
         m.append(.item("Add File to Chat") { attachToChat(name) })
         m.append(.separator)
-        m.append(.item("Command Palette…", "⇧⌘P") { AppCommand.commandPalette.send() })
+        m.append(.item("Command Palette…", "⇧⌘P") { ExtraCommand.commandPalette.send() })
         return m
     }
 
