@@ -72,6 +72,31 @@ extension ContentView {
                   keys: [], section: nil) { withAnimation(.easeInOut(duration: 0.15)) { settings.showStatusBar.toggle() } }
     }
 
+    // the same switches in Settings › Layout
+    var settingsLayoutRows: [SettingsLayoutRow] {
+        [SettingsLayoutRow(id: "menuBar", icon: .layoutMenubar, title: "Menu Bar", keys: "", on: settings.showMenuBar) {
+            settings.showMenuBar.toggle()
+         },
+         SettingsLayoutRow(id: "activityBar", icon: .layoutActivitybarLeft, title: "Activity Bar", keys: "", on: settings.showActivityBar) {
+            settings.showActivityBar.toggle()
+         },
+         SettingsLayoutRow(id: "primarySideBar", icon: .layoutSidebarLeft, title: "Primary Side Bar", keys: "⌘B", on: showSidebar) {
+            toggleSidebar()
+         },
+         SettingsLayoutRow(id: "secondarySideBar", icon: .layoutSidebarRight, title: "Secondary Side Bar", keys: "⌥⌘B", on: secondaryOpen) {
+            toggleSecondarySideBar()
+         },
+         SettingsLayoutRow(id: "panel", icon: .layoutPanel, title: "Panel", keys: "⌘J", on: showPanel) {
+            togglePanel(panelTab)
+         },
+         SettingsLayoutRow(id: "statusBar", icon: .layoutStatusbar, title: "Status Bar", keys: "", on: settings.showStatusBar) {
+            settings.showStatusBar.toggle()
+         },
+         SettingsLayoutRow(id: "zenMode", icon: .target, title: "Zen Mode", keys: "⌘K Z", on: zenSaved != nil) {
+            toggleZen()
+         }]
+    }
+
     private var layoutSeparator: some View {
         VS.border.frame(height: 1).padding(.vertical, 4).padding(.horizontal, 4)
     }

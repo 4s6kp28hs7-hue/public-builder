@@ -1155,9 +1155,9 @@ final class AgentPointerView: UIView {
     private let nameTag = UILabel(frame: CGRect(x: 11, y: 17, width: 38, height: 13))
     private(set) var agent: AIAgent?
     // where the tip of the arrow is in the view: this point goes on the control
-    static var tip: CGPoint { full ? CGPoint(x: 2.8, y: 2.8) : CGPoint(x: 2, y: 2) }
+    static let tip = CGPoint(x: 2, y: 2)
     private static var full: Bool { AICursor.current == .full }
-    private var shown = ""               // what it was drawn for (AI, level, what it is doing)
+    private var shown = ""               // what it was drawn for (AI, level)
 
     override init(frame: CGRect) {
         super.init(frame: CGRect(x: 0, y: 0, width: 52, height: 32))
@@ -1184,30 +1184,29 @@ final class AgentPointerView: UIView {
     }
 
     // the cursor and the label of an AI (Claude: Tommaso's cursor; the others: an arrow in their color)
-    // In the full level it is bigger, it glows and says what the AI is doing
+    // In the full level it also glows in the color of the AI (same size, same label: what it is doing is in the bar with Stop)
     func apply(_ a: AIAgent) {
         let full = AgentPointerView.full
-        var text = a.name
-        if full, let d = ClaudeActivity.shared.doing, !d.isEmpty { text += " · " + (d.count > 34 ? String(d.prefix(33)) + "…" : d) }
-        let key = "\(a.rawValue)|\(full)|\(text)"
+        let key = "\(a.rawValue)|\(full)"
         guard key != shown else { return }
         shown = key
         agent = a
-        let s: CGFloat = full ? 1.4 : 1
-        arrow.frame = CGRect(x: 0, y: 0, width: 15 * s, height: 20 * s)
         arrow.image = a.cursor()
-        nameTag.font = .systemFont(ofSize: full ? 10.5 : 8.5, weight: .semibold)
-        nameTag.layer.cornerRadius = full ? 8.5 : 6.5
-        nameTag.text = text
+        nameTag.text = a.name
         nameTag.textColor = a.uiTextOnColor
         nameTag.backgroundColor = a.uiColor
-        let w = max(38, ceil((text as NSString).size(withAttributes: [.font: nameTag.font as Any]).width) + 12)
-        nameTag.frame = CGRect(x: 11 * s, y: 17 * s, width: w, height: full ? 17 : 13)
-        frame.size = CGSize(width: max(52, 11 * s + w + 3), height: full ? 44 : 32)
+        let w = max(38, ceil((a.name as NSString).size(withAttributes: [.font: nameTag.font as Any]).width) + 12)
+        nameTag.frame = CGRect(x: 11, y: 17, width: w, height: 13)
+        frame.size = CGSize(width: max(52, 11 + w + 3), height: 32)
         layer.shadowColor = full ? a.uiColor.cgColor : UIColor.black.cgColor
-        layer.shadowOpacity = full ? 0.95 : 0.4
-        layer.shadowRadius = full ? 9 : 3
+        layer.shadowOpacity = full ? 0.8 : 0.4
+        layer.shadowRadius = full ? 6 : 3
         layer.shadowOffset = full ? .zero : CGSize(width: 0, height: 1.5)
+    }
+
+    // near the right edge of the window the label goes to the left of the arrow
+    func placeLabel(left: Bool) {
+        nameTag.frame.origin.x = left ? 4 - nameTag.frame.width : 11
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -1225,6 +1224,7 @@ final class AgentPointer {
         let v = view ?? AgentPointerView(frame: .zero)
         view = v
         v.apply(AIAgent.current)
+        v.placeLabel(left: p.x + v.frame.width + 6 > w.bounds.width)
         hiding?.cancel()
         if v.superview !== w {
             v.removeFromSuperview()
@@ -1235,9 +1235,6 @@ final class AgentPointer {
         w.bringSubviewToFront(v)
         AgentOverlay.shared.bringBarToFront(in: w)
         let appearing = v.alpha < 0.5
-        if AICursor.current == .full, !appearing {
-            trail(from: CGPoint(x: v.frame.minX + AgentPointerView.tip.x, y: v.frame.minY + AgentPointerView.tip.y), to: p, in: w, under: v)
-        }
         UIView.animate(withDuration: appearing ? 0.25 : 0.42, delay: 0, usingSpringWithDamping: 0.84,
                        initialSpringVelocity: 0.2, options: [.beginFromCurrentState, .allowUserInteraction]) {
             v.alpha = 1
@@ -1266,53 +1263,18 @@ final class AgentPointer {
         scheduleHide()
     }
 
-    // full level: the line of the way it went, that fades behind it
-    private func trail(from a: CGPoint, to b: CGPoint, in w: UIWindow, under v: UIView) {
-        guard hypot(a.x - b.x, a.y - b.y) > 30 else { return }
-        let line = CAShapeLayer()
-        let path = UIBezierPath()
-        path.move(to: a)
-        path.addLine(to: b)
-        line.path = path.cgPath
-        line.strokeColor = AgentPointerView.orange.withAlphaComponent(0.55).cgColor
-        line.lineWidth = 3
-        line.lineCap = .round
-        line.shadowColor = AgentPointerView.orange.cgColor
-        line.shadowOpacity = 0.9
-        line.shadowRadius = 6
-        line.shadowOffset = .zero
-        w.layer.insertSublayer(line, below: v.layer)
-        CATransaction.begin()
-        CATransaction.setCompletionBlock { line.removeFromSuperlayer() }
-        let grow = CABasicAnimation(keyPath: "strokeEnd")
-        grow.fromValue = 0
-        grow.toValue = 1
-        grow.duration = 0.35
-        grow.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        let follow = CABasicAnimation(keyPath: "strokeStart")
-        follow.fromValue = 0
-        follow.toValue = 1
-        follow.beginTime = CACurrentMediaTime() + 0.25
-        follow.duration = 0.45
-        follow.fillMode = .both
-        follow.isRemovedOnCompletion = false
-        line.add(grow, forKey: "grow")
-        line.add(follow, forKey: "follow")
-        CATransaction.commit()
-    }
-
     // full level: a frame of light around what the AI works on
     func spotlight(_ r: CGRect, in w: UIWindow) {
         guard AICursor.current == .full else { return }
         let f = UIView(frame: r.insetBy(dx: -3, dy: -3))
         f.isUserInteractionEnabled = false
         f.layer.cornerRadius = 6
-        f.layer.borderWidth = 2
-        f.layer.borderColor = AgentPointerView.orange.cgColor
-        f.backgroundColor = AgentPointerView.orange.withAlphaComponent(0.12)
+        f.layer.borderWidth = 1.5
+        f.layer.borderColor = AgentPointerView.orange.withAlphaComponent(0.5).cgColor
+        f.backgroundColor = AgentPointerView.orange.withAlphaComponent(0.06)
         f.layer.shadowColor = AgentPointerView.orange.cgColor
-        f.layer.shadowOpacity = 0.9
-        f.layer.shadowRadius = 10
+        f.layer.shadowOpacity = 0.35
+        f.layer.shadowRadius = 8
         f.layer.shadowOffset = .zero
         f.alpha = 0
         if let v = view, v.superview === w { w.insertSubview(f, belowSubview: v) } else { w.addSubview(f) }

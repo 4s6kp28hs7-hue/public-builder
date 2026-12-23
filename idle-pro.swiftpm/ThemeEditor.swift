@@ -161,7 +161,37 @@ enum ThemeRegion: String, CaseIterable, Identifiable {
     }
 }
 
+extension ThemeRegion {
+    // the color of a part that follows the accent: softer where text is read over it
+    func linkedColor(_ accent: UInt32, editor: UInt32) -> UInt32 {
+        switch self {
+        case .selection: return Hex.mix(editor, accent, 0.45)
+        case .currentLine: return Hex.mix(editor, accent, 0.35)
+        default: return accent
+        }
+    }
+}
+
 extension AppBackground {
+    func isLinked(_ r: ThemeRegion) -> Bool { linked?.contains(r.rawValue) == true }
+
+    // "VS Code Blue" means the accent of the theme itself (as in VS.accent)
+    func effectiveAccent(_ hex: UInt32) -> UInt32 { hex == 0x0078D4 ? accent : hex }
+
+    // the theme as it is drawn: the parts that follow the accent take its color
+    func resolved(_ accentHex: UInt32) -> AppBackground {
+        guard let l = linked, !l.isEmpty else { return self }
+        let a = effectiveAccent(accentHex)
+        var c: [ThemeRegion: UInt32] = [:]
+        for r in ThemeRegion.allCases { c[r] = r.value(self) }
+        let ed = isLinked(.editor) ? a : editor
+        for r in ThemeRegion.allCases where isLinked(r) { c[r] = r.linkedColor(a, editor: ed) }
+        var t = AppBackground.custom(id: id, name: name, c, accent: accent)
+        t.syntax = syntax
+        t.linked = l
+        return t
+    }
+
     // A whole theme from the colors chosen: the other ones (text on the bars, hover, inputs…) follow them
     static func custom(id: String, name: String, _ c: [ThemeRegion: UInt32], accent: UInt32) -> AppBackground {
         func v(_ r: ThemeRegion) -> UInt32 { c[r] ?? 0x1F1F1F }
@@ -325,6 +355,8 @@ struct ColorInspector<Item: Identifiable & Hashable>: View {
     let icon: (Item) -> CI
     let color: (Item) -> UInt32
     let setColor: (Item, UInt32) -> Void
+    var linked: ((Item) -> Bool)? = nil              // the parts that follow the accent color (nil: no such choice)
+    var setLinked: ((Item, Bool) -> Void)? = nil
     var stamp = ""                       // changes when all the colors change (a theme picked on the left)
     @State private var hexText = ""
 
@@ -359,7 +391,8 @@ struct ColorInspector<Item: Identifiable & Hashable>: View {
                 Codicon(icon(it), size: 16, color: VS.fg)
                 Text(title(it)).font(.system(size: 13)).foregroundStyle(VS.fg).lineLimit(1)
                 Spacer(minLength: 4)
-                Text(Hex.string(color(it))).font(.system(size: 11, design: .monospaced)).foregroundStyle(VS.descFg)
+                Text(isLinked(it) ? "Accent" : Hex.string(color(it)))
+                    .font(.system(size: 11, design: .monospaced)).foregroundStyle(isLinked(it) ? VS.accent : VS.descFg)
                 RoundedRectangle(cornerRadius: 3)
                     .fill(Color(hex: color(it)))
                     .frame(width: 16, height: 16)
@@ -372,8 +405,26 @@ struct ColorInspector<Item: Identifiable & Hashable>: View {
         .buttonStyle(.plain)
         .background(sel ? Color(uiColor: UIColor(hex: Theme.bg.listActiveSel)) : Color.clear)
         .overlay(alignment: .leading) { if sel { VS.accent.frame(width: 2) } }
-        .agentControl("themeEditor.part:" + title(it), title(it) + " — " + Hex.string(color(it)), role: "item", selected: sel) {
+        .agentControl("themeEditor.part:" + title(it), title(it) + " — " + Hex.string(color(it)) + (isLinked(it) ? " (follows the accent color)" : ""), role: "item", selected: sel) {
             selected = it
+        }
+    }
+
+    private func isLinked(_ it: Item) -> Bool { linked?(it) ?? false }
+
+    // "Follow the accent color" for the selected part
+    @ViewBuilder private var linkRow: some View {
+        if let set = setLinked {
+            let on = Binding<Bool>(get: { isLinked(selected) },
+                                   set: { v in
+                                       set(selected, v)
+                                       hexText = Hex.string(color(selected))
+                                   })
+            Toggle(isOn: on) {
+                Text("Follow the accent color").font(.system(size: 13)).foregroundStyle(VS.fg)
+            }
+            .tint(VS.accent)
+            .agentToggle("themeEditor.followAccent", "Follow the accent color: " + title(selected), isOn: on)
         }
     }
 
@@ -381,6 +432,7 @@ struct ColorInspector<Item: Identifiable & Hashable>: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(title(selected).uppercased())
                 .font(.system(size: 11, weight: .bold)).foregroundStyle(VS.descFg)
+            linkRow
             HStack(spacing: 10) {
                 // agent: skip the iPadOS color picker is only for the user: Claude types the color in themeEditor.hex
                 ColorPicker("Color", selection: Binding<Color>(
@@ -425,6 +477,7 @@ struct WorkbenchThemeEditor: View {
     @State private var selected: ThemeRegion = .editor
     @State private var preset: String?
     @State private var accent: UInt32 = 0x0078D4
+    @State private var linked: Set<ThemeRegion> = []         // the parts that follow the accent color
     
     private var presets: [PresetItem] {
         AppBackground.all.map { PresetItem(id: $0.id, name: $0.name,
@@ -440,13 +493,35 @@ struct WorkbenchThemeEditor: View {
             ColorInspector(header: "PARTS", hint: "Tap a part of the window, or choose it here, then pick its color.",
                            items: ThemeRegion.allCases, selected: $selected,
                            title: { $0.title }, icon: { $0.icon },
-                           color: { colors[$0] ?? 0 }, setColor: { r, v in colors[r] = v }, stamp: preset ?? "")
+                           color: { shown($0) },
+                           setColor: { r, v in colors[r] = v; setLink(r, false) },
+                           linked: { linked.contains($0) },
+                           setLinked: { r, on in setLink(r, on) },
+                           stamp: preset ?? "")
         }
         .onAppear(perform: load)
     }
+
+    // the color as it will be drawn: its own, or the accent's
+    private func shown(_ r: ThemeRegion) -> UInt32 {
+        guard linked.contains(r) else { return colors[r] ?? 0 }
+        let picked = SettingsStore.shared.accentHex
+        let a = picked == 0x0078D4 ? accent : picked
+        let ed = linked.contains(.editor) ? a : (colors[.editor] ?? 0)
+        return r.linkedColor(a, editor: ed)
+    }
+
+    private func setLink(_ r: ThemeRegion, _ on: Bool) {
+        if on {
+            _ = linked.insert(r)
+        } else {
+            _ = linked.remove(r)
+        }
+    }
     
     private func load() {
-        let base = original ?? SettingsStore.shared.background
+        let inUse = SettingsStore.theme(SettingsStore.shared.backgroundID)
+        let base = original ?? inUse
         fill(from: base)
         if let o = original {
             name = o.name
@@ -459,6 +534,7 @@ struct WorkbenchThemeEditor: View {
         var c: [ThemeRegion: UInt32] = [:]
         for r in ThemeRegion.allCases { c[r] = r.value(base) }
         colors = c
+        linked = Set((base.linked ?? []).compactMap { ThemeRegion(rawValue: $0) })
         accent = base.accent
         preset = base.id
     }
@@ -469,12 +545,13 @@ struct WorkbenchThemeEditor: View {
     
     private func done() {
         let id = original?.id ?? "custom." + UUID().uuidString
-        let t = AppBackground.custom(id: id, name: name.trimmingCharacters(in: .whitespaces), colors, accent: accent)
+        var t = AppBackground.custom(id: id, name: name.trimmingCharacters(in: .whitespaces), colors, accent: accent)
+        t.linked = linked.isEmpty ? nil : ThemeRegion.allCases.filter { linked.contains($0) }.map(\.rawValue)
         CustomThemes.shared.save(t)
         onClose()
     }
 
-    private func col(_ r: ThemeRegion) -> Color { Color(hex: colors[r] ?? 0) }
+    private func col(_ r: ThemeRegion) -> Color { Color(hex: shown(r)) }
 
     // One colored part: tapping it selects it; the selected one has a dashed outline and its name
     private func part(_ r: ThemeRegion) -> some View {

@@ -801,7 +801,7 @@ struct ContentView: View {
 
     @ViewBuilder private var settingsOverlay: some View {
         if showSettings {
-            SettingsOverlay(onOpen: { tab in
+            SettingsOverlay(layout: settingsLayoutRows, onDeleteChats: { for c in chat.library.chats { chat.delete(c) } }, onOpen: { tab in
                 // the floating Settings closes and the page opens as a tab of the editor
                 withAnimation(.easeOut(duration: 0.15)) { showSettings = false }
                 openSpecial(tab)
@@ -1038,7 +1038,7 @@ struct ContentView: View {
             if settings.vizEnabled {
                 visualizeTapped()
             } else {
-                ws.notice = "Turn on the step-by-step visualizer in Settings › Panels & behavior."
+                ws.notice = "Turn on the step-by-step visualizer in Settings › Editor."
             }
         case .openFolder: sheet = .folder
         case .save: ws.flush()

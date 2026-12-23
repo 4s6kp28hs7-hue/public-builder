@@ -90,6 +90,16 @@ final class LocalHistory: ObservableObject {
     func clear(_ key: String) {
         save(key, [])
     }
+
+    // Settings › Storage: the older versions of every file
+    func clearAll() {
+        pending.values.forEach { $0.cancel() }
+        pending = [:]
+        cache = [:]
+        let fm = FileManager.default
+        for u in (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] { try? fm.removeItem(at: u) }
+        version += 1
+    }
 }
 
 // "now", "5 mins", "3 hrs", "2 days" — the descriptions of the VS Code timeline

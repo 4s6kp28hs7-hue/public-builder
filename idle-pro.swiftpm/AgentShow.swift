@@ -4,7 +4,7 @@ import UIKit
 // MARK: - How visible the AI is at work (23 Dec, asked by Tommaso)
 // Three levels of the pointer: off (never on screen), default (it moves when the AI taps, types or drags, as always),
 // full (also the tools that work without touching the interface are shown: the pointer goes to the file, the line, the
-// terminal, the view they act on, with a trail, a glow and what the AI is doing). What the tools do and answer is the
+// terminal, the view they act on, with a glow and a light frame around it). What the tools do and answer is the
 // same in the three levels: full only waits for the pointer to arrive (about half a second for each action).
 
 enum AICursor: String, CaseIterable, Identifiable {

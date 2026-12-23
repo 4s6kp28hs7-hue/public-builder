@@ -352,6 +352,20 @@ final class PythonStore: ObservableObject {
         tick += 1
     }
     
+    // Settings › Storage: every library of every version, except the ones the PyPI installs need
+    func deleteAllPackages() {
+        for v in PythonStore.catalog where isInstalled(v) {
+            let pk = packages(for: v)
+            let d = dir(v)
+            let kept = Set(pip.flatMap { $0.lock }.compactMap { pk[$0]?.file } + PythonStore.coreFiles)
+            for p in pk.values where !kept.contains(p.file) {
+                try? FileManager.default.removeItem(at: d.appendingPathComponent(p.file))
+            }
+            saveTops([], v)
+        }
+        tick += 1
+    }
+    
     // MARK: Libraries installed from PyPI
     
     private func savePip() {

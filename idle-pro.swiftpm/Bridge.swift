@@ -86,7 +86,7 @@ final class BridgeClient: ObservableObject {
     theme (create color themes), focus, profiles, notifications, extensions (install, settings, write new ones — read extensions docs first (topic example, then the others), create returns a report, editing extensions/*.js restarts it by itself, extensions test runs and checks it: each runs in its own Web Worker, sees only the open folder, fetch only with // @permission network <domain>; read their errors with extensions errors; their views have ids activity.ext:<view>, panel.tab:ext:<view>, editor.tab:ext:<view> (web panels in the editor area), extWeb:<view>:<control> inside web panels, extTree:<view>:<item>; overlays over the app (extensions docs topic overlays; extOverlay:<id>.close); API keys go in idle.secrets (ask() lets only the user type them); their OUTPUT channels: output.channel or extensions output), pet,
     git (commit with a message, branches, push…), python_env, keybindings, browser_manage, local_history, visualize,
     pdf, live_preview, live_share, remote.
-    C and C++ run offline too: clang 22 compiled for WebAssembly (downloaded the first time, ~100 MB; Settings › C/C++
+    C and C++ run offline too: clang 22 compiled for WebAssembly (downloaded the first time, ~100 MB; Settings › Languages
     has the flags, default -std=c++20 / -std=c17 -O1 -Wall). run_file on a .c / .cpp builds it with the other sources
     of its folder that have no main() and every header, then runs it in the terminal (cin/scanf use the same prompt as
     input(), fopen/ifstream see the folder, written files are saved). In the terminal (terminal_run): gcc / g++ /
@@ -122,7 +122,9 @@ final class BridgeClient: ObservableObject {
     Menus: tap menu:menubar.File (or menu:editor.more.0, menu:explorer.more…) then menuitem:<title>; long_press opens the
     right-click / long-press menu of a file, a tab, the code (editor.code:<file>), a commit, a variable or the gear. title.customizeLayout opens Customize Layout (customizeLayout.menuBar, .activityBar, .primarySideBar, .secondarySideBar, .panel, .statusBar, .zenMode toggles). title.commandCenter opens Quick Open: type in palette.input
     (">" for commands), then tap palette.item:<title>. Settings (activity.settings): settings.<name> switches,
-    settings.theme:<name>, settings.fontSize.increase…
+    settings.theme:<name>, settings.fontSize.increase…; its pages: settings.section:Appearance, Editor, Layout, AI,
+    Languages, Browser, Storage, About; settings.search finds a setting in any page. Storage: sizes and
+    settings.storage.<kind>/free (asks the user first).
     Windows (Accounts, Select Interpreter, Git, Visualize, Focus, About, extensions…): <id>.close closes them; their
     buttons without an id are a11y:<label>. Source Control: scm.message, scm.commitButton, scm.change:<path>/stage.
     When the terminal shows lines you typed, they are marked in orange with your name.
@@ -354,6 +356,7 @@ final class BridgeClient: ObservableObject {
 
 struct ConnectorView: View {
     var onHeight: ((CGFloat) -> Void)? = nil             // the panel under the robot is as tall as this page
+    var inSettings = false                               // Settings › AI: it scrolls with the page, access and pointer have their own rows
     @ObservedObject private var hub = AIHub.shared       // name, logo and colors of the chosen AI
     @ObservedObject var bridge = BridgeClient.shared
     @ObservedObject private var activity = ClaudeActivity.shared
@@ -367,21 +370,46 @@ struct ConnectorView: View {
     private var connected: Bool { bridge.enabled && bridge.status == .connected }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                if connected {
-                    connectedPage
-                } else {
-                    setupPage
+        Group {
+            if inSettings {
+                page
+            } else {
+                ScrollView {
+                    page
+                        .padding(16)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight?($0) }
                 }
             }
-            .padding(16)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight?($0) }
         }
         .confirmationDialog("Make a new secret address?", isPresented: $confirmReset, titleVisibility: .visible) {
             Button("New Address", role: .destructive) { bridge.resetSecret() }
         } message: {
             Text("The connector you added to \(panelAI.name) stops working: you'll have to add it again with the new address.")
+        }
+    }
+
+    private var page: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if connected {
+                connectedPage
+            } else {
+                setupPage
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // what the AI may do and its pointer (in Settings they are two rows of the page)
+    @ViewBuilder private var choices: some View {
+        if !inSettings {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("WHAT \(panelAI.name.uppercased()) CAN DO").font(.system(size: 11, weight: .semibold)).foregroundStyle(VS.descFg)
+                AgentAccessPicker()
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("POINTER OF THE AI").font(.system(size: 11, weight: .semibold)).foregroundStyle(VS.descFg)
+                AICursorPicker()
+            }
         }
     }
 
@@ -404,14 +432,7 @@ struct ConnectorView: View {
             .font(.system(size: 12)).foregroundStyle(VS.descFg).fixedSize(horizontal: false, vertical: true)
         nowRow
         if bridge.needsUpdate { updateBox }
-        VStack(alignment: .leading, spacing: 6) {
-            Text("WHAT \(panelAI.name.uppercased()) CAN DO").font(.system(size: 11, weight: .semibold)).foregroundStyle(VS.descFg)
-            AgentAccessPicker()
-        }
-        VStack(alignment: .leading, spacing: 6) {
-            Text("POINTER OF THE AI").font(.system(size: 11, weight: .semibold)).foregroundStyle(VS.descFg)
-            AICursorPicker()
-        }
+        choices
         VStack(alignment: .leading, spacing: 8) {
             Text("ADDRESS OF THE CONNECTOR").font(.system(size: 11, weight: .semibold)).foregroundStyle(VS.descFg)
             addressRow
@@ -536,14 +557,7 @@ struct ConnectorView: View {
             Text("In a chat, turn on the Idle Pro connector and ask, for example: \"look at the file I have open and fix the error\". You see every change live here, and you can undo it.")
                 .font(.system(size: 12)).foregroundStyle(VS.descFg).fixedSize(horizontal: false, vertical: true)
         }
-        VStack(alignment: .leading, spacing: 6) {
-            Text("WHAT \(panelAI.name.uppercased()) CAN DO").font(.system(size: 11, weight: .semibold)).foregroundStyle(VS.descFg)
-            AgentAccessPicker()
-        }
-        VStack(alignment: .leading, spacing: 6) {
-            Text("POINTER OF THE AI").font(.system(size: 11, weight: .semibold)).foregroundStyle(VS.descFg)
-            AICursorPicker()
-        }
+        choices
         activityList
         Button("New Secret Address…") { confirmReset = true }
             .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(VS.descFg)

@@ -21,9 +21,9 @@ extension AgentTools {
              schema: schema(["action": choice(["view", "hide_side_bar", "panel", "hide_panel", "maximize_panel", "split", "layout", "close_group", "tabs", "close_tab", "move_tab", "right", "new_window"]),
                              "value": str(), "group": int(), "path": str()], ["action"])),
         Spec(name: "theme",
-             description: "Color themes. list; create_workbench / create_syntax (name, colors: {region: \"#RRGGBB\"}, accent for workbench) — a theme with the same name is updated, missing colors come from the current theme; apply (name); delete (name). Workbench regions: titleBar, activityBar, sideBar, tabsBar, tabActive, editor, lineNumbers, currentLine, selection, panel, statusBar, menus, borders, text. Syntax: text, keyword, builtin, function, string, number, comment, constant, className.",
+             description: "Color themes. list; create_workbench / create_syntax (name, colors: {region: \"#RRGGBB\"}, accent for workbench) — a theme with the same name is updated, missing colors come from the current theme; apply (name); delete (name). Workbench regions: titleBar, activityBar, sideBar, tabsBar, tabActive, editor, lineNumbers, currentLine, selection, panel, statusBar, menus, borders, text; follow_accent (create_workbench): comma-separated regions that always take the accent color (\"none\" = no one). Syntax: text, keyword, builtin, function, string, number, comment, constant, className.",
              schema: schema(["action": choice(["list", "create_workbench", "create_syntax", "apply", "delete"]), "name": str(),
-                             "colors": object("Region → \"#RRGGBB\""), "accent": str("\"#RRGGBB\"")], ["action"])),
+                             "colors": object("Region → \"#RRGGBB\""), "accent": str("\"#RRGGBB\""), "follow_accent": str("Regions, like statusBar,activityBar")], ["action"])),
         Spec(name: "keybindings",
              description: "Keyboard shortcuts: get (the user's keybindings.json and every command with its key), set (json: the whole new keybindings.json).",
              schema: schema(["action": choice(["get", "set"]), "json": str()], ["action"])),
@@ -243,7 +243,15 @@ extension AgentTools {
             var c: [ThemeRegion: UInt32] = [:]
             for r in ThemeRegion.allCases { c[r] = given[r.rawValue] ?? r.value(base) }
             let accent = (input["accent"] as? String).flatMap { Hex.parse($0) } ?? s.accentHex
-            let t = AppBackground.custom(id: existing?.id ?? slug(name), name: name, c, accent: accent)
+            var t = AppBackground.custom(id: existing?.id ?? slug(name), name: name, c, accent: accent)
+            // the parts that follow the accent: the ones given, else the ones the theme had (a new color unlinks its part)
+            if let l = input["follow_accent"] as? String {
+                t.linked = ThemeRegion.allCases.map(\.rawValue).filter { r in
+                    l.split(separator: ",").contains { $0.trimmingCharacters(in: .whitespaces).lowercased() == r.lowercased() }
+                }
+            } else {
+                t.linked = base.linked?.filter { given[$0] == nil }
+            }
             custom.save(t)
             if input["accent"] != nil { s.accentHex = accent }
             return AgentTools.ok((existing == nil ? "Created" : "Updated") + " the theme \(name), now in use.")

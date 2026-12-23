@@ -5,7 +5,7 @@ enum AppInfo {
     static let version = "2.0.0 Pro"
     // The version of GitHub: the IPA gets it from the build workflow (Info.plist "IdleBuild"); a Swift
     // Playgrounds zip shows the build it will become and the commit it starts from
-    static let playgroundsBuild = "build-100 · 93c3d97 (non-store)"
+    static let playgroundsBuild = "build-101 · 14acacb (non-store)"
     static var build: String { (Bundle.main.object(forInfoDictionaryKey: "IdleBuild") as? String) ?? playgroundsBuild }
     // what the connected AI reads (get_state, the instructions of the connector and of the chats)
     static var forAI: String { "Idle Pro \(version), \(build)" }
@@ -13,56 +13,143 @@ enum AppInfo {
     static let year = "2026"
 }
 
+// MARK: - The Settings window (⌘,)
+// A window over the workbench: the search and the pages on the left, the settings of the page on the right.
+// A search shows the settings that match from every page.
+
+enum SettingsSection: String, CaseIterable, Identifiable {
+    case appearance = "Appearance", editor = "Editor", layout = "Layout", ai = "AI", languages = "Languages",
+         browser = "Browser", storage = "Storage", about = "About"
+
+    var id: String { rawValue }
+
+    var icon: CI {
+        switch self {
+        case .appearance: return .symbolColor
+        case .editor: return .code
+        case .layout: return .layout
+        case .ai: return .sparkle
+        case .languages: return .fileCode
+        case .browser: return .globe
+        case .storage: return .database
+        case .about: return .info
+        }
+    }
+}
+
+// A switch of Customize Layout, shown in Settings › Layout too (made by ContentView: LayoutMenu.swift)
+struct SettingsLayoutRow: Identifiable {
+    let id: String
+    let icon: CI
+    let title: String
+    let keys: String
+    let on: Bool
+    let action: () -> Void
+}
+
+// One setting: its words (for the search) and how it is drawn
+struct SettingItem: Identifiable {
+    let id: String
+    let title: String
+    var detail = ""
+    var keywords = ""
+    var wide = false                    // the control goes under the title, as wide as the page
+    let content: () -> AnyView
+
+    func matches(_ words: [String]) -> Bool {
+        let all = (title + " " + detail + " " + keywords).lowercased()
+        return words.allSatisfy { all.contains($0) }
+    }
+}
+
+struct SettingGroup: Identifiable {
+    let title: String
+    let items: [SettingItem]
+    var id: String { title }
+}
+
+// The question before something is deleted
+struct SettingsQuestion {
+    let title: String
+    let message: String
+    let button: String
+    let action: () -> Void
+}
+
+// A button of the settings, with its own id (the same words are on many rows)
+struct SettingsButton: View {
+    let title: String
+    let id: String
+    var label: String? = nil
+    var secondary = false
+    var enabled = true
+    var destructive = false
+    var sensitive = false               // Claude asks the user before tapping it
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 13))
+                .foregroundStyle(foreground)
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .frame(height: 26)
+                .background(background, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(VS.widgetBorder, lineWidth: 1))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.45)
+        .onHover { hover = $0 }
+        .agentControl(id, label ?? title, enabled: enabled, sensitive: sensitive, action: action)
+    }
+
+    private var foreground: Color {
+        if destructive { return Color.white }
+        return secondary ? VS.fg : Color.white
+    }
+
+    private var background: Color {
+        if destructive { return Color(hex: hover ? 0xB62324 : 0xC93C37) }
+        if secondary { return hover ? VS.listHover : VS.input }
+        return hover ? VS.accentHover : VS.accent
+    }
+}
+
 struct SettingsOverlay: View {
-    // true = shown as an editor tab (like the Settings editor of VS Code), not as a floating card
+    // true = shown as an editor tab (like the Settings editor of VS Code), not as a floating window
     var embedded: Bool = false
+    var layout: [SettingsLayoutRow] = []           // the switches of Customize Layout
+    var onDeleteChats: () -> Void = {}
     var onOpen: ((SpecialTab) -> Void)? = nil      // Keyboard Shortcuts, settings.json (as tabs)
     let onClose: () -> Void
     @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject private var store = PythonStore.shared
-    @State private var query = ""
-    @State private var pipName = ""
-    @State private var deleteTarget: PyVersion?
     @ObservedObject private var custom = CustomThemes.shared
+    @AppStorage("settings.section") private var sectionName = SettingsSection.appearance.rawValue
+    @State private var search = ""
+    @State private var query = ""                                // the search of the Python libraries
+    @State private var pipName = ""
+    @State private var question: SettingsQuestion?
     @State private var themeEditor: ThemeEditorTarget?           // the Custom theme window
-    private let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
-    
+    @FocusState private var searching: Bool
+
+    private var section: SettingsSection { SettingsSection(rawValue: sectionName) ?? .appearance }
+    private var words: [String] { search.lowercased().split(separator: " ").map(String.init) }
+
     var body: some View {
         Group {
             if embedded {
-                content
+                window(narrow: false)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .background(VS.editor)
             } else {
-                GeometryReader { geo in
-                    ZStack {
-                        Color.black.opacity(0.55)
-                            .ignoresSafeArea()
-                            .contentShape(Rectangle())
-                            .onTapGesture(perform: onClose)
-                            .agentControl("settings.dismiss", "Close Settings (tap outside)", action: onClose)
-                        content
-                            .frame(width: max(300, min(geo.size.width - 40, 700)),
-                                   height: max(300, min(geo.size.height - 60, 900)))
-                            .background(VS.editor, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(VS.widgetBorder, lineWidth: 1))
-                            .shadow(color: Color.black.opacity(0.5), radius: 20, y: 8)
-                    }
-                    .frame(width: geo.size.width, height: geo.size.height)
-                }
-                .agentLayer(AgentLayer.settings)
+                floating
             }
         }
-        .confirmationDialog("Delete this Python version from the iPad?",
-                            isPresented: Binding(get: { deleteTarget != nil },
-                                                 set: { if !$0 { deleteTarget = nil } }),
-                            titleVisibility: .visible) {
-            Button("Delete", role: .destructive) {
-                if let v = deleteTarget { store.deleteVersion(v) }
-                deleteTarget = nil
-            }
-        } message: { Text("Its libraries are deleted too. You can download it again later.") }
         // the custom theme editor covers the whole app, with its own dimmed background
         .fullScreenCover(item: $themeEditor) { target in
             Group {
@@ -77,322 +164,433 @@ struct SettingsOverlay: View {
             .preferredColorScheme(.dark)
         }
     }
-    
-    private var content: some View {
+
+    private var floating: some View {
+        GeometryReader { geo in
+            let w = max(300, min(geo.size.width - 40, 940))
+            let h = max(300, min(geo.size.height - 60, 780))
+            let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+            ZStack {
+                Color.black.opacity(0.5)
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: onClose)
+                    .agentControl("settings.dismiss", "Close Settings (tap outside)", action: onClose)
+                window(narrow: w < 640)
+                    .frame(width: w, height: h)
+                    .clipShape(shape)
+                    .overlay(shape.stroke(VS.widgetBorder, lineWidth: 1))
+                    .shadow(color: Color.black.opacity(0.5), radius: 24, y: 8)
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+        .agentLayer(AgentLayer.settings)
+    }
+
+    private func window(narrow: Bool) -> some View {
         VStack(spacing: 0) {
             header
-            Rectangle().fill(VS.border).frame(height: 1)
-            ScrollView {
-                VStack(spacing: 16) {
-                    appearanceCard
-                    editorCard
-                    syntaxCard
-                    behaviorCard
-                    aiCard
-                    browserCard
-                    pythonCard
-                    cppCard
-                    librariesCard
-                    pypiCard
-                    aboutSection
-                }
-                .padding(16)
-                .frame(maxWidth: 820)
-                .frame(maxWidth: .infinity)
+            VS.border.frame(height: 1)
+            HStack(spacing: 0) {
+                sidebar(narrow: narrow)
+                VS.border.frame(width: 1)
+                page
             }
-            .scrollDismissesKeyboard(.interactively)
+        }
+        .background(VS.editor)
+        .overlay { questionCard }
+        .background {
+            // Esc: first the question, then the window
+            Button("") { if question != nil { question = nil } else { onClose() } }
+                .keyboardShortcut(.cancelAction).opacity(0).allowsHitTesting(false)
         }
     }
-    
-    // MARK: Pieces
-    
+
+    // MARK: The bar at the top
+
     private var header: some View {
-        HStack(spacing: 12) {
-            Text("Settings").font(.system(size: 26, weight: .semibold)).foregroundStyle(Color.white)
-            Spacer()
-            // like the icons at the top right of VS Code's Settings editor
+        HStack(spacing: 6) {
+            Codicon(.settingsGear, size: 16, color: VS.fg)
+            Text("Settings").font(.system(size: 13, weight: .semibold)).foregroundStyle(VS.tabActiveFg)
+            Spacer(minLength: 8)
             if let open = onOpen {
-                pill("Keyboard Shortcuts", "keyboard") { open(.keybindings) }
-                pill("Open Settings (JSON)", "curlybraces") { open(.settingsJSON) }
+                ActionButton(icon: .keyboard, help: "Keyboard Shortcuts", agentID: "settings.keyboard-shortcuts") { open(.keybindings) }
+                ActionButton(icon: .json, help: "Open Settings (JSON)", agentID: "settings.open-settings") { open(.settingsJSON) }
             }
-            if !embedded { Button(action: onClose) {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 28))
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(Color.white.opacity(0.7))
-            }
-            .buttonStyle(.plain)
-            .keyboardShortcut(.cancelAction)
-            .agentControl("settings.close", "Close Settings (Esc)", action: onClose)
+            if !embedded {
+                ActionButton(icon: .close, help: "Close Settings (Esc)", agentID: "settings.close", action: onClose)
             }
         }
-        .padding(.horizontal, 24).padding(.vertical, 14)
+        .padding(.horizontal, 12)
+        .frame(height: 40)
+        .background(VS.titleBar)
     }
-    
-    private func card<Content: View>(_ title: String, _ icon: String,
-                                     @ViewBuilder _ content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+
+    // MARK: The pages
+
+    private func sidebar(narrow: Bool) -> some View {
+        VStack(spacing: 2) {
+            if !narrow { searchBox.padding(.bottom, 8) }
+            ForEach(SettingsSection.allCases) { s in sectionRow(s, narrow: narrow) }
+            Spacer(minLength: 0)
+        }
+        .padding(8)
+        .frame(width: narrow ? 48 : 200)
+        .background(VS.sideBar)
+    }
+
+    private var searchBox: some View {
+        HStack(spacing: 6) {
+            Codicon(.search, size: 14, color: VS.descFg)
+            TextField("", text: $search, prompt: Text("Search settings").foregroundStyle(Color(hex: 0x989898)))
+                .font(.system(size: 13)).foregroundStyle(VS.fg)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .focused($searching)
+                .agentField("settings.search", "Search settings (in every page)", text: $search)
+            if !search.isEmpty {
+                ActionButton(icon: .close, help: "Clear", size: 18, iconSize: 12, agentID: "settings.search.clear") { search = "" }
+            }
+        }
+        .padding(.horizontal, 6).frame(height: 28)
+        .background(VS.input, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(searching ? VS.accent : VS.inputBorder, lineWidth: 1))
+    }
+
+    private func sectionRow(_ s: SettingsSection, narrow: Bool) -> some View {
+        let on = search.isEmpty && s == section
+        return Button { go(s) } label: {
             HStack(spacing: 8) {
-                Image(systemName: icon).foregroundStyle(Theme.blue)
-                Text(title).font(.headline)
+                Codicon(s.icon, size: 16, color: on ? Color.white : VS.fg)
+                if !narrow {
+                    Text(s.rawValue).font(.system(size: 13)).foregroundStyle(on ? Color.white : VS.fg)
+                    Spacer(minLength: 0)
+                }
             }
-            content()
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(VS.border, lineWidth: 1))
-    }
-    
-    private func pill(_ title: String, _ icon: String, destructive: Bool = false, agentID: String? = nil,
-                      action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: icon)
-                Text(title).lineLimit(1)
-            }
-            .font(.system(size: 13))
-            .padding(.horizontal, 10).padding(.vertical, 4)
-            .background(destructive ? Color.red.opacity(0.18) : Theme.blue, in: RoundedRectangle(cornerRadius: 2))
-            .foregroundStyle(destructive ? Color.red : Color.white)
+            .padding(.horizontal, 8)
+            .frame(height: 30)
+            .frame(maxWidth: .infinity)
+            .background(on ? VS.listActiveSel : Color.clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .fixedSize()
-        .agentControl(agentID ?? AgentUI.autoID(title)?.replacingOccurrences(of: "button.", with: "settings."), title,
-                      sensitive: destructive, action: action)
+        .help(s.rawValue)
+        .agentControl("settings.section:" + s.rawValue, "Settings › " + s.rawValue, role: "tab", selected: on) { go(s) }
     }
-    
-    // MARK: Appearance
-    
-    private var appearanceCard: some View {
-        card("Appearance", "paintpalette.fill") {
-            Text("Accent color").font(.subheadline).foregroundStyle(.secondary)
-            HStack(alignment: .top, spacing: 12) {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 12)], spacing: 12) {
-                ForEach(AccentPreset.all) { p in
-                    let sel = settings.accentHex == p.hex
-                    Button { settings.accentHex = p.hex } label: {
-                        Circle().fill(Color(hex: p.hex))
-                            .frame(width: 36, height: 36)
-                            .overlay(Circle().stroke(Color.white, lineWidth: sel ? 3 : 0))
-                            .overlay(Image(systemName: "checkmark")
-                                .font(.system(size: 14, weight: .bold))
-                                .foregroundStyle(Color.white)
-                                .opacity(sel ? 1 : 0))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(p.name)
-                    .agentControl("settings.accent:" + p.name, "Accent color " + p.name, role: "option", selected: sel) {
-                        settings.accentHex = p.hex
-                    }
+
+    private func go(_ s: SettingsSection) {
+        search = ""
+        searching = false
+        sectionName = s.rawValue
+    }
+
+    @ViewBuilder private var page: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                if words.isEmpty {
+                    Text(section.rawValue).font(.system(size: 20, weight: .semibold)).foregroundStyle(VS.tabActiveFg)
+                    ForEach(groups(section)) { g in groupView(g.title, g.items) }
+                } else {
+                    results
                 }
             }
-            // any other color: the color wheel at the end of the row
-            let custom = !AccentPreset.all.contains { $0.hex == settings.accentHex }
-            ColorPicker("Custom color", selection: Binding<Color>(
-                get: { Color(hex: settings.accentHex) },
-                set: { settings.accentHex = $0.hexValue }), supportsOpacity: false)
-                .labelsHidden()
-                .scaleEffect(1.3)
-                .frame(width: 44, height: 36)
-                .overlay(Circle().stroke(Color.white, lineWidth: custom ? 2 : 0).frame(width: 42, height: 42))
-                .accessibilityLabel("Custom color")
-                // the color wheel can't be turned by Claude: it types the hex code instead (type_text replace true)
-                .agentField("settings.accentHex", "Custom accent color: a hex code like #3794FF (type with replace true)",
-                            text: Binding(get: { Hex.string(settings.accentHex) },
-                                          set: { if let v = Hex.parse($0) { settings.accentHex = v } }))
+            .padding(20)
+            .frame(maxWidth: 820, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .id(words.isEmpty ? section.rawValue : "search")            // every page starts from its top
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder private var results: some View {
+        let found = matching()
+        if found.isEmpty {
+            Text("No settings found for “\(search)”.").font(.system(size: 13)).foregroundStyle(VS.descFg)
+        }
+        ForEach(found) { g in groupView(g.title, g.items) }
+    }
+
+    private func matching() -> [SettingGroup] {
+        let w = words
+        var out: [SettingGroup] = []
+        for s in SettingsSection.allCases {
+            for g in groups(s) {
+                let whole = SettingItem(id: "", title: s.rawValue + " " + g.title, content: { AnyView(EmptyView()) }).matches(w)
+                let items = whole ? g.items : g.items.filter { $0.matches(w) }
+                if !items.isEmpty { out.append(SettingGroup(title: s.rawValue + " › " + g.title, items: items)) }
             }
-            
-            Text("Color theme").font(.subheadline).foregroundStyle(.secondary).padding(.top, 4)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 14) {
-                    ForEach(AppBackground.builtIn) { b in bgTile(b) }
-                    ForEach(custom.workbench) { b in
-                        bgTile(b)
-                        .vsContextMenu(agent: "settings.theme:" + b.name) {
-                            [VSMenuItem.item("Edit") { themeEditor = .workbench(b) },
-                             VSMenuItem.item("Delete", destructive: true) { custom.deleteWorkbench(b.id) }]
+        }
+        return out
+    }
+
+    private func groupView(_ title: String, _ items: [SettingItem]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title.uppercased()).font(.system(size: 11, weight: .semibold)).foregroundStyle(VS.descFg)
+            VStack(spacing: 0) {
+                ForEach(items) { i in
+                    if i.id != items.first?.id { VS.border.frame(height: 1) }
+                    itemView(i).padding(.horizontal, 14).padding(.vertical, 11)
+                }
+            }
+            .background(VS.sideBar, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(VS.border, lineWidth: 1))
+        }
+    }
+
+    @ViewBuilder private func itemView(_ i: SettingItem) -> some View {
+        if i.wide {
+            VStack(alignment: .leading, spacing: 10) {
+                if !i.title.isEmpty { itemText(i) }
+                i.content()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            HStack(spacing: 14) {
+                itemText(i)
+                Spacer(minLength: 8)
+                i.content()
+            }
+        }
+    }
+
+    private func itemText(_ i: SettingItem) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(i.title).font(.system(size: 13)).foregroundStyle(VS.fg)
+            if !i.detail.isEmpty {
+                Text(i.detail).font(.system(size: 12)).foregroundStyle(VS.descFg)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func groups(_ s: SettingsSection) -> [SettingGroup] {
+        switch s {
+        case .appearance: return appearanceGroups
+        case .editor: return editorGroups
+        case .layout: return layoutGroups
+        case .ai: return aiGroups
+        case .languages: return languageGroups
+        case .browser: return browserGroups
+        case .storage: return storageGroups
+        case .about: return aboutGroups
+        }
+    }
+
+    // MARK: Pieces
+
+    private func toggle(_ id: String, _ title: String, _ detail: String, _ on: Binding<Bool>, keywords: String = "") -> SettingItem {
+        SettingItem(id: id, title: title, detail: detail, keywords: keywords) {
+            AnyView(
+                Toggle(title, isOn: on)
+                    .labelsHidden()
+                    .tint(VS.accent)
+                    .scaleEffect(0.85)
+                    .fixedSize()
+                    .agentToggle("settings." + id, title, isOn: on)
+            )
+        }
+    }
+
+    // MARK: The question (before deleting)
+
+    @ViewBuilder private var questionCard: some View {
+        if let q = question {
+            ZStack {
+                // agent: skip the same as Cancel
+                Color.black.opacity(0.45).contentShape(Rectangle()).onTapGesture { question = nil }
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 8) {
+                        Codicon(.warning, size: 18, color: Color(hex: 0xCCA700))
+                        Text(q.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(VS.tabActiveFg)
+                    }
+                    Text(q.message).font(.system(size: 13)).foregroundStyle(VS.fg)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 8) {
+                        Spacer(minLength: 0)
+                        SettingsButton(title: "Cancel", id: "settings.question.cancel", secondary: true) { question = nil }
+                        SettingsButton(title: q.button, id: "settings.question.confirm", label: q.button + ": " + q.title,
+                                       destructive: true, sensitive: true) {
+                            question = nil
+                            q.action()
                         }
                     }
-                    newThemeTile(width: 96, height: 62, agentID: "settings.newTheme") { themeEditor = .workbench(nil) }
                 }
-                .padding(.vertical, 2)
+                .padding(18)
+                .frame(width: 420)
+                .background(VS.widget, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(VS.widgetBorder, lineWidth: 1))
+                .shadow(color: Color.black.opacity(0.45), radius: 18, y: 6)
             }
+            .agentWindow("settings.question", q.title) { question = nil }
         }
     }
-    
-    // "Custom": opens the editor of a new theme (the last tile of the list)
-    private func newThemeTile(width: CGFloat?, height: CGFloat, agentID: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 6) {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.3), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
-                    .overlay(Image(systemName: "plus").font(.system(size: 20, weight: .medium)).foregroundStyle(.secondary))
-                    .frame(width: width, height: height)
-                    .frame(maxWidth: width == nil ? .infinity : nil)
-                Text("Custom…").font(.caption).foregroundStyle(.secondary)
+
+    // MARK: Appearance
+
+    private var appearanceGroups: [SettingGroup] {
+        [SettingGroup(title: "Accent color", items: [
+            SettingItem(id: "accent", title: "Accent color",
+                        detail: "Buttons, selections and highlights. In your own themes any part can follow it.",
+                        keywords: "colour wheel hex", wide: true) { AnyView(accentRow) }]),
+         SettingGroup(title: "Color theme", items: [
+            SettingItem(id: "theme", title: "Color theme",
+                        detail: "The colors of the whole window. Press and hold one of your themes to edit or delete it.",
+                        keywords: "dark background customize custom", wide: true) { AnyView(themeGrid) }]),
+         SettingGroup(title: "Syntax colors", items: [
+            SettingItem(id: "syntax", title: "Syntax colors",
+                        detail: "The colors of the code in the editor and in the visualizer. Press and hold one of yours to edit or delete it.",
+                        keywords: "theme highlight custom code", wide: true) { AnyView(syntaxGrid) }])]
+    }
+
+    private var accentRow: some View {
+        HStack(alignment: .top, spacing: 10) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 34), spacing: 10)], alignment: .leading, spacing: 10) {
+                ForEach(AccentPreset.all) { p in accentDot(p) }
             }
+            accentWheel
+        }
+    }
+
+    private func accentDot(_ p: AccentPreset) -> some View {
+        let sel = settings.accentHex == p.hex
+        return Button { settings.accentHex = p.hex } label: {
+            Circle().fill(Color(hex: p.hex))
+                .frame(width: 28, height: 28)
+                .overlay(Circle().stroke(Color.white, lineWidth: sel ? 2 : 0))
+                .overlay { if sel { Codicon(.check, size: 14, color: Color.white) } }
         }
         .buttonStyle(.plain)
-        .agentControl(agentID, "Custom… (new theme: opens the theme editor)", action: action)
+        .accessibilityLabel(p.name)
+        .agentControl("settings.accent:" + p.name, "Accent color " + p.name, role: "option", selected: sel) {
+            settings.accentHex = p.hex
+        }
     }
-    
+
+    // any other color: the color wheel at the end of the row
+    private var accentWheel: some View {
+        let other = !AccentPreset.all.contains { $0.hex == settings.accentHex }
+        return ColorPicker("Custom color", selection: Binding<Color>(
+            get: { Color(hex: settings.accentHex) },
+            set: { settings.accentHex = $0.hexValue }), supportsOpacity: false)
+            .labelsHidden()
+            .frame(width: 34, height: 28)
+            .overlay(Circle().stroke(Color.white, lineWidth: other ? 2 : 0).frame(width: 33, height: 33))
+            .accessibilityLabel("Custom color")
+            // the color wheel can't be turned by Claude: it types the hex code instead (type_text replace true)
+            .agentField("settings.accentHex", "Custom accent color: a hex code like #3794FF (type with replace true)",
+                        text: Binding(get: { Hex.string(settings.accentHex) },
+                                      set: { if let v = Hex.parse($0) { settings.accentHex = v } }))
+    }
+
+    private let tiles = [GridItem(.adaptive(minimum: 150), spacing: 12)]
+
+    private var themeGrid: some View {
+        LazyVGrid(columns: tiles, spacing: 12) {
+            ForEach(AppBackground.builtIn) { b in themeTile(b) }
+            ForEach(custom.workbench) { b in
+                themeTile(b.resolved(settings.accentHex))
+                    .vsContextMenu(agent: "settings.theme:" + b.name) {
+                        [VSMenuItem.item("Edit") { themeEditor = .workbench(b) },
+                         VSMenuItem.item("Delete", destructive: true) { custom.deleteWorkbench(b.id) }]
+                    }
+            }
+            newTile(agentID: "settings.newTheme") { themeEditor = .workbench(nil) }
+        }
+    }
+
+    private var syntaxGrid: some View {
+        LazyVGrid(columns: tiles, spacing: 12) {
+            ForEach(SyntaxTheme.builtIn) { t in syntaxTile(t) }
+            ForEach(custom.syntax) { t in
+                syntaxTile(t)
+                    .vsContextMenu(agent: "settings.syntax:" + t.name) {
+                        [VSMenuItem.item("Edit") { themeEditor = .syntax(t) },
+                         VSMenuItem.item("Delete", destructive: true) { custom.deleteSyntax(t.id) }]
+                    }
+            }
+            newTile(agentID: "settings.newSyntaxTheme") { themeEditor = .syntax(nil) }
+        }
+    }
+
+    // the frame of a preview and its name, the same for the themes and the syntax colors
+    private func tile<Preview: View>(_ name: String, selected: Bool, @ViewBuilder _ preview: () -> Preview) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        return VStack(spacing: 6) {
+            preview()
+                .frame(maxWidth: .infinity)
+                .frame(height: 84)
+                .clipShape(shape)
+                .overlay(shape.stroke(selected ? VS.accent : VS.widgetBorder, lineWidth: selected ? 2 : 1))
+            HStack(spacing: 4) {
+                if selected { Codicon(.check, size: 12, color: VS.accent) }
+                Text(name).font(.system(size: 12)).foregroundStyle(selected ? VS.tabActiveFg : VS.descFg).lineLimit(1)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
     // A tiny workbench: title bar, activity bar, side bar, editor and status bar in the theme's colors
-    private func bgTile(_ b: AppBackground) -> some View {
+    private func themeTile(_ b: AppBackground) -> some View {
         let sel = settings.backgroundID == b.id
         return Button { settings.backgroundID = b.id } label: {
-            VStack(spacing: 6) {
-                VStack(spacing: 0) {
-                    Color(hex: b.titleBar).frame(height: 8)
-                    HStack(spacing: 0) {
-                        Color(hex: b.activityBar).frame(width: 9)
-                        Color(hex: b.sideBar).frame(width: 22)
-                        Color(hex: b.editor)
-                    }
-                    Color(hex: b.statusBar).frame(height: 6)
-                }
-                .frame(width: 96, height: 62)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .stroke(sel ? Theme.blue : Color.white.opacity(0.15), lineWidth: sel ? 2 : 1))
-                Text(b.name).font(.caption).foregroundStyle(sel ? Color.white : Color.secondary)
-            }
+            tile(b.name, selected: sel) { miniWorkbench(b) }
         }
         .buttonStyle(.plain)
         .agentControl("settings.theme:" + b.name, "Color theme " + b.name, role: "option", selected: sel) {
             settings.backgroundID = b.id
         }
     }
-    
-    // MARK: Editor
-    
-    private var editorCard: some View {
-        card("Editor", "character.cursor.ibeam") {
-            HStack {
-                Text("Text size")
-                Spacer()
-                Text("\(Int(settings.editorFontSize)) pt")
-                    .font(.callout.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                Stepper("Text size", value: $settings.editorFontSize,
-                        in: SettingsStore.fontRange, step: 1)
-                .labelsHidden()
-                .fixedSize()
-                .agentControl("settings.fontSize.decrease", "Text size − (now \(Int(settings.editorFontSize)) pt)") {
-                    settings.editorFontSize = max(SettingsStore.fontRange.lowerBound, settings.editorFontSize - 1)
+
+    private func miniWorkbench(_ b: AppBackground) -> some View {
+        VStack(spacing: 0) {
+            Color(hex: b.titleBar).frame(height: 10)
+            Color(hex: b.border).frame(height: 1)
+            HStack(spacing: 0) {
+                Color(hex: b.activityBar).frame(width: 12)
+                VStack(alignment: .leading, spacing: 5) {
+                    miniLine(b.fg, 26)
+                    miniLine(b.descFg, 20)
+                    miniLine(b.descFg, 23)
+                    Spacer(minLength: 0)
                 }
-                .agentControl("settings.fontSize.increase", "Text size + (now \(Int(settings.editorFontSize)) pt)") {
-                    settings.editorFontSize = min(SettingsStore.fontRange.upperBound, settings.editorFontSize + 1)
-                }
-            }
-            Text("print(\"Hello, world!\")")
-                .font(.system(size: CGFloat(settings.editorFontSize), design: .monospaced))
-                .foregroundStyle(Color.white.opacity(0.9))
-                .lineLimit(1)
-                .minimumScaleFactor(0.5)
-                .padding(.horizontal, 12).padding(.vertical, 10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color(hex: Theme.bg.card), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            Text("Also with ⌘+ and ⌘− (⌘0 goes back to \(Int(SettingsStore.defaultFontSize)) pt). The terminal follows the editor.")
-                .font(.caption).foregroundStyle(.secondary)
-            
-            Toggle("Indent guides", isOn: $settings.indentGuides)
-                .agentToggle("settings.indentGuides", "Indent guides", isOn: $settings.indentGuides)
-                .padding(.top, 4)
-            Text("The vertical lines that show the indentation levels; the one of the block with the cursor is brighter.")
-                .font(.caption).foregroundStyle(.secondary)
-            
-            Toggle("Minimap", isOn: $settings.minimap)
-                .agentToggle("settings.minimap", "Minimap", isOn: $settings.minimap)
-            Text("The whole file in small on the right side of the editor: touch or drag it to jump.")
-                .font(.caption).foregroundStyle(.secondary)
-            Toggle("Sticky Scroll", isOn: $settings.stickyScroll)
-                .agentToggle("settings.stickyScroll", "Sticky Scroll", isOn: $settings.stickyScroll)
-            Text("While you scroll, the lines that open the blocks you're inside (def, class, for, if…) stay pinned at the top of the editor, so you always know where you are. Tap one to jump to it.")
-                .font(.caption).foregroundStyle(.secondary)
-            Toggle("Bracket pair colors", isOn: $settings.bracketColors)
-                .agentToggle("settings.bracketColors", "Bracket pair colors", isOn: $settings.bracketColors)
-            Text("( ) [ ] { } get a color for each nesting level; a bracket without its pair turns red.")
-                .font(.caption).foregroundStyle(.secondary)
-            Toggle("Problems at the end of the line", isOn: $settings.inlineProblems)
-                .agentToggle("settings.inlineProblems", "Problems at the end of the line", isOn: $settings.inlineProblems)
-            Text("Errors and warnings are written next to the code (“● 'c' is not defined”) and the line is colored red or yellow. When it's off, you find them in PROBLEMS and in the status bar.")
-                .font(.caption).foregroundStyle(.secondary)
-            
-            Toggle("Autocomplete", isOn: $settings.autocompleteEnabled)
-                .agentToggle("settings.autocompleteEnabled", "Autocomplete", isOn: $settings.autocompleteEnabled)
-                .padding(.top, 4)
-            Text("Suggests functions, list and string methods, keywords and the names in your file, with the description from the Cheat Sheet. Tab or Return accepts, ↑ ↓ choose, Esc closes.")
-                .font(.caption).foregroundStyle(.secondary)
-        }
-    }
-    
-    // MARK: Syntax colors
-    
-    private var syntaxCard: some View {
-        card("Syntax colors", "paintbrush.pointed.fill") {
-            Text("Colors of the code in the editor and in the visualizer.")
-                .font(.caption).foregroundStyle(.secondary)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 12)], spacing: 12) {
-                ForEach(SyntaxTheme.builtIn) { t in syntaxTile(t) }
-                ForEach(custom.syntax) { t in
-                    syntaxTile(t)
-                        .vsContextMenu(agent: "settings.syntax:" + t.name) {
-                        [VSMenuItem.item("Edit") { themeEditor = .syntax(t) },
-                         VSMenuItem.item("Delete", destructive: true) { custom.deleteSyntax(t.id) }]
+                .padding(6)
+                .frame(width: 40, alignment: .leading)
+                .background(Color(hex: b.sideBar))
+                Color(hex: b.border).frame(width: 1)
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 0) {
+                        Color(hex: b.tabActive).frame(width: 34)
+                        Color(hex: b.tabsBar)
                     }
+                    .frame(height: 10)
+                    VStack(alignment: .leading, spacing: 5) {
+                        miniLine(b.lineNumberActive, 44)
+                        miniLine(b.selection, 32)
+                        miniLine(b.lineNumber, 38)
+                    }
+                    .padding(6)
+                    Spacer(minLength: 0)
                 }
-                newThemeTile(width: nil, height: 92, agentID: "settings.newSyntaxTheme") { themeEditor = .syntax(nil) }
+                .background(Color(hex: b.editor))
             }
-            Text("Press and hold one of your themes to edit or delete it.")
-                .font(.caption).foregroundStyle(.secondary)
+            Color(hex: b.statusBar).frame(height: 7)
         }
     }
-    
+
+    private func miniLine(_ c: UInt32, _ w: CGFloat) -> some View {
+        RoundedRectangle(cornerRadius: 1).fill(Color(hex: c)).frame(width: w, height: 3)
+    }
+
     private func syntaxTile(_ t: SyntaxTheme) -> some View {
         let sel = settings.syntaxThemeID == t.id
-        // One line of the preview: pieces of text, each with its color
-        func line(_ parts: [(String, UInt32)]) -> Text {
-            // one AttributedString with a color per piece (Text + Text is deprecated in iOS 26)
-            var a = AttributedString()
-            for p in parts {
-                var piece = AttributedString(p.0)
-                piece.foregroundColor = Color(hex: p.1)
-                a.append(piece)
-            }
-            return Text(a)
-        }
-        let line1 = line([("def ", t.keyword), ("area", t.function), ("(r):", t.text)])
-        let line2 = line([("    ", t.text), ("return ", t.keyword), ("3.14", t.number), (" * r * r", t.text)])
-        let line3 = line([("print", t.builtin), ("(", t.text), ("\"Area\"", t.string), (", ", t.text),
-                          ("True", t.constant), (")", t.text)])
-        let line4 = line([("# done", t.comment)])
         return Button { settings.syntaxThemeID = t.id } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    line1
-                    line2
-                    line3
-                    line4
-                }
-                .font(.system(size: 12, design: .monospaced))
-                .lineLimit(1)
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color(hex: Theme.bg.card), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                HStack {
-                    Text(t.name).font(.callout.weight(.semibold))
-                        .foregroundStyle(sel ? Color.white : Color.secondary)
-                    Spacer()
-                    if sel {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.blue)
-                    }
-                }
+            tile(t.name, selected: sel) {
+                SyntaxPreview(theme: t, size: 11)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .background(VS.editor)
             }
-            .padding(8)
-            .background(Color.white.opacity(sel ? 0.1 : 0.03), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(sel ? Theme.blue : Color.white.opacity(0.1), lineWidth: sel ? 2 : 1))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(t.name)
@@ -400,227 +598,294 @@ struct SettingsOverlay: View {
             settings.syntaxThemeID = t.id
         }
     }
-    
-    // MARK: Behavior
-    
-    private var behaviorCard: some View {
-        card("Panels & behavior", "slider.horizontal.3") {
-            Toggle("Modern UI (rounded cards)", isOn: $settings.modernLayout)
-                .agentToggle("settings.modernLayout", "Modern UI (rounded cards)", isOn: $settings.modernLayout)
-            Text("Like VS Code 2026: side bar, editor and panel are separate cards with rounded corners and a small gap. Turn it off for the classic layout, where the parts touch each other.")
-                .font(.caption).foregroundStyle(.secondary)
-                .padding(.bottom, 4)
-            Toggle("Cheat Sheet", isOn: $settings.cheatEnabled)
-                .agentToggle("settings.cheatEnabled", "Cheat Sheet", isOn: $settings.cheatEnabled)
-            Text("Shows the Cheat Sheet button (⌥⌘C): a Python summary with strings, lists, dictionaries, files and more, searchable with ⌘F. It's also where the autocomplete descriptions come from.")
-                .font(.caption).foregroundStyle(.secondary)
-            Toggle("Hide terminal when writing code", isOn: $settings.hideTerminalWhileTyping)
-                .agentToggle("settings.hideTerminalWhileTyping", "Hide terminal when writing code", isOn: $settings.hideTerminalWhileTyping)
-                .padding(.top, 4)
-            Text("The terminal disappears while the keyboard is on the editor and comes back when you stop typing or press Run. It only comes back if it was open before.")
-                .font(.caption).foregroundStyle(.secondary)
-            Toggle("Step-by-step visualizer", isOn: $settings.vizEnabled)
-                .agentToggle("settings.vizEnabled", "Step-by-step visualizer", isOn: $settings.vizEnabled)
-                .padding(.top, 4)
-            Text("Adds a Visualize button (⌥⌘V): the program runs once and you can move through every step, seeing variables, lists, dictionaries and objects drawn with arrows, like Python Tutor. It records up to \(PythonRunner.vizLimit) steps; big programs take a while.")
-                .font(.caption).foregroundStyle(.secondary)
+
+    // "Custom": opens the editor of a new theme (the last tile of the list)
+    private func newTile(agentID: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(VS.descFg.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                    .overlay { Codicon(.add, size: 20, color: VS.descFg) }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 84)
+                Text("Custom…").font(.system(size: 12)).foregroundStyle(VS.descFg)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .agentControl(agentID, "Custom… (new theme: opens the theme editor)", action: action)
+    }
+
+    // MARK: Editor
+
+    private var editorGroups: [SettingGroup] {
+        [SettingGroup(title: "Text", items: [fontItem, previewItem]),
+         SettingGroup(title: "Code", items: [
+            toggle("autocompleteEnabled", "Autocomplete", "Suggests functions, list and string methods, keywords and the names in your file, with the description from the Cheat Sheet. Tab or Return accepts, ↑ ↓ choose, Esc closes.", $settings.autocompleteEnabled, keywords: "suggestions intellisense"),
+            toggle("inlineProblems", "Problems at the end of the line", "Errors and warnings are written next to the code and the line is colored red or yellow. When it's off, you find them in PROBLEMS and in the status bar.", $settings.inlineProblems, keywords: "errors warnings error lens"),
+            toggle("bracketColors", "Bracket pair colors", "( ) [ ] { } get a color for each nesting level; a bracket without its pair turns red.", $settings.bracketColors, keywords: "parentheses")]),
+         SettingGroup(title: "View", items: [
+            toggle("minimap", "Minimap", "The whole file in small on the right side of the editor: touch or drag it to jump.", $settings.minimap),
+            toggle("stickyScroll", "Sticky Scroll", "While you scroll, the lines that open the blocks you're inside (def, class, for, if…) stay pinned at the top. Tap one to jump to it.", $settings.stickyScroll),
+            toggle("indentGuides", "Indent guides", "The vertical lines that show the indentation levels; the one of the block with the cursor is brighter.", $settings.indentGuides, keywords: "indentation")]),
+         SettingGroup(title: "Tools", items: [
+            toggle("vizEnabled", "Step-by-step visualizer", "Adds a Visualize button (⌥⌘V): the program runs once and you can move through every step, seeing variables, lists, dictionaries and objects drawn with arrows. It records up to \(PythonRunner.vizLimit) steps; big programs take a while.", $settings.vizEnabled, keywords: "python tutor visualize"),
+            toggle("cheatEnabled", "Cheat Sheet", "Shows the Cheat Sheet button (⌥⌘C): a Python summary with strings, lists, dictionaries, files and more, searchable with ⌘F.", $settings.cheatEnabled, keywords: "help python")])]
+    }
+
+    private var fontItem: SettingItem {
+        let r = SettingsStore.fontRange
+        let size = settings.editorFontSize
+        return SettingItem(id: "fontSize", title: "Text size",
+                           detail: "Also with ⌘+ and ⌘− (⌘0 goes back to \(Int(SettingsStore.defaultFontSize)) pt). The terminal follows the editor.",
+                           keywords: "font zoom") {
+            AnyView(
+                HStack(spacing: 4) {
+                    ActionButton(icon: .remove, help: "Text size − (now \(Int(size)) pt)", enabled: size > r.lowerBound,
+                                 agentID: "settings.fontSize.decrease") { settings.changeFont(-1) }
+                    Text("\(Int(size)) pt").font(.system(size: 13).monospacedDigit()).foregroundStyle(VS.fg).frame(width: 44)
+                    ActionButton(icon: .add, help: "Text size + (now \(Int(size)) pt)", enabled: size < r.upperBound,
+                                 agentID: "settings.fontSize.increase") { settings.changeFont(1) }
+                }
+                .padding(.horizontal, 2).frame(height: 28)
+                .background(VS.input, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(VS.inputBorder, lineWidth: 1))
+            )
         }
     }
-    
+
+    private var previewItem: SettingItem {
+        SettingItem(id: "fontPreview", title: "", keywords: "", wide: true) {
+            AnyView(
+                SyntaxPreview(theme: SyntaxTheme.current, size: CGFloat(settings.editorFontSize))
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(VS.editor, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(VS.border, lineWidth: 1))
+            )
+        }
+    }
+
+    // MARK: Layout
+
+    private var layoutGroups: [SettingGroup] {
+        var out: [SettingGroup] = []
+        if !layout.isEmpty {
+            out.append(SettingGroup(title: "Parts of the window", items: layout.map(layoutItem)))
+        }
+        out.append(SettingGroup(title: "Style and panels", items: [
+            toggle("modernLayout", "Modern UI (rounded cards)", "Like VS Code 2026: side bar, editor and panel are separate cards with rounded corners and a small gap. Turn it off for the classic layout, where the parts touch each other.", $settings.modernLayout),
+            toggle("hideTerminalWhileTyping", "Hide terminal when writing code", "The terminal disappears while the keyboard is on the editor and comes back when you stop typing or press Run. It only comes back if it was open before.", $settings.hideTerminalWhileTyping, keywords: "panel")]))
+        return out
+    }
+
+    private func layoutItem(_ l: SettingsLayoutRow) -> SettingItem {
+        let on = Binding<Bool>(get: { l.on }, set: { _ in l.action() })
+        return SettingItem(id: "layout." + l.id, title: l.title, keywords: "customize layout show hide") {
+            AnyView(
+                HStack(spacing: 10) {
+                    if !l.keys.isEmpty { Text(l.keys).font(.system(size: 12)).foregroundStyle(VS.descFg) }
+                    Codicon(l.icon, size: 16, color: l.on ? VS.fg : VS.descFg)
+                    Toggle(l.title, isOn: on)
+                        .labelsHidden()
+                        .tint(VS.accent)
+                        .scaleEffect(0.85)
+                        .fixedSize()
+                        .agentToggle("settings.layout." + l.id, l.title, isOn: on)
+                }
+            )
+        }
+    }
+
     // MARK: AI
 
-    private var aiCard: some View {
-        card("AI", "cursorarrow.rays") {
-            Text("Pointer of the AI").font(.subheadline).foregroundStyle(.secondary)
-            AICursorPicker()
-        }
+    private var aiGroups: [SettingGroup] {
+        [SettingGroup(title: "AI app", items: [
+            SettingItem(id: "ai.app", title: "", keywords: "claude chatgpt gemini connector mcp bridge address cloudflare connect",
+                        wide: true) { AnyView(ConnectorView(inSettings: true)) }]),
+         SettingGroup(title: "At work", items: [
+            SettingItem(id: "ai.access", title: "What the AI can do", detail: "For the AI apps and for the chats in Agent mode. Only you can change it.",
+                        keywords: "access permission read only full", wide: true) { AnyView(AgentAccessPicker()) },
+            SettingItem(id: "ai.cursor", title: "Pointer of the AI", keywords: "cursor claude off default full", wide: true) {
+                AnyView(AICursorPicker()) }]),
+         SettingGroup(title: "Chats: API keys and models", items: ChatLibrary.agents.map { a in
+            SettingItem(id: "ai.key." + a.rawValue, title: "", keywords: a.name + " api key model chat", wide: true) {
+                AnyView(ChatKeyRow(agent: a)) }
+         })]
     }
 
-    // MARK: Browser
+    // MARK: Languages
 
-    private var browserCard: some View {
-        card("Browser", "globe") {
-            BrowserEnginePicker()
-        }
+    private var languageGroups: [SettingGroup] {
+        [SettingGroup(title: "Python", items: [
+            SettingItem(id: "python", title: "Versions", detail: "Each version is stored on the iPad, so you can use it offline.",
+                        keywords: "python pyodide interpreter download", wide: true) { AnyView(versionsList) }]),
+         SettingGroup(title: "Python libraries", items: [
+            SettingItem(id: "libraries", title: "Included libraries", keywords: "numpy pandas matplotlib package download", wide: true) {
+                AnyView(librariesList) },
+            SettingItem(id: "pypi", title: "Install from PyPI",
+                        detail: "Any pure-Python library from pypi.org (for example fastf1). It is downloaded together with its dependencies, saved on the iPad and works offline afterwards.",
+                        keywords: "pip package install", wide: true) { AnyView(pypiList) }]),
+         SettingGroup(title: "C / C++", items: [
+            SettingItem(id: "cpp", title: "", keywords: "c c++ cpp clang gcc compiler flags", wide: true) { AnyView(CppSettingsSection()) }])]
     }
 
-    // MARK: C / C++ (CRuntime.swift)
-
-    private var cppCard: some View {
-        card("C / C++", "chevron.left.forwardslash.chevron.right") {
-            CppSettingsSection()
-        }
+    private func smallText(_ t: String, color: Color? = nil) -> some View {
+        Text(t).font(.system(size: 12)).foregroundStyle(color ?? VS.descFg).fixedSize(horizontal: false, vertical: true)
     }
 
-    // MARK: Python versions
-    
-    private var pythonCard: some View {
-        card("Python", "terminal.fill") {
-            Text("Each version is stored on the iPad, so you can use it offline.")
-                .font(.caption).foregroundStyle(.secondary)
+    private var versionsList: some View {
+        VStack(alignment: .leading, spacing: 10) {
             ForEach(PythonStore.catalog) { v in versionRow(v) }
-            if let m = store.message {
-                Text(m).font(.caption).foregroundStyle(Color(red: 1.0, green: 0.42, blue: 0.42))
-            }
+            if let m = store.message { smallText(m, color: Color(hex: 0xF48771)) }
         }
     }
-    
+
     private func versionRow(_ v: PyVersion) -> some View {
         let installed = store.isInstalled(v)
-        let isActive = v.id == settings.pythonVersion
-        let busy = store.busy.contains("v:" + v.id)
         let size = installed ? PythonStore.fmt(store.bytes(in: store.dir(v))) : "Not downloaded"
-        return HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("\(v.title)  ·  Pyodide \(v.id)").font(.callout.weight(.semibold))
-                Text("\(size) · \(v.note)").font(.caption).foregroundStyle(.secondary)
-            }
+        return HStack(spacing: 8) {
+            Codicon(.python, size: 16, color: installed ? VS.fg : VS.descFg)
+            nameAndState("\(v.title)  ·  Pyodide \(v.id)", "\(size) · \(v.note)")
             Spacer(minLength: 6)
-            if busy {
-                ProgressView()
-            } else {
-                if !installed { pill("Download", "arrow.down.circle", agentID: "settings.python:\(v.id)/download") { store.downloadVersion(v) } }
-                if installed && !isActive {
-                    pill("Use", "checkmark.circle", agentID: "settings.python:\(v.id)/use") { settings.pythonVersion = v.id }
-                    pill("Delete", "trash", destructive: true, agentID: "settings.python:\(v.id)/delete") { deleteTarget = v }
-                }
-                if isActive {
-                    Text("In use").font(.caption.weight(.semibold)).foregroundStyle(Theme.lightBlue)
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(Theme.blue.opacity(0.18), in: Capsule())
-                }
-            }
+            versionButtons(v, installed: installed)
         }
     }
-    
-    // MARK: Libraries included with Python
-    
-    private var librariesCard: some View {
+
+    private func nameAndState(_ name: String, _ state: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(name).font(.system(size: 13)).foregroundStyle(VS.fg)
+            Text(state).font(.system(size: 12)).foregroundStyle(VS.descFg)
+        }
+    }
+
+    @ViewBuilder private func versionButtons(_ v: PyVersion, installed: Bool) -> some View {
+        if store.busy.contains("v:" + v.id) {
+            ProgressView().controlSize(.small)
+        } else if v.id == settings.pythonVersion {
+            Text("In use").font(.system(size: 12, weight: .semibold)).foregroundStyle(VS.accent)
+                .padding(.horizontal, 10).frame(height: 24)
+                .background(VS.accent.opacity(0.16), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            if !installed { downloadButton(v) }
+        } else if installed {
+            SettingsButton(title: "Use", id: "settings.python:\(v.id)/use", label: "Use " + v.title) { settings.pythonVersion = v.id }
+            SettingsButton(title: "Delete", id: "settings.python:\(v.id)/delete", label: "Delete " + v.title, secondary: true) {
+                question = SettingsQuestion(title: "Delete \(v.title) from the iPad?",
+                                            message: "Its libraries are deleted too. You can download it again later.",
+                                            button: "Delete") { store.deleteVersion(v) }
+            }
+        } else {
+            downloadButton(v)
+        }
+    }
+
+    private func downloadButton(_ v: PyVersion) -> some View {
+        SettingsButton(title: "Download", id: "settings.python:\(v.id)/download", label: "Download " + v.title) { store.downloadVersion(v) }
+    }
+
+    private func inputBox<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        HStack(spacing: 8) { content() }
+            .padding(.horizontal, 8).frame(height: 30)
+            .background(VS.input, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(VS.inputBorder, lineWidth: 1))
+    }
+
+    private var librariesList: some View {
         let v = store.active
         let pk = store.packages(for: v)
         let d = store.dir(v)
-        let names: [String] = {
-            if query.trimmingCharacters(in: .whitespaces).isEmpty {
-                return PythonStore.popular.filter { pk[$0] != nil }
-            }
-            let q = query.lowercased()
-            return pk.keys.filter { $0.lowercased().contains(q) }.sorted().prefix(40).map { $0 }
-        }()
-        return card("Libraries", "shippingbox.fill") {
+        return VStack(alignment: .leading, spacing: 10) {
             if pk.isEmpty {
-                Text("Download \(v.title) above first (internet needed once): its library list appears here.")
-                    .font(.caption).foregroundStyle(.secondary)
+                smallText("Download \(v.title) above first (internet needed once): its library list appears here.")
             } else {
-                Text("For \(v.title) · \(PythonStore.fmt(store.bytes(in: d, skipCore: true))) of libraries on this iPad")
-                    .font(.caption).foregroundStyle(.secondary)
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Search all libraries…", text: $query)
+                smallText("For \(v.title) · \(PythonStore.fmt(store.bytes(in: d, skipCore: true))) of libraries on this iPad")
+                inputBox {
+                    Codicon(.search, size: 14, color: VS.descFg)
+                    TextField("", text: $query, prompt: Text("Search all libraries…").foregroundStyle(Color(hex: 0x989898)))
+                        .font(.system(size: 13)).foregroundStyle(VS.fg)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .agentField("settings.librarySearch", "Search all libraries", text: $query)
                     if !query.isEmpty {
-                        Button { query = "" } label: {
-                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                        .agentControl("settings.librarySearch.clear", "Clear the library search") { query = "" }
+                        ActionButton(icon: .close, help: "Clear the library search", size: 18, iconSize: 12,
+                                     agentID: "settings.librarySearch.clear") { query = "" }
                     }
                 }
-                .padding(.horizontal, 12).padding(.vertical, 9)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                
-                if names.isEmpty {
-                    Text("No library found.").font(.callout).foregroundStyle(.secondary)
-                }
-                ForEach(names, id: \.self) { n in packageRow(n, pk, v, d) }
-                Text("A downloaded library works offline: just `import` it in your code. Plots from matplotlib (plt.show()) open in a window.")
-                    .font(.caption).foregroundStyle(.secondary)
+                let names = libraryNames(pk)
+                if names.isEmpty { smallText("No library found.") }
+                ForEach(names, id: \.self) { n in packageRow(n, pk, d) }
+                smallText("A downloaded library works offline: just import it in your code. Plots from matplotlib (plt.show()) open in a window.")
             }
         }
     }
-    
-    private func packageRow(_ name: String, _ pk: [String: PyPackage], _ v: PyVersion, _ d: URL) -> some View {
+
+    private func libraryNames(_ pk: [String: PyPackage]) -> [String] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        if q.isEmpty { return PythonStore.popular.filter { pk[$0] != nil } }
+        return Array(pk.keys.filter { $0.lowercased().contains(q) }.sorted().prefix(40))
+    }
+
+    private func packageRow(_ name: String, _ pk: [String: PyPackage], _ d: URL) -> some View {
         let p = pk[name]
         let done = store.isDownloaded(name, pk, d)
-        let busy = store.busy.contains("p:" + name)
-        let status = done
-        ? "Downloaded · \(PythonStore.fmt(store.closureBytes(name, pk, d)))"
-        : "Not downloaded · \(p?.version ?? "")"
+        let state = done ? "Downloaded · \(PythonStore.fmt(store.closureBytes(name, pk, d)))" : "Not downloaded · \(p?.version ?? "")"
         return HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(p?.name ?? name).font(.callout.weight(.semibold))
-                Text(status).font(.caption).foregroundStyle(.secondary)
-            }
+            nameAndState(p?.name ?? name, state)
             Spacer(minLength: 6)
-            if busy {
-                ProgressView()
+            if store.busy.contains("p:" + name) {
+                ProgressView().controlSize(.small)
             } else if done {
-                pill("Delete", "trash", destructive: true, agentID: "settings.library:\(name)/delete") { store.deletePackage(name) }
+                SettingsButton(title: "Delete", id: "settings.library:\(name)/delete", label: "Delete " + name,
+                               secondary: true, sensitive: true) { store.deletePackage(name) }
             } else {
-                pill("Download", "arrow.down.circle", agentID: "settings.library:\(name)/download") { store.downloadPackage(name) }
-            }
-        }
-    }
-    
-    // MARK: Install from PyPI
-    
-    private var pypiCard: some View {
-        let busy = store.pipBusy
-        return card("Install from PyPI", "square.and.arrow.down.fill") {
-            Text("Any pure-Python library from pypi.org (for example fastf1). It is downloaded together with its dependencies, saved on the iPad and works offline afterwards. Internet is needed only for the installation.")
-                .font(.caption).foregroundStyle(.secondary)
-            
-            HStack(spacing: 8) {
-                Image(systemName: "shippingbox").foregroundStyle(.secondary)
-                TextField("Library name, e.g. fastf1", text: $pipName)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.go)
-                    .onSubmit { installPip() }
-                    .agentField("settings.pipName", "Library name to install from PyPI", text: $pipName,
-                                submit: { installPip() })
-                pill("Install", "arrow.down.circle", agentID: "settings.pipInstall") { installPip() }
-                    .opacity(busy == nil ? 1 : 0.4)
-                    .disabled(busy != nil)
-            }
-            .padding(.horizontal, 12).padding(.vertical, 7)
-            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            
-            if let b = busy {
-                HStack(spacing: 10) {
-                    ProgressView()
-                    Text("Installing \(b)… it can take a few minutes, because it also downloads its dependencies.")
-                        .font(.caption).foregroundStyle(.secondary)
+                SettingsButton(title: "Download", id: "settings.library:\(name)/download", label: "Download " + name) {
+                    store.downloadPackage(name)
                 }
             }
-            if let m = store.pipMessage {
-                Text(m).font(.caption).foregroundStyle(Color(red: 1.0, green: 0.42, blue: 0.42))
-            }
-            
-            ForEach(store.pip) { e in pipRow(e) }
-            
-            Text("Libraries that need compiled code (C or Rust) can't be installed this way. Their dependencies that Python already includes, like numpy or pandas, are downloaded as well.")
-                .font(.caption).foregroundStyle(.secondary)
         }
     }
-    
+
+    private var pypiList: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                inputBox {
+                    Codicon(.package, size: 14, color: VS.descFg)
+                    TextField("", text: $pipName, prompt: Text("Library name, e.g. fastf1").foregroundStyle(Color(hex: 0x989898)))
+                        .font(.system(size: 13)).foregroundStyle(VS.fg)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.go)
+                        .onSubmit { installPip() }
+                        .agentField("settings.pipName", "Library name to install from PyPI", text: $pipName,
+                                    submit: { installPip() })
+                }
+                SettingsButton(title: "Install", id: "settings.pipInstall", enabled: store.pipBusy == nil) { installPip() }
+            }
+            if let b = store.pipBusy {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    smallText("Installing \(b)… it can take a few minutes, because it also downloads its dependencies.")
+                }
+            }
+            if let m = store.pipMessage { smallText(m, color: Color(hex: 0xF48771)) }
+            ForEach(store.pip) { e in pipRow(e) }
+            smallText("Libraries that need compiled code (C or Rust) can't be installed this way. Their dependencies that Python already includes, like numpy or pandas, are downloaded as well.")
+        }
+    }
+
     private func pipRow(_ e: PipEntry) -> some View {
         let version = e.version.isEmpty ? "" : "\(e.version) · "
         return HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(e.name).font(.callout.weight(.semibold))
-                Text("\(version)\(PythonStore.fmt(store.pipBytes(e))) · \(store.pipFileCount(e)) files")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
+            nameAndState(e.name, "\(version)\(PythonStore.fmt(store.pipBytes(e))) · \(store.pipFileCount(e)) files")
             Spacer(minLength: 6)
-            pill("Delete", "trash", destructive: true, agentID: "settings.pip:\(e.name)/delete") {
+            SettingsButton(title: "Delete", id: "settings.pip:\(e.name)/delete", label: "Delete " + e.name,
+                           secondary: true, sensitive: true) {
                 store.deletePip(e.name)
                 PythonRunner.current?.reload()
             }
         }
     }
-    
+
     private func installPip() {
         let n = pipName.trimmingCharacters(in: .whitespaces)
         guard !n.isEmpty else { return }
@@ -631,14 +896,158 @@ struct SettingsOverlay: View {
         }
         pipName = ""
     }
-    
+
+    // MARK: Browser
+
+    private var browserGroups: [SettingGroup] {
+        [SettingGroup(title: "Search", items: [
+            SettingItem(id: "browser.engine", title: "", keywords: "search engine google duckduckgo bing", wide: true) {
+                AnyView(BrowserEnginePicker()) }]),
+         SettingGroup(title: "Privacy", items: [
+            SettingItem(id: "browser.history", title: "History", detail: "The pages you visited, used for the suggestions of the address bar.",
+                        keywords: "clear privacy") {
+                AnyView(SettingsButton(title: "Clear History", id: "settings.browser.clearHistory", secondary: true) {
+                    question = SettingsQuestion(title: "Clear the history of the browser?", message: "Favorites stay. This can't be undone.",
+                                                button: "Clear") { BrowserStore.shared.clearHistory() }
+                }) },
+            SettingItem(id: "browser.data", title: "Cookies and website data", detail: "You will be signed out of the websites.",
+                        keywords: "clear privacy cache") {
+                AnyView(SettingsButton(title: "Clear Data", id: "settings.browser.clearData", secondary: true) { askToFree(.browser) }) }])]
+    }
+
+    // MARK: Storage (StorageView.swift)
+
+    private var storageGroups: [SettingGroup] {
+        [SettingGroup(title: "Space on this iPad", items: [
+            SettingItem(id: "storage.total", title: "", keywords: "space used size free", wide: true) { AnyView(StorageBar()) }]),
+         SettingGroup(title: "What takes room", items: StorageKind.allCases.map { k in
+            SettingItem(id: "storage." + k.rawValue, title: "", keywords: k.title + " " + k.detail + " storage space delete free", wide: true) {
+                AnyView(StorageRow(kind: k) { askToFree($0) }) }
+         })]
+    }
+
+    private func askToFree(_ k: StorageKind) {
+        question = SettingsQuestion(title: "\(k.button ?? "Clear"): \(k.title)?", message: k.warning, button: k.button ?? "Clear") {
+            StorageModel.shared.clear(k, deleteChats: onDeleteChats)
+        }
+    }
+
     // MARK: About
-    
-    // one button in the middle: the About window (app icon and information)
-    private var aboutSection: some View {
-        pill("About Idle Pro", "info.circle") { AboutPresenter.shared.shown = true }
-            .frame(maxWidth: .infinity)
-            .padding(.top, 10).padding(.bottom, 8)
+
+    private var aboutGroups: [SettingGroup] {
+        let app = SettingItem(id: "about", title: "Version \(AppInfo.version)",
+                              detail: AppInfo.build + "\nDeveloped by \(AppInfo.author)", keywords: "about build version credits") {
+            AnyView(SettingsButton(title: "About Idle Pro", id: "settings.about-idle-pro") { AboutPresenter.shared.shown = true })
+        }
+        var out = [SettingGroup(title: "Idle Pro", items: [app])]
+        if let open = onOpen {
+            let keys = SettingItem(id: "about.keys", title: "Keyboard Shortcuts",
+                                   detail: "See and change the shortcut of every command.", keywords: "keybindings") {
+                AnyView(SettingsButton(title: "Open", id: "settings.openKeybindings", label: "Open Keyboard Shortcuts",
+                                       secondary: true) { open(.keybindings) })
+            }
+            let json = SettingItem(id: "about.json", title: "settings.json", detail: "All the settings as text.", keywords: "json file") {
+                AnyView(SettingsButton(title: "Open", id: "settings.openJSON", label: "Open settings.json",
+                                       secondary: true) { open(.settingsJSON) })
+            }
+            out.append(SettingGroup(title: "More settings", items: [keys, json]))
+        }
+        return out
+    }
+}
+
+// A few lines of code in the colors of a theme
+struct SyntaxPreview: View {
+    let theme: SyntaxTheme
+    let size: CGFloat
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            line([("def ", theme.keyword), ("area", theme.function), ("(r):", theme.text)])
+            line([("  return ", theme.keyword), ("3.14", theme.number), (" * r * r", theme.text)])
+            line([("print", theme.builtin), ("(", theme.text), ("\"Area\"", theme.string), (", ", theme.text),
+                  ("True", theme.constant), (")", theme.text)])
+            line([("# done", theme.comment)])
+        }
+        .font(.system(size: size, design: .monospaced))
+        .lineLimit(1)
+    }
+
+    // one AttributedString with a color per piece
+    private func line(_ parts: [(String, UInt32)]) -> Text {
+        var a = AttributedString()
+        for p in parts {
+            var piece = AttributedString(p.0)
+            piece.foregroundColor = Color(hex: p.1)
+            a.append(piece)
+        }
+        return Text(a)
+    }
+}
+
+// Settings › AI: the key and the model of the chats with one AI (the same of the setup page of the chat)
+struct ChatKeyRow: View {
+    let agent: AIAgent
+    @ObservedObject private var library = ChatLibrary.shared
+    @State private var keyField = ""
+
+    private var ready: Bool { library.isReady(agent) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                AIAgentMark(agent: agent, size: 18)
+                Text(agent.name).font(.system(size: 13)).foregroundStyle(VS.fg)
+                Spacer(minLength: 8)
+                Text(status).font(.system(size: 12)).foregroundStyle(ready ? Color(hex: 0x89D185) : VS.descFg)
+                if ready && agent != .localAI { modelMenu }
+            }
+            if agent != .localAI { keyRow }
+            if let e = library.modelsError[agent] {
+                Text(e).font(.system(size: 11)).foregroundStyle(Color(hex: 0xF48771)).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var status: String {
+        if agent == .localAI { return library.state(agent) }
+        return ready ? "Key saved" : "No key"
+    }
+
+    private var modelMenu: some View {
+        VSMenuControl(id: "settings.model:" + agent.rawValue, label: "Model of the new chats with " + agent.name,
+                      value: library.modelName(library.defaultModel(agent), agent)) {
+            library.models(agent).map { m in
+                VSMenuItem.item(m.name, checked: library.defaultModel(agent) == m.id) { library.setDefaultModel(m.id, agent) }
+            }
+        } content: {
+            VSMenuValue(text: library.modelName(library.defaultModel(agent), agent))
+        }
+    }
+
+    private var keyRow: some View {
+        HStack(spacing: 8) {
+            // agent: skip the key is typed only by the user
+            SecureField("", text: $keyField, prompt: Text(ready ? "•••••••• (saved)" : agent.keyPrompt).foregroundStyle(Color(hex: 0x989898)))
+                .font(.system(size: 13, design: .monospaced)).foregroundStyle(VS.fg)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .onSubmit(save)
+                .padding(.horizontal, 8).frame(height: 28)
+                .background(VS.input, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(VS.inputBorder, lineWidth: 1))
+            SettingsButton(title: "Save Key", id: "settings.key:\(agent.rawValue)/save", label: "Save the key of " + agent.name,
+                           enabled: !keyField.trimmingCharacters(in: .whitespaces).isEmpty, action: save)
+            if ready {
+                SettingsButton(title: "Remove Key", id: "settings.key:\(agent.rawValue)/remove", label: "Remove the key of " + agent.name,
+                               secondary: true, sensitive: true) { library.setKey("", for: agent) }
+            }
+        }
+    }
+
+    private func save() {
+        guard !keyField.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        library.setKey(keyField, for: agent)
+        keyField = ""
     }
 }
 

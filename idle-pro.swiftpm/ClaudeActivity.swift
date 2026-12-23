@@ -212,6 +212,18 @@ final class ClaudeActivity: ObservableObject {
         case "wait_for": return "Waiting"
         case "type_text", "press_key": return "Typing"
         case "scroll": return "Scrolling"
+        case "get_state": return "Looking at Idle Pro"
+        case "search_files": return "Searching the files"
+        case "get_output": return "Reading the output"
+        case "get_settings", "update_settings": return "In the settings"
+        case "terminal_run", "terminals": return "In the terminal"
+        case "visualize": return "Visualizing step by step"
+        case "debug": return "Debugging"
+        case "tests": return "Testing"
+        case "git": return "In Source Control"
+        case "extensions": return "In the extensions"
+        case "layout": return "Changing the layout"
+        case "folder", "create_folder": return "In the folders"
         default: return "Working"
         }
     }

@@ -1169,6 +1169,12 @@ final class Workspace: ObservableObject {
         }
         set { if let d = try? JSONEncoder().encode(newValue) { UserDefaults.standard.set(d, forKey: Workspace.trashKey) } }
     }
+    // Settings › Storage: the deleted files go away for good
+    static func emptyTrash() {
+        let fm = FileManager.default
+        for u in (try? fm.contentsOfDirectory(at: trashRoot, includingPropertiesForKeys: nil)) ?? [] { try? fm.removeItem(at: u) }
+        UserDefaults.standard.removeObject(forKey: trashKey)
+    }
     var lastTrashed: Trashed? { trash.last(where: { $0.root == root.path }) }
     
     // moves it into the trash (false: it couldn't, and nothing was deleted)
@@ -1229,6 +1235,9 @@ final class Workspace: ObservableObject {
         remoteOps?(.deleteFolder(folder))
         let prefix = folder + "/"
         for n in names where n.hasPrefix(prefix) { forget(n) }
+        // the files that aren't text (PDFs, pictures…) are in their own list: they stayed in Explorer
+        for d in documents where d.hasPrefix(prefix) { forget(d) }
+        setDocuments(Set(documents.filter { !$0.hasPrefix(prefix) }))
         folders.removeAll { $0 == folder || $0.hasPrefix(prefix) }
         expanded = expanded.filter { $0 != folder && !$0.hasPrefix(prefix) }
     }
@@ -1300,11 +1309,15 @@ final class Workspace: ObservableObject {
         for f in names where f.hasPrefix(prefix) {
             remapFile(f, new + "/" + String(f.dropFirst(prefix.count)))
         }
+        for f in documents where f.hasPrefix(prefix) {
+            remapFile(f, new + "/" + String(f.dropFirst(prefix.count)))
+        }
         func mapped(_ d: String) -> String {
             if d == old { return new }
             if d.hasPrefix(prefix) { return new + "/" + String(d.dropFirst(prefix.count)) }
             return d
         }
+        setDocuments(Set(documents.map(mapped)))
         folders = Workspace.sorted(Set(folders.map(mapped)))
         expanded = Set(expanded.map(mapped))
     }

@@ -99,6 +99,8 @@ struct AppBackground: Identifiable, Codable {
     let accent: UInt32
     // Syntax colors that go with the theme (picked together with it; can be changed after)
     var syntax: String? = nil
+    // custom themes: the parts (ThemeRegion) that follow the accent color; their own color is kept for when they stop
+    var linked: [String]? = nil
     
     // Older names still used by some panels
     var card: UInt32 { editor }
@@ -294,11 +296,16 @@ final class SettingsStore: ObservableObject {
     
     // the accent of a new install: Indigo, between VS Code Blue and Purple (chosen by Tommaso on 15 Dec)
     static let defaultAccent: UInt32 = 0x5B6CFF
-    @Published var accentHex: UInt32 { didSet { UserDefaults.standard.set(Int(accentHex), forKey: "set.accent") } }
+    @Published var accentHex: UInt32 {
+        didSet {
+            UserDefaults.standard.set(Int(accentHex), forKey: "set.accent")
+            if background.linked?.isEmpty == false { reloadTheme() }       // some parts of the theme follow the accent
+        }
+    }
     @Published var backgroundID: String {
         didSet {
             UserDefaults.standard.set(backgroundID, forKey: "set.bg")
-            background = SettingsStore.theme(backgroundID)
+            background = SettingsStore.theme(backgroundID).resolved(accentHex)
             if let s = background.syntax, s != syntaxThemeID { syntaxThemeID = s }
         }
     }
@@ -344,10 +351,11 @@ final class SettingsStore: ObservableObject {
     private init() {
         let d = UserDefaults.standard
         aiCursor = AICursor(rawValue: d.string(forKey: "set.aiCursor") ?? "") ?? .normal
-        accentHex = UInt32(d.object(forKey: "set.accent") as? Int ?? Int(SettingsStore.defaultAccent))
+        let accent = UInt32(d.object(forKey: "set.accent") as? Int ?? Int(SettingsStore.defaultAccent))
+        accentHex = accent
         let bg = d.string(forKey: "set.bg") ?? "dark2026"
         backgroundID = bg
-        background = SettingsStore.theme(bg)
+        background = SettingsStore.theme(bg).resolved(accent)
         cheatEnabled = d.object(forKey: "set.cheat") as? Bool ?? true
         pdfEnabled = d.object(forKey: "set.pdf") as? Bool ?? true
         hideTerminalWhileTyping = d.object(forKey: "set.hideTerm") as? Bool ?? false
