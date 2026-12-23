@@ -36,6 +36,7 @@ enum SettingsJSON {
             ("terminal.hideWhileTyping", b(s.hideTerminalWhileTyping)),
             ("python.version", q(s.pythonVersion)),
             ("idle.visualize.enabled", b(s.vizEnabled)),
+            ("idle.ai.cursor", q(s.aiCursor.rawValue)),
             ("idle.cheatSheet.enabled", b(s.cheatEnabled))
         ]
         // what Run types on a remote computer, by extension or language (like the Code Runner extension)
@@ -94,6 +95,10 @@ enum SettingsJSON {
         bool("editor.guides.indentation") { s.indentGuides = $0 }
         bool("editor.quickSuggestions") { s.autocompleteEnabled = $0 }
         bool("terminal.hideWhileTyping") { s.hideTerminalWhileTyping = $0 }
+        if let v = obj["idle.ai.cursor"] {
+            if let c = (v as? String).flatMap({ AICursor(rawValue: $0) }) { s.aiCursor = c }
+            else { problems.append("idle.ai.cursor must be \"off\", \"default\" or \"full\"") }
+        }
         bool("idle.visualize.enabled") { s.vizEnabled = $0 }
         bool("idle.cheatSheet.enabled") { s.cheatEnabled = $0 }
         if let v = obj["code-runner.executorMap"] {
@@ -106,7 +111,7 @@ enum SettingsJSON {
                                   "idle.inlineProblems.enabled", "window.menuBarVisibility",
                                   "workbench.activityBar.visible", "workbench.statusBar.visible",
                                   "editor.guides.indentation", "editor.quickSuggestions", "terminal.hideWhileTyping",
-                                  "python.version", "idle.visualize.enabled", "idle.cheatSheet.enabled", "idle.pdfPanel.enabled"]
+                                  "python.version", "idle.ai.cursor", "idle.visualize.enabled", "idle.cheatSheet.enabled", "idle.pdfPanel.enabled"]
         let unknown = obj.keys.filter { !known.contains($0) }.sorted()
         if !unknown.isEmpty { problems.append("unknown setting \(unknown.joined(separator: ", "))") }
         return problems.isEmpty ? nil : "Saved, but: " + problems.joined(separator: "; ")

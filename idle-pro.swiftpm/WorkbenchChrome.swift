@@ -572,9 +572,10 @@ extension ContentView {
                 Text("\(lint.warningCount + extensions.diagnosticWarnings)")
             } action: { togglePanel(.problems) }
             if tests.chordPending {
-                StatusItem(fg: fg, help: "⌘; A run all · F current file · C at cursor · E failed · L last run (⌘ debug, ⇧⌘ coverage)",
-                           agentID: "status.chord", agentText: "(⌘;) was pressed. Waiting for second key of chord…", usable: false) {
-                    Text("(⌘;) was pressed. Waiting for second key of chord…")
+                StatusItem(fg: fg, help: tests.chordKey == "⌘K" ? "⌘K Z Zen Mode · ⌘K ⌘I Show Hover · ⌘K ⌘S Keyboard Shortcuts"
+                               : "⌘; A run all · F current file · C at cursor · E failed · L last run (⌘ debug, ⇧⌘ coverage)",
+                           agentID: "status.chord", agentText: "(\(tests.chordKey)) was pressed. Waiting for second key of chord…", usable: false) {
+                    Text("(\(tests.chordKey)) was pressed. Waiting for second key of chord…")
                 } action: {}
             }
             if py.running {

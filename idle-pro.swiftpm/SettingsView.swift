@@ -5,7 +5,7 @@ enum AppInfo {
     static let version = "2.0.0 Pro"
     // The version of GitHub: the IPA gets it from the build workflow (Info.plist "IdleBuild"); a Swift
     // Playgrounds zip shows the build it will become and the commit it starts from
-    static let playgroundsBuild = "build-98 · f3a63ae (non-store)"
+    static let playgroundsBuild = "build-99 · 93c3d97 (non-store)"
     static var build: String { (Bundle.main.object(forInfoDictionaryKey: "IdleBuild") as? String) ?? playgroundsBuild }
     // what the connected AI reads (get_state, the instructions of the connector and of the chats)
     static var forAI: String { "Idle Pro \(version), \(build)" }
@@ -88,6 +88,7 @@ struct SettingsOverlay: View {
                     editorCard
                     syntaxCard
                     behaviorCard
+                    aiCard
                     browserCard
                     pythonCard
                     cppCard
@@ -421,11 +422,20 @@ struct SettingsOverlay: View {
             Toggle("Step-by-step visualizer", isOn: $settings.vizEnabled)
                 .agentToggle("settings.vizEnabled", "Step-by-step visualizer", isOn: $settings.vizEnabled)
                 .padding(.top, 4)
-            Text("Adds a Visualize button (⌥⌘V): the program runs once and you can move through every step, seeing variables, lists, dictionaries and objects drawn with arrows, like Python Tutor. It's meant for small programs (up to 500 steps).")
+            Text("Adds a Visualize button (⌥⌘V): the program runs once and you can move through every step, seeing variables, lists, dictionaries and objects drawn with arrows, like Python Tutor. It records up to \(PythonRunner.vizLimit) steps; big programs take a while.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
     
+    // MARK: AI
+
+    private var aiCard: some View {
+        card("AI", "cursorarrow.rays") {
+            Text("Pointer of the AI").font(.subheadline).foregroundStyle(.secondary)
+            AICursorPicker()
+        }
+    }
+
     // MARK: Browser
 
     private var browserCard: some View {

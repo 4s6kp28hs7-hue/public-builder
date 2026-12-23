@@ -198,6 +198,7 @@ final class TestStore: ObservableObject {
     @Published var continuousRun: Bool = UserDefaults.standard.bool(forKey: "testing.continuousRun") {
         didSet { UserDefaults.standard.set(continuousRun, forKey: "testing.continuousRun") }
     }
+    @Published var chordKey = "⌘;"
     @Published var chordPending = false                // ⌘; was pressed: waiting for the second key
     private(set) var lastRequest: (ids: [String], kind: TestRunKind)?   // Rerun Last Run / Debug Last Run
     private var continuousWork: DispatchWorkItem?

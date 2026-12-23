@@ -186,7 +186,11 @@ final class AgentTools {
         var doing = ClaudeActivity.describe(name, AgentTools.cleanPath(input["path"] as? String ?? ""))
         if name == "tap_element", let e = input["element"] as? String { doing = "Tapping " + e }
         activity.begin(doing)
+        // the pointer shows where it works (Settings › AI, "Full"): the action itself doesn't change
+        await AgentShow.before(name, input, ws, editor)
+        if activity.halted { return AgentResult(text: AgentTools.stoppedText, isError: true) }
         let r = await perform(name, input)
+        if !r.isError { AgentShow.after(name, AgentTools.cleanPath(input["path"] as? String ?? ""), ws, editor) }
         activity.end()
         return r
     }

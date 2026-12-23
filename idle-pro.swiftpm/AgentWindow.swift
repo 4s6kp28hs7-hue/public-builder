@@ -257,9 +257,11 @@ extension ContentView {
             if !settings.vizEnabled { settings.vizEnabled = true }
             py.viz = nil
             visualizeTapped()
-            for _ in 0..<300 {
+            // up to 2 minutes, then the steps recorded so far; not started after 5 seconds: it won't
+            for i in 0..<1200 {
                 try? await Task.sleep(nanoseconds: 100_000_000)
-                if py.viz != nil && !py.vizLoading { break }
+                if !py.vizLoading && (py.viz != nil || i > 50) { break }
+                if i == 1150 { py.stopVisualizing() }
             }
             guard let t = py.viz else { return AgentTools.fail("The Visualizer didn't start (only Python files, with Python ready).") }
             var out = "Recorded \(t.steps.count) steps" + (t.truncated ? " (stopped at the limit)" : "") + "."

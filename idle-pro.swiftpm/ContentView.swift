@@ -318,6 +318,8 @@ struct ShellPromptRow: View {
     @State private var historyIndex: Int?
     @FocusState private var focused: Bool
     static var history: [String] = []
+    private static var inUse: Set<String> = []       // the prompts with the keyboard (split terminals)
+    static var typing: Bool { !inUse.isEmpty }       // ⌘K clears the terminal only then
     
     var body: some View {
         // agent: skip the tap only focuses the field; Claude uses terminal.input
@@ -342,6 +344,10 @@ struct ShellPromptRow: View {
         }
         .contentShape(Rectangle())
         .onTapGesture { focused = true }
+        .onChange(of: focused) { _, f in
+            if f { ShellPromptRow.inUse.insert(agentSuffix) } else { ShellPromptRow.inUse.remove(agentSuffix) }
+        }
+        .onDisappear { ShellPromptRow.inUse.remove(agentSuffix) }
         .onReceive(NotificationCenter.default.publisher(for: .terminalFocusPrompt)) { n in
             // a tap in another terminal (split) isn't for this one
             if let k = n.object as? String, let mine = focusKey, k != mine { return }
@@ -842,8 +848,9 @@ struct ContentView: View {
     
     @ViewBuilder private var vizOverlay: some View {
         if py.vizLoading && py.viz == nil {
-            VisualizerLoadingOverlay(fileName: ws.activeName ?? "") { py.stop() }
-                .agentWindow("visualizer", "Visualize (loading)") { py.stop() }
+            VisualizerLoadingOverlay(fileName: ws.activeName ?? "", steps: py.vizSteps, limit: PythonRunner.vizLimit,
+                                     onStop: { py.stopVisualizing() }, onClose: { py.cancelVisualizing() })
+                .agentWindow("visualizer", "Visualize (loading)") { py.cancelVisualizing() }
         } else if let t = py.viz {
             VisualizerOverlay(trace: t, fileName: py.vizFile ?? "") {
                 withAnimation(.easeOut(duration: 0.18)) { py.viz = nil }
@@ -1054,13 +1061,13 @@ struct ContentView: View {
         case .stepOut: py.debugCommand("out")
         case .stepBack: py.debugCommand("back")
         case .reverseContinue: py.debugCommand("rcontinue")
-        case .toggleExplorer: toggleSidebar()
-        case .toggleTerminal: togglePanel(.terminal)
+        case .toggleExplorer: if GlobalKeys.once("sideBar") { toggleSidebar() }
+        case .toggleTerminal: if GlobalKeys.once("panel") { togglePanel(.terminal) }
         case .toggleSymbols:
             withAnimation(.easeInOut(duration: 0.2)) { showSymbols.toggle() }
         case .togglePDF:
             // ⌥⌘B: the secondary side bar (Chat, Live Preview, local AI), like VS Code
-            toggleSecondarySideBar()
+            if GlobalKeys.once("secondary") { toggleSecondarySideBar() }
         case .cheatSheet: if settings.cheatEnabled { openSpecial(.cheatSheet) }
         case .browser: openBrowser()
         case .settings:

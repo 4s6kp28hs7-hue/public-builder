@@ -127,7 +127,7 @@ final class BridgeClient: ObservableObject {
     buttons without an id are a11y:<label>. Source Control: scm.message, scm.commitButton, scm.change:<path>/stage.
     When the terminal shows lines you typed, they are marked in orange with your name.
     drag moves a tab to another group (editor.tabs.N), a file into a folder, or resizes with a sash (sash.sideBar,
-    sash.panel, sash.secondarySideBar, sash.editorGroup.N between split editors, sash.editorGrid.columns / .rows: dx/dy). press_shortcut presses keys like ⇧⌘P, ⌘B, F5. Notebook cells: notebook.cellN
+    sash.panel, sash.secondarySideBar, sash.editorGroup.N between split editors, sash.editorGrid.columns / .rows: dx/dy). press_shortcut presses keys like ⇧⌘P, ⌘B, F5, and chords like ⌘K Z (Zen Mode). Notebook cells: notebook.cellN
     (type into it, submit runs it), notebook.cellN.run; the browser: browser.address, inspect.toggle (Chrome DevTools of the page, inspect.dock puts them on the right or at the bottom; browser_devtools sends DevTools Protocol commands); files that aren't text open as previews in their tab (PDFs: viewer.pdf.next / .previous and the pdf tool; images, audio/video, fonts, 3D, SQLite: sqlite.table:<name>, sqlite.query; archives: Extract All); editor.preview also previews Markdown, CSV and SVG (livePreview.fullScreen shows it over the whole window); long_press on explorer.empty, a file or a folder has Paste (files, images or text of the clipboard) and Copy; the chats inside Idle Pro (another AI, for the user): chat.list, chat.new, chat.agent:<ai>, chat.input, sideTab:chat / sideTab:preview; title.ai is the connector. When you ask before deleting or publishing and the user isn't in Idle Pro, they get a
     notification with Allow / Don't Allow.
     For a task of more than 3 steps call set_plan first (steps, one per line), then set_plan current N at each
@@ -408,6 +408,10 @@ struct ConnectorView: View {
             Text("WHAT \(panelAI.name.uppercased()) CAN DO").font(.system(size: 11, weight: .semibold)).foregroundStyle(VS.descFg)
             AgentAccessPicker()
         }
+        VStack(alignment: .leading, spacing: 6) {
+            Text("POINTER OF THE AI").font(.system(size: 11, weight: .semibold)).foregroundStyle(VS.descFg)
+            AICursorPicker()
+        }
         VStack(alignment: .leading, spacing: 8) {
             Text("ADDRESS OF THE CONNECTOR").font(.system(size: 11, weight: .semibold)).foregroundStyle(VS.descFg)
             addressRow
@@ -535,6 +539,10 @@ struct ConnectorView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("WHAT \(panelAI.name.uppercased()) CAN DO").font(.system(size: 11, weight: .semibold)).foregroundStyle(VS.descFg)
             AgentAccessPicker()
+        }
+        VStack(alignment: .leading, spacing: 6) {
+            Text("POINTER OF THE AI").font(.system(size: 11, weight: .semibold)).foregroundStyle(VS.descFg)
+            AICursorPicker()
         }
         activityList
         Button("New Secret Address…") { confirmReset = true }

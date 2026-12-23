@@ -145,6 +145,8 @@ struct AppMenus: Commands {
             Button("Go to Error") { AppCommand.goToError.send() }
                 .keyboardShortcut("e", modifiers: [.command, .option])
             Button("Clear Terminal") { AppCommand.clearTerminal.send() }
+            // ⌘K: the terminal in use is cleared, otherwise it waits for the second key (Z: Zen Mode), like VS Code
+            Button("⌘K, then Z (Zen Mode), ⌘I, ⌘S…") { ExtraCommand.layoutChord.send() }
                 .keyboardShortcut("k", modifiers: .command)
         }
         

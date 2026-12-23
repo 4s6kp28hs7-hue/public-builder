@@ -13,6 +13,8 @@ enum ExtraCommand {
     case newTerminal, splitTerminal, killTerminal, focusNextTerminal, focusPreviousTerminal, toggleChat
     // ⌘;: Step Into while the debugger is paused, otherwise the first key of a Testing chord (TestingMore.swift)
     case testChord
+    // ⌘K: clears the terminal in use, otherwise the first key of ⌘K Z (Zen Mode), ⌘K ⌘I, ⌘K ⌘S
+    case layoutChord
 
     func send() { NotificationCenter.default.post(name: .extraCommand, object: self) }
 }
@@ -596,6 +598,9 @@ struct PaletteHost: ViewModifier {
         out.append(PaletteItem(id: "chat.new", title: "Chat: New Chat", shortcut: nil) { v.chat.newChat(); v.openChat() })
         out.append(PaletteItem(id: "chat.list", title: "Chat: Show All Chats", shortcut: nil) { v.chat.screen = .list; v.openChat() })
         out.append(PaletteItem(id: "ai.connector", title: "AI: Connect the Claude, Gemini or ChatGPT App…", shortcut: nil) { v.showAIMenu = true })
+        for c in AICursor.allCases {
+            out.append(PaletteItem(id: "ai.cursor." + c.rawValue, title: "AI: Pointer · " + c.title, shortcut: nil) { SettingsStore.shared.aiCursor = c })
+        }
         out.append(PaletteItem(id: "win.new", title: "New Window", shortcut: "⇧⌘N") { v.newWindow() })
         out.append(PaletteItem(id: "win.close", title: "Close Window", shortcut: "⇧⌘W") { v.closeWindow() })
         out.append(PaletteItem(id: "win.switch", title: "Window: Switch Window…", shortcut: "⌃W") {
@@ -603,7 +608,7 @@ struct PaletteHost: ViewModifier {
         })
         out.append(PaletteItem(id: "acct", title: "Accounts: Manage Profiles…", shortcut: nil) { v.openAccount() })
         // Keyboard Shortcuts, settings.json, folding, column selection
-        out.append(PaletteItem(id: "kb", title: "Preferences: Open Keyboard Shortcuts", shortcut: nil) { v.openSpecial(.keybindings) })
+        out.append(PaletteItem(id: "kb", title: "Preferences: Open Keyboard Shortcuts", shortcut: "⌘K ⌘S") { v.openSpecial(.keybindings) })
         out.append(PaletteItem(id: "kbjson", title: "Preferences: Open Keyboard Shortcuts (JSON)", shortcut: nil) { v.openSpecial(.keybindingsJSON) })
         out.append(PaletteItem(id: "setjson", title: "Preferences: Open User Settings (JSON)", shortcut: nil) { v.openSpecial(.settingsJSON) })
         let ed = v.editor
@@ -660,7 +665,7 @@ struct PaletteHost: ViewModifier {
         out.append(PaletteItem(id: "sticky", title: "View: Toggle Sticky Scroll", shortcut: nil) { st.stickyScroll.toggle() })
         out.append(PaletteItem(id: "brackets", title: "View: Toggle Bracket Pair Colorization", shortcut: nil) { st.bracketColors.toggle() })
         out.append(PaletteItem(id: "inlineProblems", title: "View: Toggle Problems at the End of the Line", shortcut: nil) { st.inlineProblems.toggle() })
-        out.append(PaletteItem(id: "zen", title: "View: Toggle Zen Mode", shortcut: nil) { v.toggleZen() })
+        out.append(PaletteItem(id: "zen", title: "View: Toggle Zen Mode", shortcut: "⌘K Z") { v.toggleZen() })
         out.append(PaletteItem(id: "history", title: "Local History: Find Entry to Restore…", shortcut: nil) { v.showLocalHistory() })
         // Live Preview (as the extension of VS Code)
         out.append(PaletteItem(id: "lpshow", title: "Live Preview: Show Preview", shortcut: nil) { v.showLivePreview() })
@@ -904,6 +909,9 @@ struct PaletteHost: ViewModifier {
         case .testChord:
             palette = nil
             view.beginTestChord()
+        case .layoutChord:
+            palette = nil
+            view.beginLayoutChord()
         }
     }
     

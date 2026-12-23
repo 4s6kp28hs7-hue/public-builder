@@ -670,6 +670,10 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
     private var vizParsing = false
     @Published var vizFile: String?
     private var vizCode = ""
+    @Published private(set) var vizSteps = 0      // recorded so far (the bar of the window)
+    static let vizLimit = 5000                    // the same number is in runViz (the page of Python)
+    private var vizBuilder = VizBuilder()
+    private let vizQueue = DispatchQueue(label: "idle.viz", qos: .userInitiated)
     // Interactive mode (python3 at the prompt): >>> or ... while a block is open
     @Published var replActive = false
     @Published var replMore = false
@@ -1286,7 +1290,7 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
         return json.dumps(out)
     
     # --- Step-by-step visualizer: records every step (frames, objects, output) like Python Tutor
-    import inspect
+    import inspect, time
     
     class _VizStop(BaseException):
         pass
@@ -1310,10 +1314,22 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
     def _short(r, n=60):
         return r if len(r) <= n else r[:n - 3] + "..."
     
+    # The steps go to the app while the program runs, in pieces: Python keeps only what is needed to say what
+    # changed. An object or a frame that is the same as in the step before isn't sent again (5000 steps of a
+    # program with a few lists would be hundreds of MB).
     class _Viz:
-        def __init__(self, limit):
+        def __init__(self, limit, send, room=80000000):
             self.limit = limit
-            self.steps = []
+            self.send = send
+            self.room = room            # characters sent at most
+            self.n = 0
+            self.buf = []
+            self.size = 0
+            self.when = time.time()
+            self.last = {}              # object id -> its JSON, as sent the last time
+            self.keys = None
+            self.lastframes = []
+            self.outsent = 0
             self.ids = {}
             self.keep = []
             self.out = []
@@ -1377,8 +1393,51 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
                 r = "?"
             return {"t": "other", "name": type(v).__name__, "repr": _short(r, 80)}
     
+        def flush(self):
+            out = "".join(self.out[self.outsent:])
+            self.outsent = len(self.out)
+            if self.buf or out:
+                self.send('{"n":' + str(self.n) + ',"out":' + json.dumps(out) + ',"steps":[' + ",".join(self.buf) + "]}")
+            self.buf = []
+            self.size = 0
+            self.when = time.time()
+    
+        def add(self, line, event, frames, heap, exc):
+            parts = []
+            for i, f in enumerate(frames):
+                s = json.dumps(f, default=str)
+                if i < len(self.lastframes) and self.lastframes[i] == s:
+                    parts.append("0")
+                else:
+                    parts.append(s)
+                frames[i] = s
+            self.lastframes = frames
+            changed = []
+            for k, o in heap.items():
+                s = json.dumps(o, default=str)
+                if self.last.get(k) != s:
+                    self.last[k] = s
+                    changed.append('"' + k + '":' + s)
+            row = '{"line":' + str(line) + ',"event":"' + event + '","out":' + str(self.outlen)
+            row += ',"frames":[' + ",".join(parts) + "]"
+            if changed:
+                row += ',"heap":{' + ",".join(changed) + "}"
+            keys = list(heap)
+            if keys != self.keys:
+                self.keys = keys
+                row += ',"keys":[' + ",".join(keys) + "]"
+            if exc is not None:
+                row += ',"exc":' + json.dumps(exc)
+            row += "}"
+            self.n += 1
+            self.buf.append(row)
+            self.size += len(row)
+            self.room -= len(row)
+            if self.size > 400000 or time.time() - self.when > 0.2:
+                self.flush()
+    
         def record(self, frame, event, arg):
-            if len(self.steps) >= self.limit:
+            if self.n >= self.limit or self.room <= 0:
                 self.truncated = True
                 raise _VizStop()
             chain = []
@@ -1402,10 +1461,10 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
                 if fr is frame and event == "return" and not at_module:
                     entry["ret"] = self.val(arg, heap, 0)
                 frames.append(entry)
-            step = {"line": frame.f_lineno, "event": event, "frames": frames, "heap": heap, "out": self.outlen}
+            exc = None
             if event == "exception":
-                step["exc"] = arg[0].__name__ + ": " + str(arg[1])
-            self.steps.append(step)
+                exc = arg[0].__name__ + ": " + str(arg[1])
+            self.add(frame.f_lineno, event, frames, heap, exc)
     
         def trace(self, frame, event, arg):
             if frame.f_code.co_filename != "<viz>":
@@ -1416,13 +1475,13 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
                 self.record(frame, event, arg)
             return self.trace
     
-    def _run_viz(code, limit):
-        v = _Viz(limit)
+    def _run_viz(code, limit, send=None):
+        v = _Viz(limit, send or (lambda s: js.post("vizpart", s)))
         try:
             c = compile(code, "<viz>", "exec")
         except SyntaxError as e:
             line = e.lineno or 0
-            return json.dumps({"steps": [], "output": "", "error": "SyntaxError: " + str(e.msg) + " (line " + str(line) + ")", "errline": line, "truncated": False})
+            return json.dumps({"error": "SyntaxError: " + str(e.msg) + " (line " + str(line) + ")", "errline": line, "truncated": False})
         g = {"__name__": "__main__"}
         real = sys.stdout
         sys.stdout = _VizTee(v, real)
@@ -1437,7 +1496,8 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
         finally:
             sys.settrace(None)
             sys.stdout = real
-        return json.dumps({"steps": v.steps, "output": "".join(v.out), "error": err, "errline": 0, "truncated": v.truncated}, default=str)
+        v.flush()
+        return json.dumps({"error": err, "errline": 0, "truncated": v.truncated}, default=str)
 
     # --- Notebooks (.ipynb): every notebook keeps its variables from one cell to the next (its "kernel")
     _NB = {}
@@ -2274,7 +2334,7 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
         await syncFiles(files, dir);
         await pyodide.loadPackagesFromImports(code);
         pyodide.globals.set("_viz_code", code);
-        const r = await pyodide.runPythonAsync("_run_viz(_viz_code, 500)");
+        const r = await pyodide.runPythonAsync("_run_viz(_viz_code, 5000)");
         post('viz', String(r));
       } catch (e) { report(e); }
       post('done', '');
@@ -2618,6 +2678,8 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
         running = true
         runStarted = Date()
         vizParsing = false
+        vizBuilder = VizBuilder()
+        vizSteps = 0
         vizLoading = true
         log("Visualize \(name): recording the steps…", .info, output: true)
         webView.evaluateJavaScript("(function(a){ runViz(a[0], a[1], a[2]); })(\(json))", completionHandler: nil)
@@ -2763,7 +2825,7 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
             return
         }
         guard running else { return }
-        vizLoading = false
+        if !vizParsing { vizLoading = false }
         // like Ctrl+C in a real terminal
         log("^C", .out)
         restartWebView("Execution stopped: Python restarted")
@@ -2793,6 +2855,8 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
         old.stopLoading()
         ready = false
         running = false
+        // Python went away in the middle of a recording (memory): the steps that arrived are shown
+        if vizLoading { finishRecording(nil) }
         if installing {
             installing = false
             scheme.captureWheels = false
@@ -3004,19 +3068,16 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
             if pipFromTerminal { log("ERROR: " + shortError(text), .err) }
             pipFromTerminal = false
         case "viz":
-            // reading the steps (a few MB of JSON) and coloring the code happen in the background:
-            // the window is already open with its "Recording…" state and the interface doesn't freeze
-            vizParsing = true
-            let code = vizCode
-            let file = runName
-            DispatchQueue.global(qos: .userInitiated).async {
-                let result = VizTrace.parse(text).map { parsed -> VizTrace in
-                    var t = parsed
-                    t.lines = code.components(separatedBy: "\n")
-                    t.colored = VizColoring.lines(t.lines)
-                    return t
+            finishRecording(text)
+        case "vizpart":
+            // the steps arrive while the program runs: read away from the interface, in order
+            let b = vizBuilder
+            vizQueue.async { [weak self] in
+                let n = b.add(text)
+                DispatchQueue.main.async {
+                    guard let self = self, self.vizBuilder === b, self.vizLoading else { return }
+                    self.vizSteps = n
                 }
-                DispatchQueue.main.async { [weak self] in self?.finishViz(result, file: file) }
             }
         case "files":
             // files written by the program are saved in the folder (and appear in the Explorer)
@@ -3049,6 +3110,37 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
         }
     }
     
+    // The recording is over (text: how it ended), or it was stopped (nil: the steps recorded so far are shown)
+    private func finishRecording(_ text: String?) {
+        guard vizLoading, !vizParsing else { return }
+        vizParsing = true
+        let b = vizBuilder
+        let code = vizCode
+        let file = runName
+        vizQueue.async {
+            let t = b.trace(code: code, end: text)
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, self.vizBuilder === b else { return }
+                self.finishViz(t, file: file)
+            }
+        }
+    }
+
+    // Stop in the window of the recording: Python stops, and the steps already there are shown
+    func stopVisualizing() {
+        guard vizLoading else { return }
+        finishRecording(nil)
+        stop()
+    }
+
+    // the window closed while recording: nothing is shown
+    func cancelVisualizing() {
+        vizBuilder = VizBuilder()
+        vizParsing = false
+        vizLoading = false
+        stop()
+    }
+
     private func finishViz(_ trace: VizTrace?, file: String?) {
         vizParsing = false
         vizLoading = false
@@ -3065,7 +3157,7 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
             }
         }
         log("Visualize: \(t.steps.count) steps recorded", .info, output: true)
-        if t.truncated { log("The visualizer recorded only the first 500 steps.", .info, output: true) }
+        if t.truncated { log("The visualizer recorded only the first \(t.steps.count) steps.", .info, output: true) }
         if !t.steps.isEmpty {
             vizFile = file
             viz = t

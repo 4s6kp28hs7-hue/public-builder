@@ -65,7 +65,7 @@ extension AgentTools {
              description: "Live Preview of web pages in the side bar: open (path of an .html file), reload, close. Its console goes to OUTPUT (get_output).",
              schema: schema(["action": choice(["open", "reload", "close"]), "path": str()], ["action"])),
         Spec(name: "visualize",
-             description: "The step-by-step Visualizer (like Python Tutor): run (path: records the run of a small program, up to 500 steps) then step (index from 0: the line, the variables of each frame and the objects) — the user sees it drawn.",
+             description: "The step-by-step Visualizer (like Python Tutor): run (path: records the run of a program, up to 5000 steps; big ones take a while, at most 2 minutes here) then step (index from 0: the line, the variables of each frame and the objects) — the user sees it drawn.",
              schema: schema(["action": choice(["run", "step", "close"]), "path": str(), "index": int()], ["action"])),
         Spec(name: "pdf",
              description: "PDFs of the folder, each in its own tab like any file: open (path: a .pdf of the folder; to read it next to the code, layout split or drag its tab), page (path, page from 1: turns to that page), info (path: the page shown and how many there are). The text of a PDF: read it with Python (open(path, \"rb\")) or an extension (idle.workspace.readBinary).",

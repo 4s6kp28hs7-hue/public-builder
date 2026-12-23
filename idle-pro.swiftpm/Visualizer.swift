@@ -48,6 +48,14 @@ struct VizFrame {
     let name: String
     let vars: [(String, VizValue)]
     let ret: VizValue?
+
+    static func parse(_ f: [String: Any]) -> VizFrame {
+        let vars: [(String, VizValue)] = (f["vars"] as? [[Any]] ?? []).compactMap { p in
+            guard p.count == 2, let k = p[0] as? String else { return nil }
+            return (k, VizValue.parse(p[1]))
+        }
+        return VizFrame(name: f["name"] as? String ?? "", vars: vars, ret: f["ret"].map { VizValue.parse($0) })
+    }
 }
 
 struct VizStep {
@@ -57,23 +65,6 @@ struct VizStep {
     let heap: [Int: VizObject]
     let out: Int                   // how much of the output had been printed
     let exc: String?
-    
-    static func parse(_ o: [String: Any]) -> VizStep {
-        let frames: [VizFrame] = (o["frames"] as? [[String: Any]] ?? []).map { f in
-            let vars: [(String, VizValue)] = (f["vars"] as? [[Any]] ?? []).compactMap { p in
-                guard p.count == 2, let k = p[0] as? String else { return nil }
-                return (k, VizValue.parse(p[1]))
-            }
-            return VizFrame(name: f["name"] as? String ?? "", vars: vars,
-                            ret: f["ret"] != nil ? VizValue.parse(f["ret"]) : nil)
-        }
-        var heap: [Int: VizObject] = [:]
-        for (k, v) in o["heap"] as? [String: Any] ?? [:] {
-            if let i = Int(k), let d = v as? [String: Any] { heap[i] = VizObject.parse(d) }
-        }
-        return VizStep(line: o["line"] as? Int ?? 0, event: o["event"] as? String ?? "line",
-                       frames: frames, heap: heap, out: o["out"] as? Int ?? 0, exc: o["exc"] as? String)
-    }
     
     // Objects in the order they are first reached from the frames (like Python Tutor)
     var objectOrder: [Int] {
@@ -108,15 +99,71 @@ struct VizTrace {
     var lines: [String] = []
     var colored: [AttributedString] = []        // the code already colored (done in the background)
     
-    static func parse(_ text: String) -> VizTrace? {
+}
+
+// Puts the steps together from the pieces that Python sends while it records (class _Viz in PythonRuntime.swift):
+// a frame that is 0 is the same as in the step before, "heap" has only the objects that changed, "keys" comes only
+// when the objects in sight change. The parts that don't change are shared between the steps (little memory).
+// Used only on its queue (PythonRunner.vizQueue).
+final class VizBuilder: @unchecked Sendable {
+    private var steps: [VizStep] = []
+    private var output = ""
+    private var objects: [Int: VizObject] = [:]
+    private var keys: [Int] = []
+    private var heap: [Int: VizObject] = [:]
+    private var frames: [VizFrame] = []
+
+    // a piece; the number of the steps so far
+    func add(_ text: String) -> Int {
         guard let d = text.data(using: .utf8),
-              let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return nil }
-        let steps = (o["steps"] as? [[String: Any]] ?? []).map { VizStep.parse($0) }
-        let error = o["error"] as? String
-        var line = o["errline"] as? Int ?? 0
+              let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return steps.count }
+        output += o["out"] as? String ?? ""
+        for s in o["steps"] as? [[String: Any]] ?? [] { add(step: s) }
+        return steps.count
+    }
+
+    private func add(step o: [String: Any]) {
+        var now: [VizFrame] = []
+        for (i, f) in (o["frames"] as? [Any] ?? []).enumerated() {
+            if let d = f as? [String: Any] {
+                now.append(VizFrame.parse(d))
+            } else if frames.indices.contains(i) {
+                now.append(frames[i])
+            }
+        }
+        frames = now
+        let changed = o["heap"] as? [String: Any]
+        for (k, v) in changed ?? [:] {
+            if let i = Int(k), let d = v as? [String: Any] { objects[i] = VizObject.parse(d) }
+        }
+        let list = o["keys"] as? [Int]
+        if let l = list { keys = l }
+        if changed != nil || list != nil {
+            var h: [Int: VizObject] = [:]
+            h.reserveCapacity(keys.count)
+            for k in keys { h[k] = objects[k] }
+            heap = h
+        }
+        steps.append(VizStep(line: o["line"] as? Int ?? 0, event: o["event"] as? String ?? "line",
+                             frames: now, heap: heap, out: o["out"] as? Int ?? 0, exc: o["exc"] as? String))
+    }
+
+    // the whole recording; end: what Python said at the end (nil: stopped before)
+    func trace(code: String, end: String?) -> VizTrace? {
+        var error: String?
+        var line = 0
+        var cut = end == nil
+        if let t = end {
+            guard let d = t.data(using: .utf8),
+                  let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return nil }
+            error = o["error"] as? String
+            line = o["errline"] as? Int ?? 0
+            cut = o["truncated"] as? Bool ?? false
+        }
         if error != nil && line == 0, let last = steps.last { line = last.line }
-        return VizTrace(steps: steps, output: o["output"] as? String ?? "", error: error,
-                        errorLine: line, truncated: o["truncated"] as? Bool ?? false)
+        let lines = code.components(separatedBy: "\n")
+        return VizTrace(steps: steps, output: output, error: error, errorLine: line, truncated: cut,
+                        lines: lines, colored: VizColoring.lines(lines))
     }
 }
 
@@ -167,7 +214,10 @@ enum VizColoring {
 
 struct VisualizerLoadingOverlay: View {
     let fileName: String
-    let onStop: () -> Void
+    let steps: Int                   // recorded so far
+    let limit: Int
+    let onStop: () -> Void           // stops and shows the steps recorded
+    let onClose: () -> Void
     
     var body: some View {
         GeometryReader { geo in
@@ -184,7 +234,7 @@ struct VisualizerLoadingOverlay: View {
                             .foregroundStyle(VS.tabActiveFg)
                             .lineLimit(1)
                         Spacer(minLength: 8)
-                        ActionButton(icon: .close, help: "Stop (Esc)", action: onStop)
+                        ActionButton(icon: .close, help: "Cancel (Esc)", agentID: "visualizer.cancel", action: onClose)
                     }
                     .padding(.leading, 12).padding(.trailing, 8)
                     .frame(height: VS.tabHeight)
@@ -192,12 +242,19 @@ struct VisualizerLoadingOverlay: View {
                     VS.border.frame(height: 1)
                     VStack(spacing: 12) {
                         ProgressView().controlSize(.large).tint(VS.fg)
-                        Text("Recording the steps…")
-                            .font(.system(size: 13))
+                        Text(steps == 0 ? "Recording the steps…" : "Recording the steps… \(steps)")
+                            .font(.system(size: 13).monospacedDigit())
                             .foregroundStyle(VS.fg)
-                        Text("The program runs once and every step is saved (up to 500).")
+                        // how long the program is isn't known before it ends: the bar goes towards the limit
+                        ProgressView(value: Double(min(steps, limit)), total: Double(limit))
+                            .tint(VS.accent)
+                            .frame(width: 280)
+                        Text(steps > 500 ? "This is a big program: it can take a while. Up to \(limit) steps are recorded."
+                             : "The program runs once and every step is saved (up to \(limit)).")
                             .font(.system(size: 12))
                             .foregroundStyle(VS.descFg)
+                            .multilineTextAlignment(.center)
+                        VSButton(title: "Stop and Show the Steps", secondary: true, enabled: steps > 0, action: onStop)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -210,7 +267,7 @@ struct VisualizerLoadingOverlay: View {
             .frame(width: geo.size.width, height: geo.size.height)
         }
         .background {
-            Button("", action: onStop).keyboardShortcut(.cancelAction).opacity(0).allowsHitTesting(false)
+            Button("", action: onClose).keyboardShortcut(.cancelAction).opacity(0).allowsHitTesting(false)
         }
     }
 }

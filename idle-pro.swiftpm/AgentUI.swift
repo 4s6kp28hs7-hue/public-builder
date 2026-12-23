@@ -455,6 +455,7 @@ final class AgentUI {
         let p = CGPoint(x: it.frame.midX, y: it.frame.midY)
         await AgentPointer.shared.move(to: p, in: w)
         if ClaudeActivity.shared.halted { return AgentResult(text: AgentTools.stoppedText, isError: true) }
+        AgentPointer.shared.spotlight(it.frame, in: w)
         AgentPointer.shared.tap(at: p, in: w)
         act()
         try? await Task.sleep(nanoseconds: 450_000_000)
@@ -799,8 +800,26 @@ final class AgentUI {
         return key.isEmpty ? nil : KeyCombo(key, flags)
     }
 
+    // "⌘K Z" → its two keys; nil for a single shortcut ("cmd shift p" too: only the last word is a key)
+    static func chord(_ text: String) -> [KeyCombo]? {
+        let parts = text.trimmingCharacters(in: .whitespaces).split(separator: " ").map(String.init)
+        guard parts.count == 2, let a = combo(parts[0]), let b = combo(parts[1]), a.mods != 0 else { return nil }
+        return [a, b]
+    }
+
     func shortcut(_ keys: String, commands: [PaletteItem]) async -> AgentResult {
         guard let w = AgentUI.targetWindow() else { return AgentResult(text: "Idle Pro isn't on screen.", isError: true) }
+        // two keys, one after the other (⌘K Z, ⌘; A): a command of the palette written like that
+        if let chord = AgentUI.chord(keys) {
+            guard let item = commands.first(where: { $0.shortcut.flatMap({ AgentUI.chord($0) }) == chord }) else {
+                return AgentResult(text: "\(keys) does nothing here (list_commands shows the shortcuts).", isError: true)
+            }
+            let before = Set(items(in: w).map(\.key))
+            AgentOverlay.shared.showKeys(chord.map(\.label).joined(separator: " "), in: w)
+            item.action()
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            return AgentResult(text: "Pressed \(keys): \(item.title)." + changes(since: before, in: w), detail: item.title)
+        }
         guard let k = AgentUI.combo(keys) else {
             return AgentResult(text: "\(keys) isn't a shortcut: write it like ⇧⌘P, cmd+shift+p, F5 or shift+F5.", isError: true)
         }
@@ -824,7 +843,10 @@ final class AgentUI {
             r = responder.next
         }
         // 2. a command of the palette with that shortcut
-        if let item = commands.first(where: { ($0.shortcut.flatMap { AgentUI.combo($0) }) == k }) {
+        if let item = commands.first(where: { c in
+            guard let s = c.shortcut, AgentUI.chord(s) == nil else { return false }
+            return AgentUI.combo(s) == k
+        }) {
             item.action()
             try? await Task.sleep(nanoseconds: 400_000_000)
             return AgentResult(text: "Pressed \(k.label): \(item.title)." + changes(since: before, in: w), detail: item.title)
@@ -1133,7 +1155,9 @@ final class AgentPointerView: UIView {
     private let nameTag = UILabel(frame: CGRect(x: 11, y: 17, width: 38, height: 13))
     private(set) var agent: AIAgent?
     // where the tip of the arrow is in the view: this point goes on the control
-    static let tip = CGPoint(x: 2, y: 2)
+    static var tip: CGPoint { full ? CGPoint(x: 2.8, y: 2.8) : CGPoint(x: 2, y: 2) }
+    private static var full: Bool { AICursor.current == .full }
+    private var shown = ""               // what it was drawn for (AI, level, what it is doing)
 
     override init(frame: CGRect) {
         super.init(frame: CGRect(x: 0, y: 0, width: 52, height: 32))
@@ -1160,15 +1184,30 @@ final class AgentPointerView: UIView {
     }
 
     // the cursor and the label of an AI (Claude: Tommaso's cursor; the others: an arrow in their color)
+    // In the full level it is bigger, it glows and says what the AI is doing
     func apply(_ a: AIAgent) {
+        let full = AgentPointerView.full
+        var text = a.name
+        if full, let d = ClaudeActivity.shared.doing, !d.isEmpty { text += " · " + (d.count > 34 ? String(d.prefix(33)) + "…" : d) }
+        let key = "\(a.rawValue)|\(full)|\(text)"
+        guard key != shown else { return }
+        shown = key
         agent = a
+        let s: CGFloat = full ? 1.4 : 1
+        arrow.frame = CGRect(x: 0, y: 0, width: 15 * s, height: 20 * s)
         arrow.image = a.cursor()
-        nameTag.text = a.name
+        nameTag.font = .systemFont(ofSize: full ? 10.5 : 8.5, weight: .semibold)
+        nameTag.layer.cornerRadius = full ? 8.5 : 6.5
+        nameTag.text = text
         nameTag.textColor = a.uiTextOnColor
         nameTag.backgroundColor = a.uiColor
-        let w = max(38, ceil((a.name as NSString).size(withAttributes: [.font: nameTag.font as Any]).width) + 12)
-        nameTag.frame = CGRect(x: 11, y: 17, width: w, height: 13)
-        frame.size.width = max(52, 11 + w + 3)
+        let w = max(38, ceil((text as NSString).size(withAttributes: [.font: nameTag.font as Any]).width) + 12)
+        nameTag.frame = CGRect(x: 11 * s, y: 17 * s, width: w, height: full ? 17 : 13)
+        frame.size = CGSize(width: max(52, 11 * s + w + 3), height: full ? 44 : 32)
+        layer.shadowColor = full ? a.uiColor.cgColor : UIColor.black.cgColor
+        layer.shadowOpacity = full ? 0.95 : 0.4
+        layer.shadowRadius = full ? 9 : 3
+        layer.shadowOffset = full ? .zero : CGSize(width: 0, height: 1.5)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -1182,9 +1221,10 @@ final class AgentPointer {
 
     // moves the pointer (its tip) to a point of the window, and waits for the move
     func move(to p: CGPoint, in w: UIWindow) async {
+        guard AICursor.current != .off else { hide(); return }
         let v = view ?? AgentPointerView(frame: .zero)
         view = v
-        if v.agent != AIAgent.current { v.apply(AIAgent.current) }
+        v.apply(AIAgent.current)
         hiding?.cancel()
         if v.superview !== w {
             v.removeFromSuperview()
@@ -1195,6 +1235,9 @@ final class AgentPointer {
         w.bringSubviewToFront(v)
         AgentOverlay.shared.bringBarToFront(in: w)
         let appearing = v.alpha < 0.5
+        if AICursor.current == .full, !appearing {
+            trail(from: CGPoint(x: v.frame.minX + AgentPointerView.tip.x, y: v.frame.minY + AgentPointerView.tip.y), to: p, in: w, under: v)
+        }
         UIView.animate(withDuration: appearing ? 0.25 : 0.42, delay: 0, usingSpringWithDamping: 0.84,
                        initialSpringVelocity: 0.2, options: [.beginFromCurrentState, .allowUserInteraction]) {
             v.alpha = 1
@@ -1206,6 +1249,7 @@ final class AgentPointer {
 
     // the ripple of a tap
     func tap(at p: CGPoint, in w: UIWindow) {
+        guard AICursor.current != .off else { return }
         let r = UIView(frame: CGRect(x: 0, y: 0, width: 44, height: 44))
         r.center = p
         r.isUserInteractionEnabled = false
@@ -1222,6 +1266,76 @@ final class AgentPointer {
         scheduleHide()
     }
 
+    // full level: the line of the way it went, that fades behind it
+    private func trail(from a: CGPoint, to b: CGPoint, in w: UIWindow, under v: UIView) {
+        guard hypot(a.x - b.x, a.y - b.y) > 30 else { return }
+        let line = CAShapeLayer()
+        let path = UIBezierPath()
+        path.move(to: a)
+        path.addLine(to: b)
+        line.path = path.cgPath
+        line.strokeColor = AgentPointerView.orange.withAlphaComponent(0.55).cgColor
+        line.lineWidth = 3
+        line.lineCap = .round
+        line.shadowColor = AgentPointerView.orange.cgColor
+        line.shadowOpacity = 0.9
+        line.shadowRadius = 6
+        line.shadowOffset = .zero
+        w.layer.insertSublayer(line, below: v.layer)
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { line.removeFromSuperlayer() }
+        let grow = CABasicAnimation(keyPath: "strokeEnd")
+        grow.fromValue = 0
+        grow.toValue = 1
+        grow.duration = 0.35
+        grow.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        let follow = CABasicAnimation(keyPath: "strokeStart")
+        follow.fromValue = 0
+        follow.toValue = 1
+        follow.beginTime = CACurrentMediaTime() + 0.25
+        follow.duration = 0.45
+        follow.fillMode = .both
+        follow.isRemovedOnCompletion = false
+        line.add(grow, forKey: "grow")
+        line.add(follow, forKey: "follow")
+        CATransaction.commit()
+    }
+
+    // full level: a frame of light around what the AI works on
+    func spotlight(_ r: CGRect, in w: UIWindow) {
+        guard AICursor.current == .full else { return }
+        let f = UIView(frame: r.insetBy(dx: -3, dy: -3))
+        f.isUserInteractionEnabled = false
+        f.layer.cornerRadius = 6
+        f.layer.borderWidth = 2
+        f.layer.borderColor = AgentPointerView.orange.cgColor
+        f.backgroundColor = AgentPointerView.orange.withAlphaComponent(0.12)
+        f.layer.shadowColor = AgentPointerView.orange.cgColor
+        f.layer.shadowOpacity = 0.9
+        f.layer.shadowRadius = 10
+        f.layer.shadowOffset = .zero
+        f.alpha = 0
+        if let v = view, v.superview === w { w.insertSubview(f, belowSubview: v) } else { w.addSubview(f) }
+        UIView.animate(withDuration: 0.18) { f.alpha = 1 } completion: { _ in
+            UIView.animate(withDuration: 0.6, delay: 0.55, options: [.curveEaseIn]) { f.alpha = 0 } completion: { _ in f.removeFromSuperview() }
+        }
+    }
+
+    // full level: a line of light goes down the window (the AI looked at the screen)
+    func sweep(in w: UIWindow) {
+        guard AICursor.current == .full else { return }
+        let bar = UIView(frame: CGRect(x: 0, y: -60, width: w.bounds.width, height: 60))
+        bar.isUserInteractionEnabled = false
+        let g = CAGradientLayer()
+        g.frame = bar.bounds
+        g.colors = [UIColor.clear.cgColor, AgentPointerView.orange.withAlphaComponent(0.35).cgColor]
+        bar.layer.addSublayer(g)
+        w.addSubview(bar)
+        UIView.animate(withDuration: 0.8, delay: 0, options: [.curveEaseInOut]) {
+            bar.frame.origin.y = w.bounds.height
+        } completion: { _ in bar.removeFromSuperview() }
+    }
+
     func hide() {
         hiding?.cancel()
         guard let v = view else { return }
@@ -1232,7 +1346,7 @@ final class AgentPointer {
         hiding?.cancel()
         let h = DispatchWorkItem { [weak self] in self?.hide() }
         hiding = h
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: h)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (AICursor.current == .full ? 8 : 4), execute: h)
     }
 }
 

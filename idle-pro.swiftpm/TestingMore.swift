@@ -278,7 +278,7 @@ enum TestChord {
     private static var handler: ((String?) -> Void)?
 
     // the second keys are there only for a moment (plain letters would take the typing otherwise)
-    static func begin(on vc: UIViewController, _ done: @escaping (String?) -> Void) {
+    static func begin(on vc: UIViewController, keys: [Key] = TestChord.keys, _ done: @escaping (String?) -> Void) {
         end(nil)
         handler = done
         host = vc
@@ -341,12 +341,40 @@ extension ContentView {
         if ws.activeName != file || activeSpecial != nil { goTo(line: line, in: file) } else { editor.goTo(line: line) }
     }
 
+    // ⌘K — like VS Code: it clears the terminal when the keyboard is in it, otherwise it is the first key of a chord
+    static let layoutChord: [TestChord.Key] = [
+        TestChord.Key(input: "z", mods: [], id: "zen", title: "Toggle Zen Mode", label: "⌘K Z"),
+        TestChord.Key(input: "z", mods: .command, id: "zen", title: "Toggle Zen Mode", label: "⌘K Z"),
+        TestChord.Key(input: "i", mods: .command, id: "hover", title: "Show Hover", label: "⌘K ⌘I"),
+        TestChord.Key(input: "s", mods: .command, id: "keys", title: "Keyboard Shortcuts", label: "⌘K ⌘S"),
+    ]
+
+    func beginLayoutChord() {
+        guard GlobalKeys.once("chord") else { return }
+        if ShellPromptRow.typing { clearActiveTerminal(); return }
+        guard let vc = windowRef.window?.rootViewController else { return }
+        let t = tests
+        let v = self
+        t.chordKey = "⌘K"
+        t.chordPending = true
+        TestChord.begin(on: vc, keys: ContentView.layoutChord) { id in
+            t.chordPending = false
+            switch id {
+            case "zen": v.toggleZen()
+            case "hover": v.showHover()
+            case "keys": v.openSpecial(.keybindings)
+            default: break
+            }
+        }
+    }
+
     // ⌘; — Step Into while the debugger is paused, otherwise the first key of a Testing chord
     func beginTestChord() {
         if py.debug != nil { py.debugCommand("into"); return }
         guard let vc = windowRef.window?.rootViewController else { return }
         let t = tests
         let v = self
+        t.chordKey = "⌘;"
         t.chordPending = true
         TestChord.begin(on: vc) { id in
             t.chordPending = false

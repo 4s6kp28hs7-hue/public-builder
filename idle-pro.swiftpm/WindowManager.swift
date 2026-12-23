@@ -87,8 +87,33 @@ enum GlobalKeys {
         "workbench.action.debug.stepOut": .stepOut,
     ]
     
+    // the keys of Customize Layout: also here, because a text or a web page with the keyboard can take them
+    // before the menu bar does
+    static let layout: [(id: String, title: String, input: String, flags: UIKeyModifierFlags, send: () -> Void)] = [
+        ("layout.sideBar", "Toggle Primary Side Bar", "b", .command, { AppCommand.toggleExplorer.send() }),
+        ("layout.panel", "Toggle Panel", "j", .command, { AppCommand.toggleTerminal.send() }),
+        ("layout.secondarySideBar", "Toggle Secondary Side Bar", "b", [.command, .alternate], { AppCommand.togglePDF.send() }),
+        ("layout.chord", "⌘K…", "k", .command, { ExtraCommand.layoutChord.send() }),
+    ]
+    // the menu bar and the window must not answer the same key twice (it would open and close)
+    private static var last: (id: String, at: Date)?
+    static func once(_ id: String) -> Bool {
+        if let l = last, l.id == id, Date().timeIntervalSince(l.at) < 0.12 { return false }
+        last = (id, Date())
+        return true
+    }
+    
+    private static func layoutCommands() -> [UIKeyCommand] {
+        layout.map { k in
+            let c = UIKeyCommand(title: k.title, action: #selector(UIViewController.idleGlobalKey(_:)),
+                                 input: k.input, modifierFlags: k.flags, propertyList: k.id)
+            c.wantsPriorityOverSystemBehavior = true
+            return c
+        }
+    }
+    
     static func commands() -> [UIKeyCommand] {
-        EditorCommand.all.compactMap { c in
+        layoutCommands() + EditorCommand.all.compactMap { c in
             guard ids[c.id] != nil, let k = Keybindings.shared.key(for: c) else { return nil }
             let cmd = UIKeyCommand(title: c.title, action: #selector(UIViewController.idleGlobalKey(_:)),
                                    input: k.input, modifierFlags: k.flags, propertyList: c.id)
@@ -100,7 +125,9 @@ enum GlobalKeys {
 
 extension UIViewController {
     @objc func idleGlobalKey(_ sender: UIKeyCommand) {
-        guard let id = sender.propertyList as? String, let c = GlobalKeys.ids[id] else { return }
+        guard let id = sender.propertyList as? String else { return }
+        if let k = GlobalKeys.layout.first(where: { $0.id == id }) { k.send(); return }
+        guard let c = GlobalKeys.ids[id] else { return }
         c.send()
     }
 }

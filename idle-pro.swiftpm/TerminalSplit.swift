@@ -438,7 +438,7 @@ struct TerminalPanelActions: View {
             ActionButton(icon: .add, help: "New Terminal (⌃⇧`)", agentID: "panel.newTerminal", action: onNew)
             ActionButton(icon: .splitHorizontal, help: "Split Terminal (⇧⌘5)", agentID: "panel.splitTerminal", action: onSplit)
             ActionButton(icon: .trash, help: "Kill Terminal", agentID: "panel.killTerminal", action: onKill)
-            ActionButton(icon: .clearAll, help: "Clear Terminal (⌘K)", agentID: "panel.clearTerminal", action: onClear)
+            ActionButton(icon: .clearAll, help: "Clear Terminal (⌘K in the terminal)", agentID: "panel.clearTerminal", action: onClear)
         }
     }
 
