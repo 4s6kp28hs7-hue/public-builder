@@ -163,7 +163,7 @@ extension AgentTools {
              description: "Type a line in the terminal of Idle Pro and press Return, like the user: python3 file.py, pip install x, ls, cd, clear, or a line for python3 interactive mode. Returns what it printed.",
              schema: schema(["command": str()], ["command"])),
         Spec(name: "debug",
-             description: "Use the debugger of Idle Pro. action start (path, breakpoints: line numbers) runs the file and stops at the first breakpoint; continue, step_over, step_into, step_out, step_back, reverse_continue move; stop ends it; state tells the line, the variables and the call stack; eval (expression) evaluates Python while paused; console reads the Debug Console.",
+             description: "Use the debugger of Idle Pro (Python, Lua, Ruby). action start (path, breakpoints: line numbers) runs the file and stops at the first breakpoint; continue, step_over, step_into, step_out, step_back, reverse_continue move; stop ends it; state tells the line, the variables and the call stack; eval (expression) evaluates Python while paused; console reads the Debug Console.",
              schema: schema(["action": choice(["start", "continue", "step_over", "step_into", "step_out", "step_back", "reverse_continue", "stop", "state", "eval", "console"]),
                              "path": str("The file to debug (start)"), "expression": str("Python to evaluate (eval)"),
                              "breakpoints": ints("Lines where to stop (start)")],
@@ -513,7 +513,7 @@ extension AgentTools {
         let action = input["action"] as? String ?? "state"
         switch action {
         case "start":
-            guard ws.names.contains(path), Workspace.isPython(path) else { return AgentResult(text: "Give a Python file of the folder to debug.", isError: true) }
+            guard ws.names.contains(path), Workspace.isPython(path) || Languages.isSource(path) else { return AgentResult(text: "Give a Python, \(Languages.all.map(\.name).joined(separator: " or ")) file of the folder to debug.", isError: true) }
             if py.running { return AgentResult(text: "A program is already running: stop it first.", isError: true) }
             if let lines = input["breakpoints"] as? [Int] {
                 // only the breakpoints asked for

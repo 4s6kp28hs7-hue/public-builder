@@ -571,6 +571,7 @@ extension ContentView {
         }
         if CBuild.isSource(rel) { runCProgram(rel, extra: s, echo: false); return }
         if TSHost.isTS(rel) { runTSFile(rel, extra: s, echo: false); return }
+        if let l = Languages.of(rel) { runLanguageFile(rel, l, extra: s, echo: false); return }
         ws.flush()
         let lang = SyntaxLanguage.of(rel)
         let code = ws.content(of: rel)

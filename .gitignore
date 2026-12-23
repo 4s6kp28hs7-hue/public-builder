@@ -6,3 +6,4 @@ idle-pro.swiftpm/Payload/
 idle-pro.swiftpm/build.log
 .swiftpm/
 xcuserdata/
+tools/langs/host.js

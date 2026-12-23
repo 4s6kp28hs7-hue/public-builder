@@ -384,7 +384,7 @@ extension ContentView {
         m.append(VSMenuItem.item("Remove All Breakpoints", enabled: hasBreakpoints) { ws.breakpoints = [:] })
         if settings.vizEnabled {
             m.append(VSMenuItem.separator)
-            m.append(VSMenuItem.item("Visualize Step by Step", "⌥⌘V", enabled: canDebugActive) { visualizeTapped() })
+            m.append(VSMenuItem.item("Visualize Step by Step", "⌥⌘V", enabled: canVisualizeActive) { visualizeTapped() })
         }
         return m
     }

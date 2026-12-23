@@ -563,7 +563,7 @@ extension ContentView {
                     .fixedSize(horizontal: false, vertical: true)
                 VSButton(title: runTitle(ws.activeName), wide: true, secondary: true, enabled: canRunActive) { runTapped() }
                 if settings.vizEnabled {
-                    VSButton(title: "Visualize Step by Step", wide: true, secondary: true, enabled: canDebugActive) {
+                    VSButton(title: "Visualize Step by Step", wide: true, secondary: true, enabled: canVisualizeActive) {
                         visualizeTapped()
                     }
                 }

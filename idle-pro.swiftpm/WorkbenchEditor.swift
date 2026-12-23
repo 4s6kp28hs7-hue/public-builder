@@ -462,10 +462,10 @@ extension ContentView {
     private func runMenu() -> [VSMenuItem] {
         var list: [VSMenuItem] = [
             .item(runTitle(ws.activeName), "⌘R", enabled: canRunActive) { runTapped() },
-            .item("Debug Python File", "F5", enabled: canDebugActive) { debugTapped() }
+            .item(debugTitle, "F5", enabled: canDebugActive) { debugTapped() }
         ]
         if settings.vizEnabled {
-            list.append(.item("Visualize Step by Step", "⌥⌘V", enabled: canDebugActive) { visualizeTapped() })
+            list.append(.item("Visualize Step by Step", "⌥⌘V", enabled: canVisualizeActive) { visualizeTapped() })
         }
         return list
     }
@@ -1170,7 +1170,7 @@ extension ContentView {
     func runForChat(_ path: String, _ done: @escaping (String) -> Void) {
         if remote.isConnected { runRemoteForChat(path, done); return }
         guard ws.names.contains(path), Workspace.isRunnable(path) else {
-            done("Can't run \(path): only .py, .js, .sql, .c and .cpp files of the folder can be run.")
+            done("Can't run \(path): only .py, .js, .ts, .sql, .c, .cpp, .lua and .rb files of the folder can be run.")
             return
         }
         guard py.ready, !py.running, py.cellBusy == nil else {

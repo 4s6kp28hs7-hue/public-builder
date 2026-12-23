@@ -79,7 +79,7 @@ enum FileIconCatalog {
         t(62, "markdown", "Markdown", ".md", "Documents and media", true, true),
         t(63, "plaintext", "Text", ".txt", "Documents and media", true, false),
         t(64, "log", "Log", ".log", "Documents and media", true, false),
-        t(65, "latex", "LaTeX", ".tex", "Documents and media", true, true),
+        t(65, "latex", "LaTeX", ".tex", "Documents and media", true, false),
         t(66, "bibtex", "BibTeX", ".bib", "Documents and media", true, false),
         t(67, "restructuredtext", "reStructuredText", ".rst", "Documents and media", true, false),
         t(68, "asciidoc", "AsciiDoc", ".adoc", "Documents and media", true, false),

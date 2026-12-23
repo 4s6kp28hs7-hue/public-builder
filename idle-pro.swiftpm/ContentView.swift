@@ -1526,10 +1526,13 @@ struct ContentView: View {
             && (py.ready || (!notebook && !py.loadFailed))
             && (ws.activeName.map { Workspace.isRunnable($0) || Workspace.ext($0) == "ipynb" } ?? false)
     }
-    // the debugger and the visualizer are for Python (on the iPad)
+    // the debugger is for Python and the languages of LangRuntime.swift (on the iPad)
     var canDebugActive: Bool {
-        !remote.isConnected && canRunActive && (ws.activeName.map(Workspace.isPython) ?? false)
+        !remote.isConnected && canRunActive && (ws.activeName.map { Workspace.isPython($0) || Languages.isSource($0) } ?? false)
     }
+    // only Python can be visualized step by step
+    var canVisualizeActive: Bool { canDebugActive && (ws.activeName.map(Workspace.isPython) ?? false) }
+    var debugTitle: String { "Debug \(ws.activeName.flatMap { Languages.of($0)?.name } ?? "Python") File" }
 
     // "Run Python File", "Run JavaScript File", "Run SQL File"
     func runTitle(_ n: String?) -> String {
@@ -1543,6 +1546,7 @@ struct ContentView: View {
         if lang == .python { return "Run Python File" }
         if CBuild.isC(n) { return "Run C File" }
         if CBuild.isCpp(n) { return "Run C++ File" }
+        if let l = Languages.of(n) { return "Run \(l.name) File" }
         return "Run Python File"
     }
 
@@ -1577,6 +1581,7 @@ struct ContentView: View {
     func runFile(_ n: String, echo: Bool = true) {
         if CBuild.isSource(n) { runCProgram(n, echo: echo); return }
         if TSHost.isTS(n) { runTSFile(n, echo: echo); return }
+        if let l = Languages.of(n) { runLanguageFile(n, l, echo: echo); return }
         revealTerminal()
         ws.flush()
         let lang = SyntaxLanguage.of(n)
@@ -1603,6 +1608,7 @@ struct ContentView: View {
     
     func debugTapped() {
         guard canDebugActive, let n = ws.activeName else { return }
+        if let l = Languages.of(n) { runLanguageFile(n, l, debugging: true); return }
         revealTerminal()
         ws.flush()
         // the debugpy launcher line of the Python Debugger extension (with its leading space)
@@ -2026,7 +2032,7 @@ struct ContentView: View {
         case "history":
             for (i, h) in ShellPromptRow.history.enumerated() { py.log(String(format: "%5d  ", i + 1) + h, .out) }
         case "help":
-            py.log("Commands: python3 [file.py], pip install <package>, gcc / g++ / clang <files> [-o name], ./name, node <file.js>, tsx / ts-node <file.ts>, tsc [files] [--noEmit | --init], a && b, ls, pwd, cat <file>, echo, clear, history, date, whoami, exit", .out)
+            py.log("Commands: python3 [file.py], pip install <package>, gcc / g++ / clang <files> [-o name], ./name, node <file.js>, tsx / ts-node <file.ts>, tsc [files] [--noEmit | --init], lua [file.lua], ruby [file.rb], irb, a && b, ls, pwd, cat <file>, echo, clear, history, date, whoami, exit", .out)
         case "python", "python3", "py", ContentView.pythonPath, "/usr/bin/python3":
             if let e = extra { shellPythonExtra(Array(parts.dropFirst()), e) } else { shellPython(Array(parts.dropFirst())) }
         case "pip", "pip3":
@@ -2046,6 +2052,8 @@ struct ContentView: View {
             shellTSC(Array(parts.dropFirst()), extra: extra)
         case "node", "tsx", "ts-node":
             shellNode(cmd, Array(parts.dropFirst()), extra: extra)
+        case _ where Languages.command(cmd) != nil:
+            if let l = Languages.command(cmd) { shellLanguage(cmd, l, Array(parts.dropFirst()), extra: extra) }
         case _ where cmd.hasPrefix("./"):
             shellRunProgram(cmd, Array(parts.dropFirst()), extra: extra)
         case "exit":
@@ -2094,7 +2102,7 @@ struct ContentView: View {
     }
     
     func visualizeTapped() {
-        guard canDebugActive, let n = ws.activeName else { return }
+        guard canVisualizeActive, let n = ws.activeName else { return }
         revealTerminal()
         ws.flush()
         CodingStats.shared.addVisualization()
@@ -2194,6 +2202,10 @@ struct WorkbenchChanges: ViewModifier {
         let binaries: () -> (URL, [String: String])? = { [weak w] in w.map { ($0.rootURL, $0.binaryFilesForPython()) } }
         view.py.workspace = binaries
         view.terms.workspace = binaries
+        do {
+            let v = view
+            view.py.onPauseInFile = { f, l in v.followTestDebugger(f, l) }
+        }
         // Testing: the tests of the folder; a run shows TEST RESULTS (like VS Code)
         view.tests.attach(ws: w, py: view.py)
         do {

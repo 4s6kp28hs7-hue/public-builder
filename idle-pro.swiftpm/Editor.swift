@@ -1154,20 +1154,21 @@ final class CodeTextView: UITextView, NSTextStorageDelegate {
         let nonEmpty = body.components(separatedBy: "\n")
             .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
         guard !nonEmpty.isEmpty else { return }
-        let allCommented = nonEmpty.allSatisfy { $0.trimmingCharacters(in: .whitespaces).hasPrefix("#") }
+        let mark = plainText ? WordCompleter.lineComment(language.rawValue) : "#"      // -- in Lua, // in C…
+        let allCommented = nonEmpty.allSatisfy { $0.trimmingCharacters(in: .whitespaces).hasPrefix(mark) }
         let minIndent = nonEmpty.map { $0.prefix { $0 == " " }.count }.min() ?? 0
         
         transformLines { line in
             if line.trimmingCharacters(in: .whitespaces).isEmpty { return line }
             if allCommented {
-                guard let i = line.firstIndex(of: "#") else { return line }
-                let before = line[..<i]
-                var after = line[line.index(after: i)...]
+                guard let r = line.range(of: mark) else { return line }
+                let before = line[..<r.lowerBound]
+                var after = line[r.upperBound...]
                 if after.hasPrefix(" ") { after = after.dropFirst() }
                 return String(before) + String(after)
             }
             let i = line.index(line.startIndex, offsetBy: min(minIndent, line.count))
-            return String(line[..<i]) + "# " + String(line[i...])
+            return String(line[..<i]) + mark + " " + String(line[i...])
         }
     }
     
@@ -1514,14 +1515,14 @@ final class EditorController: ObservableObject {
         let ext = ExtensionHost.shared
         let file = ext.ws?.activeName ?? ""
         let fromExtensions = !file.isEmpty && ext.hasCompletionProvider(for: file)
-        guard SettingsStore.shared.autocompleteEnabled, let tv = codeView, !tv.plainText || fromExtensions, tv.isFirstResponder,
+        guard SettingsStore.shared.autocompleteEnabled, let tv = codeView, tv.isFirstResponder,
               tv.markedTextRange == nil, tv.selectedRange.length == 0 else {
             hideCompletions()
             return
         }
         let ns = tv.textStorage.string as NSString
         let cursor = tv.selectedRange.location
-        let result = tv.plainText ? nil : Completer.complete(ns, cursor)
+        let result = tv.plainText ? WordCompleter.complete(ns, cursor, language: tv.language.rawValue) : Completer.complete(ns, cursor)
         extCompletionToken += 1
         if fromExtensions { askExtensions(ns, cursor, file: file, base: result) }
         guard let result = result else {

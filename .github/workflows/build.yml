@@ -54,6 +54,7 @@ jobs:
         continue-on-error: true
         run: |
           python3 tools/test_runner_embed.py --check | tee testrunner.txt
+          python3 tools/langs/pack.py idle-pro.swiftpm --check
           { echo '### Runner dei test'; echo '```'; cat testrunner.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Versione Xcode

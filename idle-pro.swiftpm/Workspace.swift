@@ -153,6 +153,7 @@ final class Workspace: ObservableObject {
     // files the Run button can run: Python, JavaScript (like node) and SQL (SQLite)
     static func isRunnable(_ name: String) -> Bool {
         ["py", "js", "mjs", "cjs", "sql"].contains(ext(name)) || CBuild.isSource(name) || TSHost.isTS(name)
+            || Languages.isSource(name)
     }
     static func displayName(_ path: String) -> String { (path as NSString).lastPathComponent }
     // Folder that contains a path ("" = top level)

@@ -6,7 +6,7 @@ import WebKit
 // The user's files are only counted: nothing here deletes them.
 
 enum StorageKind: String, CaseIterable, Identifiable {
-    case files, python, libraries, pypi, clang, webTools, chats, history, trash, browser, remote, temporary
+    case files, python, libraries, pypi, clang, languages, webTools, chats, history, trash, browser, remote, temporary
 
     var id: String { rawValue }
 
@@ -17,6 +17,7 @@ enum StorageKind: String, CaseIterable, Identifiable {
         case .libraries: return "Python libraries"
         case .pypi: return "Installed from PyPI"
         case .clang: return "C / C++ compiler"
+        case .languages: return "Other languages"
         case .webTools: return "DevTools and previews"
         case .chats: return "Chats with the AI"
         case .history: return "Local History"
@@ -34,6 +35,7 @@ enum StorageKind: String, CaseIterable, Identifiable {
         case .libraries: return "numpy, pandas, matplotlib… Downloaded again when you want them."
         case .pypi: return "To have them again you install them again."
         case .clang: return "Downloaded again at the next Run of a .c or .cpp file."
+        case .languages: return "Ruby and the others. Downloaded again at the next Run."
         case .webTools: return "Parts of the DevTools and of the Markdown preview. Downloaded again when needed."
         case .chats: return "The saved chats of the AI panel."
         case .history: return "The older versions of your files (Timeline)."
@@ -51,6 +53,7 @@ enum StorageKind: String, CaseIterable, Identifiable {
         case .libraries: return .symbolModule
         case .pypi: return .package
         case .clang: return .fileCode
+        case .languages: return .terminal
         case .webTools: return .inspect
         case .chats: return .chatSparkle
         case .history: return .history
@@ -69,6 +72,7 @@ enum StorageKind: String, CaseIterable, Identifiable {
         case .libraries: return 0x4EC9B0
         case .pypi: return 0x89D185
         case .clang: return 0x9B7BFF
+        case .languages: return 0xE5489B
         case .webTools: return 0xC586C0
         case .chats: return 0xE07A5F
         case .history: return 0xCE9178
@@ -85,6 +89,7 @@ enum StorageKind: String, CaseIterable, Identifiable {
         case .files: return nil
         case .python: return "Delete Unused"
         case .clang: return "Remove"
+        case .languages: return "Remove"
         case .trash: return "Empty"
         case .browser, .history, .temporary: return "Clear"
         default: return "Delete All"
@@ -99,6 +104,7 @@ enum StorageKind: String, CaseIterable, Identifiable {
         case .libraries: return "Delete all the Python libraries?"
         case .pypi: return "Delete everything installed from PyPI?"
         case .clang: return "Remove the C / C++ compiler?"
+        case .languages: return "Remove the other languages?"
         case .webTools: return "Delete the DevTools and previews files?"
         case .chats: return "Delete all the chats?"
         case .history: return "Clear the Local History?"
@@ -117,6 +123,7 @@ enum StorageKind: String, CaseIterable, Identifiable {
         case .libraries: return "All the downloaded libraries are deleted, except the ones needed by what you installed from PyPI. You can download them again later."
         case .pypi: return "Every library installed from PyPI is deleted. You can install them again later (internet needed)."
         case .clang: return "The compiler is deleted. It is downloaded again (about 100 MB) at the next Run of a C or C++ file."
+        case .languages: return "The downloaded languages are deleted. Each one is downloaded again at its next Run."
         case .webTools: return "They are downloaded again when you open the DevTools or a Markdown preview (internet needed)."
         case .chats: return "All the saved chats are deleted. This can't be undone. The API keys stay."
         case .history: return "The older versions of all your files are deleted. The files don't change. This can't be undone."
@@ -171,7 +178,9 @@ final class StorageModel: ObservableObject {
             out[.pypi] = StorageModel.bytes(pip)
             let compiler = StorageModel.bytes(clang)
             out[.clang] = compiler
-            out[.webTools] = max(0, StorageModel.bytes(web) - compiler)
+            let others = StorageModel.bytes(web.appendingPathComponent("languages", isDirectory: true))
+            out[.languages] = others
+            out[.webTools] = max(0, StorageModel.bytes(web) - compiler - others)
             out[.chats] = StorageModel.bytes(support.appendingPathComponent("Chats", isDirectory: true))
             out[.history] = StorageModel.bytes(support.appendingPathComponent("local-history", isDirectory: true))
             out[.trash] = StorageModel.bytes(trash)
@@ -238,6 +247,8 @@ final class StorageModel: ObservableObject {
             if !PythonStore.shared.busy.isEmpty || PythonStore.shared.pipBusy != nil { return "Downloading…" }
         case .clang:
             if ClangHost.shared.state != .idle { return "In use" }
+        case .languages:
+            if LangStore.shared.busy { return "Downloading…" }
         case .remote:
             if RemoteSession.shared.connected != nil { return "Connected now" }
             let open = BridgeClient.shared.tools?.ws?.rootPath ?? ""
@@ -264,10 +275,12 @@ final class StorageModel: ObservableObject {
             PythonRunner.current?.reload()
         case .clang:
             ClangHost.shared.removeDownload()
+        case .languages:
+            for l in Languages.all where l.download != nil { LangStore.shared.remove(l) }
         case .webTools:
             let compiler = String(ClangHost.package.split(separator: "/").first ?? "")
             for u in (try? fm.contentsOfDirectory(at: WebAssets.root, includingPropertiesForKeys: nil)) ?? []
-            where u.lastPathComponent != compiler {
+            where u.lastPathComponent != compiler && u.lastPathComponent != "languages" {
                 try? fm.removeItem(at: u)
             }
         case .chats:

@@ -5,7 +5,7 @@ enum AppInfo {
     static let version = "2.0.0 Pro"
     // The version of GitHub: the IPA gets it from the build workflow (Info.plist "IdleBuild"); a Swift
     // Playgrounds zip shows the build it will become and the commit it starts from
-    static let playgroundsBuild = "build-102 · 350a494 (non-store)"
+    static let playgroundsBuild = "build-103 · df991a0 (non-store)"
     static var build: String { (Bundle.main.object(forInfoDictionaryKey: "IdleBuild") as? String) ?? playgroundsBuild }
     // what the connected AI reads (get_state, the instructions of the connector and of the chats)
     static var forAI: String { "Idle Pro \(version), \(build)" }
@@ -625,7 +625,7 @@ struct SettingsOverlay: View {
 
     private var iconGroups: [SettingGroup] {
         let folders = $settings.fileIcons.folders
-        let pack = SettingItem(id: "icons.pack", title: "File icons", detail: "For every type at once. The pictures you added stay.",
+        let pack = SettingItem(id: "icons.pack", title: "File icons", detail: "For every type at once: it also replaces the icons chosen one by one. The pictures you added stay.",
                                keywords: "icon theme original classic default logo", wide: true) { AnyView(IconPackPicker()) }
         let folderSwitch = toggle("icons.folders", "Folder icons", "A folder next to the arrow, in the Explorer.", folders,
                                   keywords: "directory mac")
@@ -803,7 +803,10 @@ struct SettingsOverlay: View {
                         detail: "Any pure-Python library from pypi.org (for example fastf1). It is downloaded together with its dependencies, saved on the iPad and works offline afterwards.",
                         keywords: "pip package install", wide: true) { AnyView(pypiList) }]),
          SettingGroup(title: "C / C++", items: [
-            SettingItem(id: "cpp", title: "", keywords: "c c++ cpp clang gcc compiler flags", wide: true) { AnyView(CppSettingsSection()) }])]
+            SettingItem(id: "cpp", title: "", keywords: "c c++ cpp clang gcc compiler flags", wide: true) { AnyView(CppSettingsSection()) }]),
+         SettingGroup(title: "Other languages", items: [
+            SettingItem(id: "languages", title: "", keywords: Languages.all.map(\.name).joined(separator: " ") + " interpreter download runtime",
+                        wide: true) { AnyView(LanguagesList()) }])]
     }
 
     private func smallText(_ t: String, color: Color? = nil) -> some View {
@@ -1159,7 +1162,7 @@ struct AboutOverlay: View {
                         .padding(.top, 6)
                     Text("DevTools: chii and chobitsu © liriliri (MIT), Chrome DevTools frontend © The Chromium Authors (BSD) · Markdown: marked © Christopher Jeffrey (MIT)")
                         .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    Text("C/C++: clang and lld (LLVM, Apache 2.0 with LLVM exceptions) via YoWASP, wasi-libc and libc++ of wasi-sdk · TypeScript \(TSHost.version) © Microsoft (Apache 2.0)")
+                    Text("C/C++: clang and lld (LLVM, Apache 2.0 with LLVM exceptions) via YoWASP, wasi-libc and libc++ of wasi-sdk · TypeScript \(TSHost.version) © Microsoft (Apache 2.0) · Lua © Lua.org, PUC-Rio (MIT) · Ruby © Yukihiro Matsumoto and others (BSD 2-Clause), ruby.wasm (MIT)")
                         .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
             }

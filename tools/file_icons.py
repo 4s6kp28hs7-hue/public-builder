@@ -98,7 +98,7 @@ TYPES = [
         ("markdown", "Markdown", ".md", "markdown", "markdown"),
         ("plaintext", "Text", ".txt", "document", ""),
         ("log", "Log", ".log", "log", ""),
-        ("latex", "LaTeX", ".tex", "tex", "latex"),
+        ("latex", "LaTeX", ".tex", "tex", ""),
         ("bibtex", "BibTeX", ".bib", "bibliography", ""),
         ("restructuredtext", "reStructuredText", ".rst", "document", ""),
         ("asciidoc", "AsciiDoc", ".adoc", "asciidoc", ""),

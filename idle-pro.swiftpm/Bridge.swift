@@ -103,6 +103,11 @@ final class BridgeClient: ObservableObject {
     .ts, .js and .json files of the folder work, runtime errors point at the line of the .ts. In the terminal: tsc
     (every .ts, writes the .js next to them or in outDir), tsc file.ts, tsc --noEmit (only check), tsc --init,
     tsx / ts-node / node file.ts (npx in front is fine), node file.js.
+    Lua 5.4 (.lua) and Ruby 3.4 (.rb; downloaded the first time, about 10 MB) run offline too: run_file, or lua / ruby file
+    [args] in the terminal (lua, irb alone = interactive mode; os.exit() / exit closes it). Input, the files of the folder,
+    require of other files and the debugger (tool debug: breakpoints in any file, eval, step_back) work like in Python;
+    Ruby has its standard library but no threads, processes or gems. Settings › Languages › Other languages:
+    settings.language:<id>/download, /remove.
     Testing like VS Code: the tool tests (list, run with ids / path / failed: true, results) runs pytest inside the app
     (unittest classes too, also offline) and returns every failure with its line and traceback: write tests in
     test_*.py, run them, fix the code, run failed: true again. run with coverage: true also gives the coverage of the
