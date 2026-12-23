@@ -163,7 +163,7 @@ extension AgentTools {
              description: "Type a line in the terminal of Idle Pro and press Return, like the user: python3 file.py, pip install x, ls, cd, clear, or a line for python3 interactive mode. Returns what it printed.",
              schema: schema(["command": str()], ["command"])),
         Spec(name: "debug",
-             description: "Use the debugger of Idle Pro (Python, Java, Lua, Ruby). action start (path, breakpoints: line numbers) runs the file and stops at the first breakpoint; continue, step_over, step_into, step_out, step_back, reverse_continue move; stop ends it; state tells the line, the variables and the call stack; eval (expression) evaluates an expression of the language while paused; console reads the Debug Console.",
+             description: "Use the debugger of Idle Pro (Python, Java, Go, Lua, Ruby). action start (path, breakpoints: line numbers) runs the file and stops at the first breakpoint; continue, step_over, step_into, step_out, step_back, reverse_continue move; stop ends it; state tells the line, the variables and the call stack; eval (expression) evaluates an expression of the language while paused; console reads the Debug Console.",
              schema: schema(["action": choice(["start", "continue", "step_over", "step_into", "step_out", "step_back", "reverse_continue", "stop", "state", "eval", "console"]),
                              "path": str("The file to debug (start)"), "expression": str("Python to evaluate (eval)"),
                              "breakpoints": ints("Lines where to stop (start)")],
@@ -483,6 +483,7 @@ extension AgentTools {
             if n == lastCount && !py.running && CBuild.shellBusy == 0 && !ssh.running { still += 1 } else { still = 0 }
             lastCount = n
             if still >= 3 { break }
+            if py.debug != nil { break }
             // it waits for input() (on a remote computer the field is always there: a question is text without a newline)
             if let q = py.term.inputPrompt {
                 if !ssh.running { break }
@@ -503,7 +504,8 @@ extension AgentTools {
             text += q.isEmpty ? "\n(still running after 60 seconds: remote interrupt stops it)"
                               : "\n\(q)\n(the program is waiting for input: send the answer with terminal_run)"
         } else if py.term.inputPrompt != nil { text += "\n(the program is waiting for input: send the answer with terminal_run)" }
-        if (py.running || CBuild.shellBusy > 0) && py.term.inputPrompt == nil { text += "\n(still running after 60 seconds)" }
+        if let d = py.debug { text += "\n(the debugger stopped at line \(d.line): go on with the tool debug)" }
+        else if (py.running || CBuild.shellBusy > 0) && py.term.inputPrompt == nil { text += "\n(still running after 60 seconds)" }
         return AgentResult(text: String(text.suffix(12_000)).isEmpty ? "(no output)" : String(text.suffix(12_000)))
     }
 
@@ -565,17 +567,24 @@ extension AgentTools {
     // waits for the debugger to stop at a (new) line, or for the program to end
     private func waitDebug(_ py: PythonRunner, from: Int?, seconds: Int) async {
         let startCount = py.term.lines.count
-        for _ in 0..<(seconds * 10) {
+        var ran = from != nil
+        for i in 0..<(seconds * 10) {
             try? await Task.sleep(nanoseconds: 100_000_000)
             if let d = py.debug, d.line != from || py.term.lines.count != startCount { return }
-            if py.debug == nil && !py.running { return }
+            if py.running { ran = true }
+            if py.debug == nil && py.term.inputPrompt != nil && py.running { return }
+            // a program just asked for takes a moment to start (from is nil)
+            if py.debug == nil && !py.running && (ran || i > 30) { return }
         }
     }
 
     private func debugState(_ py: PythonRunner) -> String {
         guard let d = py.debug else {
             let tail = py.term.lines.filter { !$0.output }.suffix(15).map(\.text).joined(separator: "\n")
-            return "Not stopped: the program ended (or wasn't started).\nTerminal:\n" + tail
+            if py.running, let q = py.term.inputPrompt {
+                return "Running: the program is waiting for input, send the answer with terminal_run.\nTerminal:\n" + tail + "\n" + q
+            }
+            return (py.running ? "Running, not stopped anywhere." : "Not stopped: the program ended (or wasn't started).") + "\nTerminal:\n" + tail
         }
         var out = "Stopped in \(py.debugFile ?? "?") at line \(d.line), in \(d.function)"
         if let src = py.debugFile.flatMap({ f -> String? in

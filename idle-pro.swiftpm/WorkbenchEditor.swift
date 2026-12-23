@@ -1170,7 +1170,7 @@ extension ContentView {
     func runForChat(_ path: String, _ done: @escaping (String) -> Void) {
         if remote.isConnected { runRemoteForChat(path, done); return }
         guard ws.names.contains(path), Workspace.isRunnable(path) else {
-            done("Can't run \(path): only .py, .js, .ts, .sql, .c, .cpp, .java, .lua and .rb files of the folder can be run.")
+            done("Can't run \(path): only .py, .js, .ts, .sql, .c, .cpp, .java, .go, .lua and .rb files of the folder can be run.")
             return
         }
         guard py.ready, !py.running, py.cellBusy == nil else {

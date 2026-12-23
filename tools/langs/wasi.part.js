@@ -6,11 +6,12 @@ window.runWasm = function (b64, files, dir, name, args, opts) {
     opts = opts || {};
     let told = false;            // the program already said what went wrong (its own error message)
     let code = 0;
+    const tell = function () { told = true; };
     const fds = new Map();
     try {
       await syncFiles(files, dir);
       const FS = pyodide.FS;
-      const module = opts.url ? await langModule(opts.url) : await WebAssembly.compile(unbase64(b64));
+      const module = opts.module ? opts.module : opts.url ? await langModule(opts.url) : await WebAssembly.compile(unbase64(b64));
       let mem = null;
       const decs = [null, new TextDecoder(), new TextDecoder()];
       const pend = ['', '', ''];
@@ -29,7 +30,9 @@ window.runWasm = function (b64, files, dir, name, args, opts) {
         pend[fd] += text;
         let i;
         while ((i = pend[fd].indexOf(NL)) >= 0) {
-          post(fd === 2 ? 'err' : 'out', pend[fd].slice(0, i));
+          const l = pend[fd].slice(0, i), f = fd === 2 ? opts.onErr : opts.onOut;
+          const t = f ? f(l, tell) : l;
+          if (t !== null) post(fd === 2 ? 'err' : 'out', t);
           pend[fd] = pend[fd].slice(i + 1);
         }
       };
@@ -68,7 +71,11 @@ window.runWasm = function (b64, files, dir, name, args, opts) {
         FS.writeFile(root + '/ch', '');
         fds.set(nextFd++, { kind: 'dir', path: root, pre: '/.idle' });
       }
-      const chan = new Channel(opts, dir, function () { told = true; }, function () { flushOut(); });
+      if (opts.tmp) {
+        try { FS.mkdir('/idle-tmp'); } catch (e) {}
+        fds.set(nextFd++, { kind: 'dir', path: '/idle-tmp', pre: '/tmp' });
+      }
+      const chan = new Channel(opts, opts.root === undefined ? dir : opts.root, function () { told = true; }, function () { flushOut(); });
       const resolve = function (dirfd, p) {
         const d = fds.get(dirfd);
         if (!d || d.kind !== 'dir') return null;
@@ -404,6 +411,7 @@ window.runWasm = function (b64, files, dir, name, args, opts) {
         if (e && e.idleExit !== undefined) { code = e.idleExit; } else { flushOut(); throw e; }
       }
       flushOut();
+      if (opts.end) opts.end(code, tell);
       if (code === 134 && uncaught) post('info', 'The program stopped: an exception was thrown and no catch handled it (exit code 134)');
       else if (code !== 0 && !told) post('info', 'The program exited with code ' + code);
     } catch (e) {

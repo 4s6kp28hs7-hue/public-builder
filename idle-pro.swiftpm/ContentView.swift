@@ -1284,21 +1284,22 @@ struct ContentView: View {
             }
             return
         }
-        guard let n = ws.activeName, Workspace.isPython(n), let tv = editor.textView,
+        guard let n = ws.activeName, Workspace.isPython(n) || Workspace.ext(n) == "go", let tv = editor.textView,
               let all = tv.textRange(from: tv.beginningOfDocument, to: tv.endOfDocument) else {
-            AppNotifications.shared.post("Format Document works on Python files.")
+            AppNotifications.shared.post("Format Document works on Python and Go files.")
             return
         }
         let text = tv.text ?? ""
-        lint.format(text, py) { out, msg in
+        let show: (String?, String) -> Void = { out, msg in
             guard let t = out else { AppNotifications.shared.post(msg); return }
-            if t != text {
+            if t != text, tv.text == text {
                 let caret = tv.selectedRange.location
                 tv.replace(all, withText: t)
                 tv.selectedRange = NSRange(location: min(caret, (t as NSString).length), length: 0)
             }
             if !msg.isEmpty { AppNotifications.shared.post(msg) }
         }
+        if Workspace.isPython(n) { lint.format(text, py, done: show) } else { py.formatGo(text, done: show) }
     }
 
     func cycleTab(_ d: Int) {
@@ -2032,7 +2033,7 @@ struct ContentView: View {
         case "history":
             for (i, h) in ShellPromptRow.history.enumerated() { py.log(String(format: "%5d  ", i + 1) + h, .out) }
         case "help":
-            py.log("Commands: python3 [file.py], pip install <package>, gcc / g++ / clang <files> [-o name], ./name, node <file.js>, tsx / ts-node <file.ts>, tsc [files] [--noEmit | --init], java <file.java>, javac <file.java>, lua [file.lua], ruby [file.rb], irb, a && b, ls, pwd, cat <file>, echo, clear, history, date, whoami, exit", .out)
+            py.log("Commands: python3 [file.py], pip install <package>, gcc / g++ / clang <files> [-o name], ./name, node <file.js>, tsx / ts-node <file.ts>, tsc [files] [--noEmit | --init], java <file.java>, javac <file.java>, go run / test / build / fmt, gofmt <file.go>, lua [file.lua], ruby [file.rb], irb, a && b, ls, pwd, cat <file>, echo, clear, history, date, whoami, exit", .out)
         case "python", "python3", "py", ContentView.pythonPath, "/usr/bin/python3":
             if let e = extra { shellPythonExtra(Array(parts.dropFirst()), e) } else { shellPython(Array(parts.dropFirst())) }
         case "pip", "pip3":

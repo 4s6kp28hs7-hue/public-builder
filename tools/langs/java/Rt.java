@@ -62,7 +62,29 @@ public final class Rt {
     private static int depth;
     private static final int MAX = 9000;
 
-    public static void deep() { if (++depth > MAX) { depth -= 50; throw new StackOverflowError(); } }
+    /** true at every 64 calls inside each other: the method can be warmed up (see javaMethod). */
+    public static boolean deep() {
+        if (++depth > MAX) { depth -= 50; throw new StackOverflowError(); }
+        return (depth & 60) == 0 && depth >= 64;
+    }
+    private static final Map<String, Integer> warmed = new HashMap<>();
+    private static int turns;
+    @JSBody(params = { "title", "file", "line" }, script = "globalThis.idleJava.hot(title, file, line);")
+    private static native void hot0(String title, String file, int line);
+    public static void hot(String title, String file, int line) {
+        turns = 0;
+        Integer n = warmed.get(title);
+        if (n != null && n >= 3) return;
+        warmed.put(title, n == null ? 1 : n + 1);
+        hot0(title, file, line);
+        turns = 200000;
+    }
+    public static boolean turn() { return --turns > 0; }
+    public static void rest() {
+        if (turns != 0) return;               // -1: there were no turns to do
+        long end = System.nanoTime() + 4000000;
+        while (System.nanoTime() < end) { }
+    }
     public static void up() { depth--; }
     public static void pass(Throwable e, String file, String name, int line) {
         boolean same = e == last;

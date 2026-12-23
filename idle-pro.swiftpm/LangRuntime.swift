@@ -51,7 +51,15 @@ enum Languages {
                         .init(path: "dist/teavm/compiler.wasm-runtime.js", name: "compiler.wasm-runtime.js", bytes: 16_781, sha256: "4709a64b0b979090bb14999720576d614f13127932109ea3c9638154c04887cc"),
                         .init(path: "dist/teavm/compile-classlib-teavm.bin", name: "compile-classlib-teavm.bin", bytes: 221_666, sha256: "2148f03d1ff554c8114d434cb826d4c4abad9d898df82f9115daa6ac1be16dba"),
                         .init(path: "dist/teavm/runtime-classlib-teavm.bin", name: "runtime-classlib-teavm.bin", bytes: 2_367_751, sha256: "f677a5f6a2e9daa94a1438982737e7778777cf23ec93eca303e49aa9dee45a16")
-                    ], transfer: "about 5 MB"))
+                    ], transfer: "about 5 MB")),
+        RunLanguage(id: "go", name: "Go", version: "1.26", exts: ["go"], command: "go", repl: "",
+                    about: "The official compiler with the whole standard library, goroutines, go test and gofmt. The packages of your folder (go.mod) work; it can't download modules, and there is no network or cgo.",
+                    download: LangDownload(package: "@wasm-oj/toolchain-go@0.2.1", files: [
+                        .init(path: "assets/go-1.26.5-wasip1.webc.gz.bin", name: "tools.gz.bin", bytes: 12_412_445,
+                              sha256: "70a7e359884b09b2e1a622d6ac5cd6e31c334aab519e6dd80dff5e040a9e09e4"),
+                        .init(path: "assets/go-1.26.5-wasip1.stdlib.gz.bin", name: "stdlib.gz.bin", bytes: 29_300_578,
+                              sha256: "aeffc384fdc624544f174ba5fc3c22395717fdbc3c4387d677d20855b6be80d8")
+                    ], transfer: "about 42 MB"))
     ]
 
     static func of(_ path: String) -> RunLanguage? {
@@ -61,7 +69,7 @@ enum Languages {
     static func isSource(_ path: String) -> Bool { of(path) != nil }
     // lua, ruby, irb: the language of a command of the terminal
     static func command(_ c: String) -> RunLanguage? {
-        all.first { $0.command == c || $0.repl == c || (c == "javac" && $0.id == "java") }
+        all.first { $0.command == c || $0.repl == c || (c == "javac" && $0.id == "java") || (c == "gofmt" && $0.id == "go") }
     }
 
     static func folder(_ l: RunLanguage) -> URL {
@@ -78,7 +86,7 @@ enum Languages {
 
     // pyapp://localhost/lang/<name>: a file of the app, or a downloaded one
     static func appFile(_ name: String) -> (Data, String)? {
-        let sets = ["host.js": "LangHost", "boot.lua": "LangBootLua", "boot.rb": "LangBootRuby", "lua.wasm": "LangLua", "java.bin": "LangJava"]
+        let sets = ["host.js": "LangHost", "boot.lua": "LangBootLua", "boot.rb": "LangBootRuby", "lua.wasm": "LangLua", "java.bin": "LangJava", "go.bin": "LangGo"]
         guard let set = sets[name], let d = NSDataAsset(name: set)?.data else { return nil }
         return (d, PyodideScheme.mime(name))
     }
@@ -171,13 +179,35 @@ extension PythonRunner {
     // A program of one of the languages. debug: the breakpoints of every file of that language ([:] = stop at the first
     // line), nil = just run. repl: the interactive mode (name is the folder's file it belongs to, or "")
     func runLanguage(_ l: RunLanguage, name: String, args: [String] = [], files: [String: String],
-                     debug bps: [String: [Int]]? = nil, repl: Bool = false, check: Bool = false) {
+                     debug bps: [String: [Int]]? = nil, repl: Bool = false, check: Bool = false, more: [String: Any] = [:]) {
         var o: [String: Any] = ["lang": l.id, "file": Workspace.displayName(name), "args": args, "repl": repl, "check": check]
+        o.merge(more) { _, new in new }
         if let b = bps { o["debug"] = ["bps": b, "first": !b.values.contains { !$0.isEmpty }] as [String: Any] }
         guard let d = try? JSONSerialization.data(withJSONObject: o, options: [.withoutEscapingSlashes]),
               let j = String(data: d, encoding: .utf8) else { return }
         startPage(repl ? l.repl ?? l.command : name, files: files, script: "lang/host.js", loaded: "window.runLang",
                   debugging: bps != nil, call: "runLang(a[1], a[2], \(j));")
+    }
+
+    // gofmt for Format Document: the new text, or an error (nothing to download, it's in the app)
+    func formatGo(_ text: String, done: @escaping (String?, String) -> Void) {
+        guard ready, !running else { done(nil, "Python is busy or still loading: try again in a moment."); return }
+        let js = """
+        if (!window.goFormatText) await new Promise(function (ok, no) {
+          const s = document.createElement('script');
+          s.src = 'pyapp://localhost/lang/host.js';
+          s.onload = ok;
+          s.onerror = no;
+          document.head.appendChild(s);
+        });
+        return await window.goFormatText(text);
+        """
+        webView.callAsyncJavaScript(js, arguments: ["text": text], in: nil, in: .page) { r in
+            var parts: [String] = []
+            if case .success(let v) = r { parts = v as? [String] ?? [] }
+            guard parts.count == 2 else { done(nil, "The file couldn't be formatted."); return }
+            if parts[1].isEmpty { done(parts[0], "") } else { done(nil, "gofmt: " + parts[1]) }
+        }
     }
 }
 
@@ -187,11 +217,17 @@ extension ContentView {
     private func runnerFor(_ extra: TerminalSession?) -> PythonRunner { extra.map { terms.runner(for: $0) } ?? py }
 
     func runLanguageFile(_ n: String, _ l: RunLanguage, args: [String] = [], extra: TerminalSession? = nil,
-                         echo: Bool = true, debugging: Bool = false, check: Bool = false) {
+                         echo: Bool = true, debugging: Bool = false, check: Bool = false, more: [String: Any] = [:]) {
         if extra == nil { revealTerminal() }
         ws.flush()
+        var args = args
+        // a file of tests runs all the tests of its folder, like go test -v
+        let goTest = l.id == "go" && n.hasSuffix("_test.go")
+        if goTest && more.isEmpty && args.isEmpty { args = ["-v"] }
+        let programArgs = args
         if echo {
-            let cmd = "\(l.command) \(shellCwd)/\(n)"
+            let verb = l.id == "go" ? (goTest ? "go test -v" : "go run") : l.command
+            let cmd = "\(verb) \(shellCwd)/\(n)"
             if let e = extra { e.write(localTerminalPrompt + cmd, .cmd) } else { echoCommand(cmd) }
         }
         if extra == nil { terminalTitle = l.command } else { extra?.runTitle = l.command }
@@ -213,8 +249,8 @@ extension ContentView {
                 runner.compileFailed(file: n, line: 0, message: "\(l.name) isn't on this iPad yet")
                 return
             }
-            ws.loadTextFiles(forFile: n) { files in
-                runner.runLanguage(l, name: n, args: args, files: files, debug: breakpoints, check: check)
+            ws.loadTextFiles(forFile: l.id == "go" ? goModule(n) : n) { files in
+                runner.runLanguage(l, name: n, args: programArgs, files: files, debug: breakpoints, check: check, more: more)
             }
         }
     }
@@ -233,9 +269,117 @@ extension ContentView {
         runLanguageFile(rel, l, args: cmd == "javac" ? [] : Array(args[(i + 1)...]), extra: extra, echo: false, check: cmd == "javac")
     }
 
+    // The go.mod of a file (the packages it imports are in the folders next to it), or the file
+    private func goModule(_ n: String) -> String {
+        var d = Workspace.parent(n)
+        while true {
+            let m = d.isEmpty ? "go.mod" : d + "/go.mod"
+            if ws.names.contains(m) { return m }
+            if d.isEmpty { return n }
+            d = Workspace.parent(d)
+        }
+    }
+
+    // go run / build / vet file or folder, go test [flags] [folder], gofmt, go mod init: what Go does with the files of the folder
+    private func shellGo(_ cmd: String, _ l: RunLanguage, _ args: [String], extra: TerminalSession?) {
+        let out = ShellOut(py: py, extra: extra)
+        let sub = cmd == "gofmt" ? "gofmt" : args.first ?? ""
+        let rest = cmd == "gofmt" ? args : Array(args.dropFirst())
+        // ".", "./x", "x" → the folder ("" = the open one)
+        func folder(_ a: String) -> String {
+            var d = a
+            if d.hasPrefix(shellCwd) { d = String(d.dropFirst(shellCwd.count)) }
+            while d.hasPrefix("./") { d = String(d.dropFirst(2)) }
+            while d.hasPrefix("/") { d = String(d.dropFirst()) }
+            while d.hasSuffix("/") { d = String(d.dropLast()) }
+            return d == "." ? "" : d
+        }
+        // runs with a folder: its name is given with a file that isn't there
+        func inFolder(_ a: String, _ args: [String], check: Bool = false, mode: String) {
+            let d = folder(a)
+            guard ws.names.contains(where: { Workspace.parent($0) == d && $0.hasSuffix(".go") }) else {
+                out.log(d.hasSuffix("...") ? "go: one folder at a time in Idle Pro: go \(sub) ./folder" : "no Go files in \(d.isEmpty ? shellCwd : d)", .err)
+                return
+            }
+            runLanguageFile((d.isEmpty ? "" : d + "/") + " ", l, args: args, extra: extra, echo: false, check: check,
+                            more: ["file": "", "mode": mode, "whole": true])
+        }
+        switch sub {
+        case "version":
+            out.log("go version go1.26.5 wasip1/wasm (inside Idle Pro)", .out)
+        case "run", "build", "vet", "install":
+            let first = rest.firstIndex { !$0.hasPrefix("-") }
+            let target = first.map { rest[$0] } ?? "."
+            var after = first.map { Array(rest[($0 + 1)...]) } ?? []
+            let check = sub != "run"
+            if target.hasSuffix(".go") {
+                guard let rel = shellFile("go", target, out) else { return }
+                while after.first?.hasSuffix(".go") == true { after.removeFirst() }      // the other files are found by themselves
+                runLanguageFile(rel, l, args: check ? [] : after, extra: extra, echo: false, check: check, more: ["mode": "run"])
+            } else {
+                inFolder(target, check ? [] : after, check: check, mode: "run")
+            }
+        case "test":
+            let valued: Set<String> = ["-run", "-bench", "-count", "-timeout", "-skip", "-benchtime", "-cpu", "-parallel", "-fuzz"]
+            var flags: [String] = []
+            var target = "."
+            var i = 0
+            while i < rest.count {
+                if rest[i].hasPrefix("-") {
+                    flags.append(rest[i])
+                    if valued.contains(rest[i]), i + 1 < rest.count { i += 1; flags.append(rest[i]) }
+                } else {
+                    target = rest[i]
+                }
+                i += 1
+            }
+            if target.hasSuffix(".go") {
+                guard let rel = shellFile("go", target, out) else { return }
+                runLanguageFile(rel, l, args: flags, extra: extra, echo: false, more: ["mode": "test"])
+            } else {
+                inFolder(target, flags, mode: "test")
+            }
+        case "gofmt", "fmt":
+            let names = rest.filter { !$0.hasPrefix("-") }
+            var files: [String] = []
+            for a in names.isEmpty ? ["."] : names {
+                if a.hasSuffix(".go") {
+                    guard let rel = shellFile(cmd, a, out) else { return }
+                    files.append(rel)
+                } else {
+                    let d = folder(a.hasSuffix("...") ? String(a.dropLast(3)) : a)
+                    let deep = a.hasSuffix("...")
+                    files += ws.names.filter { $0.hasSuffix(".go") && (Workspace.parent($0) == d || deep && (d.isEmpty || $0.hasPrefix(d + "/"))) }
+                }
+            }
+            guard !files.isEmpty else { out.log("no Go files here", .err); return }
+            let write = sub == "fmt" || rest.contains("-w")
+            goTool(l, extra, ["mode": "fmt", "files": files, "write": write, "show": !write && !rest.contains("-l")])
+        case "mod":
+            guard rest.first == "init", rest.count > 1 else {
+                out.log(rest.first == "tidy" ? "Nothing to do: Go in Idle Pro uses the standard library and the packages of the folder." : "usage: go mod init name", rest.first == "tidy" ? .info : .err)
+                return
+            }
+            guard !ws.names.contains("go.mod") else { out.log("go: go.mod already exists", .err); return }
+            goTool(l, extra, ["mode": "modinit", "name": rest[1]])
+        case "get", "work", "generate", "tool":
+            out.log("go \(sub) isn't available: Go in Idle Pro can't download modules or start other programs. The source of a module can be put in a folder \"vendor\" of the project.", .err)
+        default:
+            out.log("usage: go run file.go [args] (or a folder: go run .), go build / go vet (only the errors), go test [-v] [-run Name] [folder], go fmt, gofmt [-w] file.go, go mod init name, go version", sub.isEmpty || sub == "help" ? .out : .err)
+        }
+    }
+
+    // gofmt and go mod init: nothing is run, and nothing has to be downloaded
+    private func goTool(_ l: RunLanguage, _ extra: TerminalSession?, _ more: [String: Any]) {
+        let runner = runnerFor(extra)
+        ws.flush()
+        ws.loadTextFiles(forFile: nil) { files in runner.runLanguage(l, name: "", files: files, more: more) }
+    }
+
     // lua [file] [args] · ruby … · irb: with no file, the interactive mode
     func shellLanguage(_ cmd: String, _ l: RunLanguage, _ args: [String], extra: TerminalSession?) {
         let out = ShellOut(py: py, extra: extra)
+        if l.id == "go" { shellGo(cmd, l, args, extra: extra); return }
         if ["--version", "-v", "-V"].contains(args.first ?? "") {
             out.log("\(l.name) \(l.version) (WebAssembly, inside Idle Pro)", .out)
             return
@@ -354,6 +498,32 @@ enum WordCompleter {
             "Path": "of", "Thread": "sleep currentThread", "Objects": "equals hash hashCode requireNonNull toString isNull nonNull",
             "Optional": "of empty ofNullable", "LocalDate": "now of parse", "LocalDateTime": "now of parse",
             "": "length charAt substring indexOf lastIndexOf contains startsWith endsWith equals equalsIgnoreCase compareTo toUpperCase toLowerCase trim strip isEmpty isBlank replace split toCharArray chars repeat matches add get set remove size clear addAll containsKey containsValue put getOrDefault putIfAbsent merge computeIfAbsent keySet values entrySet getKey getValue forEach iterator hasNext next nextLine nextInt nextDouble nextBoolean hasNextInt hasNextLine push pop peek poll offer addFirst addLast removeFirst removeLast getFirst getLast sort stream filter map mapToInt mapToObj boxed reduce collect sum average count limit skip distinct sorted anyMatch allMatch noneMatch findFirst toList toArray append insert reverse deleteCharAt setCharAt toString hashCode getClass getMessage printStackTrace name ordinal start join run close readLine"
+        ],
+        "go": [
+            "fmt": "Println Printf Print Sprintf Sprint Sprintln Errorf Fprintf Fprintln Fprint Scan Scanln Scanf Sscanf Sscan Fscan Fscanln Stringer",
+            "strings": "Contains HasPrefix HasSuffix Index LastIndex Split SplitSeq Fields Join Repeat Replace ReplaceAll ToUpper ToLower TrimSpace Trim TrimLeft TrimRight TrimPrefix TrimSuffix Count Cut EqualFold Map NewReader NewReplacer Builder ContainsRune IndexByte",
+            "strconv": "Atoi Itoa ParseInt ParseFloat ParseBool FormatInt FormatFloat Quote Unquote",
+            "math": "Pi E Inf MaxInt MinInt MaxInt64 MinInt64 MaxFloat64 Abs Max Min Pow Sqrt Cbrt Sin Cos Tan Asin Acos Atan Atan2 Exp Log Log2 Log10 Floor Ceil Round Trunc Mod Hypot NaN IsNaN IsInf",
+            "os": "Args Stdin Stdout Stderr Exit ReadFile WriteFile Open Create OpenFile Remove RemoveAll Rename Mkdir MkdirAll ReadDir Stat Getenv Getwd",
+            "bufio": "NewReader NewScanner NewWriter ScanWords ScanLines ScanRunes",
+            "sort": "Ints Strings Float64s Slice SliceStable Sort Stable Search SearchInts Reverse",
+            "slices": "Sort SortFunc Contains Index IndexFunc Max Min Reverse Equal BinarySearch Insert Delete Clone Compact Sorted Collect",
+            "maps": "Keys Values Clone Copy DeleteFunc All",
+            "errors": "New Is As Join Unwrap",
+            "time": "Now Since Until Sleep After Tick NewTimer NewTicker Duration Date Parse Second Millisecond Microsecond Nanosecond Minute Hour RFC3339 UTC Local Month Weekday Time",
+            "sync": "Mutex RWMutex WaitGroup Once OnceFunc Pool Map Cond",
+            "atomic": "Int64 Int32 Bool Value AddInt64 LoadInt64 StoreInt64",
+            "rand": "Intn IntN Int Float64 Perm Shuffle Seed New NewPCG N",
+            "json": "Marshal MarshalIndent Unmarshal NewEncoder NewDecoder",
+            "io": "EOF ReadAll Copy Reader Writer WriteString Pipe",
+            "context": "Background WithCancel WithTimeout WithValue Context Canceled DeadlineExceeded",
+            "regexp": "MustCompile Compile MatchString",
+            "unicode": "IsLetter IsDigit IsSpace IsUpper IsLower IsPunct ToUpper ToLower",
+            "bytes": "Buffer Contains Equal NewReader NewBuffer Split Join",
+            "log": "Println Printf Print Fatal Fatalf Panic SetFlags SetPrefix",
+            "testing": "T B F M Short",
+            "t": "Error Errorf Fatal Fatalf Log Logf Run Helper Skip Parallel Cleanup TempDir",
+            "": "String Error Len Cap Lock Unlock RLock RUnlock Add Done Wait Go Scan Text Err ReadString WriteString WriteByte WriteRune Write Read Close Flush Reset Buffer Split Format Unix Year Month Day Hour Minute Second Sub Before After Equal Seconds Milliseconds Push Pop Less Swap"
         ]
     ]
     private static let noWords: Set<String> = ["plaintext", "markdown", "csv", "tsv", "log", "json", "jsonl", "diff", "restructuredtext", "asciidoc"]

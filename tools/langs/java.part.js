@@ -238,7 +238,15 @@ function javaMethod(c, m, level) {
   const start = o.label();
   if (watched) {
     o.num(lines.get(0) || 1).store('I', LN);
-    if (calls) o.rt('deep', '()V').rt('depth', '()I').store('I', DP);
+    if (calls) {
+      // a deep recursion: WebKit compiles the method well only after many turns, and until then every call takes 850 bytes of
+      // the 1 MB there is (1200 calls). These empty turns, and a few milliseconds to compile, make them 14,000
+      const go = o.label(), turn = o.label();
+      o.rt('deep', '()Z').jump(153, go);
+      o.str(title).str(c.source || '?').num(lines.get(0) || 1).rt('hot', '(Ljava/lang/String;Ljava/lang/String;I)V');
+      o.put(turn).rt('turn', '()Z').jump(154, turn).rt('rest', '()V').put(go);
+      o.rt('depth', '()I').store('I', DP);
+    }
     o.put(start);
   }
   const handlers = new Set(table.map(function (t) { return t[2]; }));
@@ -738,7 +746,7 @@ async function runJava(files, dir, o, base) {
       }
       for (const n of before.keys()) if (!now.has(n)) { try { FS.unlink(home + '/' + n); } catch (e) {} }
     };
-    let used = false, saved = null;
+    let used = false, saved = null, deepest = null;
     const g = globalThis;
     g.teavmFile = { loadFileSystem: function () { used = true; return snapshot(); }, saveFileSystem: function (s) { saved = s; } };
     g.idleJava = {
@@ -751,6 +759,7 @@ async function runJava(files, dir, o, base) {
         return new TextDecoder().decode(chan.read(1e9)).trim();
       },
       tell: function (s) { chan.line(s); },
+      hot: function (title, file, line) { deepest = [title, file, line]; },
       exit: function (n) { over = true; code = n; }
     };
     // an exception thrown here goes through the whole program: Java can't catch it
@@ -803,6 +812,10 @@ async function runJava(files, dir, o, base) {
         : /cast/i.test(m) ? 'java.lang.ClassCastException (inside the library)'
         : /divi/i.test(m) ? 'java.lang.ArithmeticException: / by zero' : m;
       post('err', 'Exception in thread "main" ' + why);
+      if (deepest && /StackOverflow/.test(why)) {
+        post('err', '\tat ' + deepest[0] + '(' + deepest[1] + ':' + deepest[2] + ')');
+        post('errat', JSON.stringify([chan.path(deepest[1]), deepest[2], why]));
+      }
     }
     if (code !== 0 && !told) post('info', 'The program exited with code ' + code);
   } catch (e) {

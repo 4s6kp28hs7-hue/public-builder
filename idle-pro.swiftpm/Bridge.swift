@@ -111,7 +111,13 @@ final class BridgeClient: ObservableObject {
     files whose classes it uses are compiled with it, packages included), or java File.java [args] / javac File.java (only
     the errors) in the terminal; no .class files. Exceptions have Java's messages and lines, the debugger works (eval:
     variables, fields, methods of your classes and of strings and collections, x = value). Missing: Swing, JavaFX, sockets,
-    most of reflection, some rare classes of the library (the compiler says which one). Settings › Languages › Other languages:
+    most of reflection, some rare classes of the library (the compiler says which one).
+    Go 1.26 (.go; the official compiler, downloaded the first time, about 42 MB) too: run_file on a file of package main builds it
+    with the rest of its package (in a folder with more programs, with the files it needs) and the folders it imports (they need a
+    go.mod: go mod init name); on a file x_test.go it runs go test -v. In the terminal: go run file.go / ., go build and go vet
+    (only the errors), go test [-v] [-run Name] [folder], go fmt, gofmt [-w] file.go, go mod init name. Goroutines, the whole
+    standard library and the debugger work (every goroutine; eval: expressions, calls of the functions of the program and of
+    strings, strconv, math, fmt…, x = value). Missing: modules to download (a folder "vendor" works), network, cgo. Settings › Languages › Other languages:
     settings.language:<id>/download, /remove.
     Testing like VS Code: the tool tests (list, run with ids / path / failed: true, results) runs pytest inside the app
     (unittest classes too, also offline) and returns every failure with its line and traceback: write tests in

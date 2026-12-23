@@ -3,7 +3,7 @@
 // other languages (Lua, Ruby…). An interpreter gets a folder /.idle with its start-up script (boot.*) and a channel, the
 // file /.idle/ch: one JSON message per line.
 //   program → app   E[file, line, message]   an error the program didn't catch (marked in the editor)
-//                   L{file, line, func, depth, locals, globals, stack}   debugging: about to run this line
+//                   L{file, line, func, depth, locals, globals, stack, thread}   debugging: about to run this line
 //                   V[text, failed, snapshot or null]   the value of an expression asked with eval:
 //   app → program   go · stop · eval:<expression>   (after every L and V)
 //                   fast:<TAB>raw<TAB>file<TAB>lines…   like go, but from now on only these lines are told (and, if raw >= 0, the
@@ -107,8 +107,8 @@ class Debugger {
     this.hist.push(h);
     this.since++;
     if (this.hist.length > HISTORY) this.hist.splice(0, 500);
-    const stop = this.fast || this.at(h) || this.mode === 'into' || (this.mode === 'over' && h.depth <= this.target)
-      || (this.mode === 'out' && h.depth < this.target);
+    const stop = this.fast || this.at(h) || this.mode === 'into' || (this.mode === 'over' && h.depth <= this.target && h.thread === this.thread)
+      || (this.mode === 'out' && h.depth < this.target && h.thread === this.thread);
     if (!stop) {
       if (this.since === 1) this.start = performance.now();
       if (this.since < SLOW && (this.since < 100 || performance.now() - this.start < 400)) { this.chan.reply('go'); return; }
@@ -154,10 +154,10 @@ class Debugger {
     this.watch();
   }
   // the next recorded step for a forward command while looking at the past (-1 = the present)
-  forward(mode, d0) {
+  forward(mode, d0, t0) {
     for (let j = this.pos + 1; j < this.hist.length; j++) {
       const h = this.hist[j];
-      if (mode === 'into' || this.at(h) || (mode === 'over' && h.depth <= d0) || (mode === 'out' && h.depth < d0)) return j;
+      if (mode === 'into' || this.at(h) || (mode === 'over' && h.depth <= d0 && h.thread === t0) || (mode === 'out' && h.depth < d0 && h.thread === t0)) return j;
     }
     return -1;
   }
@@ -191,11 +191,12 @@ class Debugger {
       }
       const mode = (cmd === 'into' || cmd === 'over' || cmd === 'out') ? cmd : 'continue';
       if (this.pos < live) {
-        const j = this.forward(mode, h.depth);
+        const j = this.forward(mode, h.depth, h.thread);
         if (j >= 0) { this.pos = j; this.watch(); return; }
       }
       this.mode = mode;
       this.target = h.depth;
+      this.thread = h.thread;      // Go: over and out stay in their goroutine
       this.raw = h.raw;
       this.chan.reply('go');
       return;

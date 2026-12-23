@@ -60,6 +60,8 @@ window.runLang = async function (files, dir, o) {
         start: function (inst) { r.start(inst, ['ruby', '-EUTF-8', '-e_=0'], "eval(File.read('/.idle/boot.rb'), TOPLEVEL_BINDING.dup, '/.idle/boot.rb')"); } });
     } else if (o.lang === 'java') {
       await runJava(files, dir, o, base);
+    } else if (o.lang === 'go') {
+      await runGo(files, dir, o, base);
     } else throw new Error('unknown language ' + o.lang);
   } catch (e) {
     post('err', 'Runtime error: ' + String((e && e.message) || e));
