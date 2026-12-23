@@ -39,13 +39,25 @@ enum SettingsJSON {
             ("idle.ai.cursor", q(s.aiCursor.rawValue)),
             ("idle.cheatSheet.enabled", b(s.cheatEnabled))
         ]
+        // the icons of the files: "custom" = the picture chosen by the user in Settings › Icons
+        let icons = s.fileIcons
+        let ownLines: [String] = icons.types.keys.sorted().map { k in "        " + q(k) + ": " + q(icons.types[k] ?? "") }
+        let own: String = ownLines.isEmpty ? "{}" : "{\n" + ownLines.joined(separator: ",\n") + "\n    }"
+        let folderColor: String = icons.folderColor.map { q(Hex.string($0)) } ?? q("theme")
+        let iconRows: [(String, String)] = [
+            ("idle.icons.files", q(icons.packStyle.rawValue)),
+            ("idle.icons.types", own),
+            ("idle.icons.folders", b(icons.folders)),
+            ("idle.icons.folderColor", folderColor)
+        ]
         // what Run types on a remote computer, by extension or language (like the Code Runner extension)
         let map = RemoteSession.executorMap
         let runs = map.isEmpty ? "{}" : "{\n" + map.sorted { $0.key < $1.key }.map { "        \(q($0.key)): \(q($0.value.replacingOccurrences(of: "\\", with: "\\\\")))" }.joined(separator: ",\n") + "\n    }"
-        let all = rows + [("code-runner.executorMap", runs)]
+        let all = rows + iconRows + [("code-runner.executorMap", runs)]
         var out = "// Your settings: change a value and save (⌘S or the Save button) to apply it.\n"
         out += "// code-runner.executorMap: how Run starts a file on a remote computer (SSH), like {\"py\": \"python3 -u $fileName\"}.\n"
-        out += "// workbench.colorTheme and workbench.syntaxColors take the name shown in Settings.\n{\n"
+        out += "// workbench.colorTheme and workbench.syntaxColors take the name shown in Settings.\n"
+        out += "// idle.icons.files: default, original or classic. idle.icons.types: one type at a time, like {\"python\": \"original\"} (also material, custom).\n{\n"
         out += all.enumerated().map { pair in
             "    \"\(pair.element.0)\": \(pair.element.1)" + (pair.offset < all.count - 1 ? "," : "")
         }.joined(separator: "\n")
@@ -99,6 +111,7 @@ enum SettingsJSON {
             if let c = (v as? String).flatMap({ AICursor(rawValue: $0) }) { s.aiCursor = c }
             else { problems.append("idle.ai.cursor must be \"off\", \"default\" or \"full\"") }
         }
+        applyIcons(obj, s, &problems)
         bool("idle.visualize.enabled") { s.vizEnabled = $0 }
         bool("idle.cheatSheet.enabled") { s.cheatEnabled = $0 }
         if let v = obj["code-runner.executorMap"] {
@@ -111,10 +124,50 @@ enum SettingsJSON {
                                   "idle.inlineProblems.enabled", "window.menuBarVisibility",
                                   "workbench.activityBar.visible", "workbench.statusBar.visible",
                                   "editor.guides.indentation", "editor.quickSuggestions", "terminal.hideWhileTyping",
-                                  "python.version", "idle.ai.cursor", "idle.visualize.enabled", "idle.cheatSheet.enabled", "idle.pdfPanel.enabled"]
+                                  "python.version", "idle.ai.cursor", "idle.visualize.enabled", "idle.cheatSheet.enabled", "idle.pdfPanel.enabled",
+                                  "idle.icons.files", "idle.icons.types", "idle.icons.folders", "idle.icons.folderColor"]
         let unknown = obj.keys.filter { !known.contains($0) }.sorted()
         if !unknown.isEmpty { problems.append("unknown setting \(unknown.joined(separator: ", "))") }
         return problems.isEmpty ? nil : "Saved, but: " + problems.joined(separator: "; ")
+    }
+}
+
+extension SettingsJSON {
+    private static func applyIcons(_ obj: [String: Any], _ s: SettingsStore, _ problems: inout [String]) {
+        var p = s.fileIcons
+        if let v = obj["idle.icons.files"] {
+            if let n = v as? String, let style = FileIconStyle(rawValue: n), style != .material { p.pack = style.rawValue }
+            else { problems.append("idle.icons.files must be \"default\", \"original\" or \"classic\"") }
+        }
+        if let v = obj["idle.icons.types"] {
+            if let m = v as? [String: String] {
+                var types: [String: String] = [:]
+                for (id, value) in m {
+                    guard let t = FileIcons.byID[id] else {
+                        problems.append("unknown type \(id) in idle.icons.types")
+                        continue
+                    }
+                    if value == FileIconPrefs.custom {
+                        if p.images[id] != nil { types[id] = value }
+                        else { problems.append("\(id) has no picture yet: the user chooses it in Settings › Icons") }
+                    } else if let style = FileIconStyle(rawValue: value), t.styles.contains(style) {
+                        types[id] = value
+                    } else {
+                        problems.append("\(id) in idle.icons.types can be " + t.styles.map(\.rawValue).joined(separator: ", "))
+                    }
+                }
+                p.types = types
+            } else { problems.append("idle.icons.types must be like {\"python\": \"original\"}") }
+        }
+        if let v = obj["idle.icons.folders"] {
+            if let on = v as? Bool { p.folders = on } else { problems.append("idle.icons.folders must be true or false") }
+        }
+        if let v = obj["idle.icons.folderColor"] {
+            if let h = v as? String, h == "theme" { p.folderColor = nil }
+            else if let h = v as? String, let c = Hex.parse(h) { p.folderColor = c }
+            else { problems.append("idle.icons.folderColor must be \"theme\" or like \"#3FA9F5\"") }
+        }
+        if p != s.fileIcons { s.fileIcons = p }
     }
 }
 

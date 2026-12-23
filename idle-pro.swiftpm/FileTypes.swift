@@ -226,7 +226,7 @@ enum FileTypes {
     }
 }
 
-// MARK: - The icons of the Explorer and of the tabs (in the spirit of Seti, the icon theme of VS Code)
+// MARK: - The "Classic" icons of the files: one color, in the spirit of Seti (the others are in FileIcons.swift)
 
 extension FileIcon {
     static func style(for path: String) -> (CI, Color) {

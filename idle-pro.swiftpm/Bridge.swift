@@ -122,9 +122,12 @@ final class BridgeClient: ObservableObject {
     Menus: tap menu:menubar.File (or menu:editor.more.0, menu:explorer.more…) then menuitem:<title>; long_press opens the
     right-click / long-press menu of a file, a tab, the code (editor.code:<file>), a commit, a variable or the gear. title.customizeLayout opens Customize Layout (customizeLayout.menuBar, .activityBar, .primarySideBar, .secondarySideBar, .panel, .statusBar, .zenMode toggles). title.commandCenter opens Quick Open: type in palette.input
     (">" for commands), then tap palette.item:<title>. Settings (activity.settings): settings.<name> switches,
-    settings.theme:<name>, settings.fontSize.increase…; its pages: settings.section:Appearance, Editor, Layout, AI,
+    settings.theme:<name>, settings.fontSize.increase…; its pages: settings.section:Appearance, Icons, Editor, Layout, AI,
     Languages, Browser, Storage, About; settings.search finds a setting in any page. Storage: sizes and
     settings.storage.<kind>/free (asks the user first).
+    Icons: settings.icons.pack.<default, original, classic> changes every file icon, settings.icon:<type> opens the choice of
+    one type (settings.iconChoice.<style>, .reset, .done; its own picture is picked by the user), settings.icons.folders and
+    settings.icons.folderColor:<name> are for the folders; or update_settings with idle.icons.files / types / folders / folderColor.
     Windows (Accounts, Select Interpreter, Git, Visualize, Focus, About, extensions…): <id>.close closes them; their
     buttons without an id are a11y:<label>. Source Control: scm.message, scm.commitButton, scm.change:<path>/stage.
     When the terminal shows lines you typed, they are marked in orange with your name.
@@ -664,7 +667,7 @@ struct ConnectorView: View {
                     Button("Clear") { bridge.clearEvents() }
                         .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(VS.descFg)
                 }
-                ForEach(bridge.events) { ev in
+                ForEach(inSettings ? Array(bridge.events.prefix(5)) : bridge.events) { ev in
                     HStack(spacing: 6) {
                         Codicon(ev.failed ? .close : .check, size: 13, color: ev.failed ? Color(hex: 0xF14C4C) : Color(hex: 0x89D185))
                         VStack(alignment: .leading, spacing: 1) {

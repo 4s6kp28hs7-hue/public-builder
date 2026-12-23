@@ -345,11 +345,14 @@ final class SettingsStore: ObservableObject {
     @Published var showActivityBar: Bool { didSet { UserDefaults.standard.set(showActivityBar, forKey: "set.showActivityBar") } }
     @Published var showStatusBar: Bool { didSet { UserDefaults.standard.set(showStatusBar, forKey: "set.showStatusBar") } }
     
+    // the icons of the files and of the folders (FileIcons.swift)
+    @Published var fileIcons: FileIconPrefs { didSet { if fileIcons != oldValue { fileIcons.save() } } }
     // the pointer of the AI at work: off, default, full (AgentShow.swift)
     @Published var aiCursor: AICursor { didSet { UserDefaults.standard.set(aiCursor.rawValue, forKey: "set.aiCursor") } }
     
     private init() {
         let d = UserDefaults.standard
+        fileIcons = FileIconPrefs.load()
         aiCursor = AICursor(rawValue: d.string(forKey: "set.aiCursor") ?? "") ?? .normal
         let accent = UInt32(d.object(forKey: "set.accent") as? Int ?? Int(SettingsStore.defaultAccent))
         accentHex = accent

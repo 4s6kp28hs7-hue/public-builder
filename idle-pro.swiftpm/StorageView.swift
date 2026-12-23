@@ -91,7 +91,25 @@ enum StorageKind: String, CaseIterable, Identifiable {
         }
     }
 
-    // what the question says before deleting
+    // the title of the question before deleting
+    var question: String {
+        switch self {
+        case .files: return ""
+        case .python: return "Delete the unused Python versions?"
+        case .libraries: return "Delete all the Python libraries?"
+        case .pypi: return "Delete everything installed from PyPI?"
+        case .clang: return "Remove the C / C++ compiler?"
+        case .webTools: return "Delete the DevTools and previews files?"
+        case .chats: return "Delete all the chats?"
+        case .history: return "Clear the Local History?"
+        case .trash: return "Empty the deleted files?"
+        case .browser: return "Clear cookies and website data?"
+        case .remote: return "Delete the copies of the remote folders?"
+        case .temporary: return "Clear the temporary files?"
+        }
+    }
+
+    // what it says under the title
     var warning: String {
         switch self {
         case .files: return ""
@@ -138,7 +156,6 @@ final class StorageModel: ObservableObject {
         let clang = web.appendingPathComponent(ClangHost.package, isDirectory: true)
         let trash = Workspace.trashRoot
         let temporary = fm.temporaryDirectory
-        let cached = Int64(URLCache.shared.currentDiskUsage)
         DispatchQueue.global(qos: .userInitiated).async {
             var out: [StorageKind: Int64] = [:]
             var versions: Int64 = 0
@@ -160,7 +177,7 @@ final class StorageModel: ObservableObject {
             out[.trash] = StorageModel.bytes(trash)
             out[.browser] = StorageModel.bytes(library.appendingPathComponent("WebKit", isDirectory: true))
             out[.remote] = StorageModel.bytes(caches.appendingPathComponent("Remote", isDirectory: true))
-            out[.temporary] = StorageModel.bytes(temporary) + cached
+            out[.temporary] = StorageModel.leftovers(temporary).reduce(Int64(0)) { $0 + StorageModel.bytes($1) }
             let result = out
             let values = try? documents.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
             let available: Int64 = values?.volumeAvailableCapacityForImportantUsage ?? 0
@@ -173,8 +190,20 @@ final class StorageModel: ObservableObject {
         }
     }
 
+    // the temporary files that can go: the ones of the last hour can still be in use (an export being shared…)
+    nonisolated static func leftovers(_ folder: URL) -> [URL] {
+        let old = Date().addingTimeInterval(-3600)
+        let list = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        return list.filter { u in
+            let d = (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? Date()
+            return d < old
+        }
+    }
+
+    // a folder with everything in it, or one file
     nonisolated static func bytes(_ folder: URL) -> Int64 {
         let keys: [URLResourceKey] = [.fileSizeKey, .isRegularFileKey]
+        if let v = try? folder.resourceValues(forKeys: Set(keys)), v.isRegularFile == true { return Int64(v.fileSize ?? 0) }
         guard let e = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys) else { return 0 }
         var total: Int64 = 0
         while let u = e.nextObject() as? URL {
@@ -254,13 +283,7 @@ final class StorageModel: ObservableObject {
             try? fm.removeItem(at: caches.appendingPathComponent("Remote", isDirectory: true))
         case .temporary:
             URLCache.shared.removeAllCachedResponses()
-            // the ones of the last hour can still be in use (an export that is being shared…)
-            let old = Date().addingTimeInterval(-3600)
-            let list = (try? fm.contentsOfDirectory(at: fm.temporaryDirectory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-            for u in list {
-                let d = (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? Date()
-                if d < old { try? fm.removeItem(at: u) }
-            }
+            for u in StorageModel.leftovers(fm.temporaryDirectory) { try? fm.removeItem(at: u) }
         }
         // some of them finish a moment later (chats, websites)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self.refresh() }

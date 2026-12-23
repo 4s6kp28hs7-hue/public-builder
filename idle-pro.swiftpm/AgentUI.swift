@@ -1290,7 +1290,7 @@ final class AgentPointer {
         bar.isUserInteractionEnabled = false
         let g = CAGradientLayer()
         g.frame = bar.bounds
-        g.colors = [UIColor.clear.cgColor, AgentPointerView.orange.withAlphaComponent(0.35).cgColor]
+        g.colors = [UIColor.clear.cgColor, AgentPointerView.orange.withAlphaComponent(0.12).cgColor]
         bar.layer.addSublayer(g)
         w.addSubview(bar)
         UIView.animate(withDuration: 0.8, delay: 0, options: [.curveEaseInOut]) {

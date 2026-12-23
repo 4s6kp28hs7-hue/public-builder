@@ -339,7 +339,7 @@ struct ThemeEditorWindow<Canvas: View, Inspector: View>: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .background(sel ? Color(uiColor: UIColor(hex: Theme.bg.listActiveSel)) : Color.clear)
+        .background(sel ? VS.listActiveSel : Color.clear)
         .overlay(alignment: .leading) { if sel { VS.accent.frame(width: 2) } }
         .agentControl("themeEditor.preset:" + p.name, "Start from " + p.name, role: "option", selected: sel) { onPreset(p.id) }
     }
@@ -403,7 +403,7 @@ struct ColorInspector<Item: Identifiable & Hashable>: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .background(sel ? Color(uiColor: UIColor(hex: Theme.bg.listActiveSel)) : Color.clear)
+        .background(sel ? VS.listActiveSel : Color.clear)
         .overlay(alignment: .leading) { if sel { VS.accent.frame(width: 2) } }
         .agentControl("themeEditor.part:" + title(it), title(it) + " — " + Hex.string(color(it)) + (isLinked(it) ? " (follows the accent color)" : ""), role: "item", selected: sel) {
             selected = it

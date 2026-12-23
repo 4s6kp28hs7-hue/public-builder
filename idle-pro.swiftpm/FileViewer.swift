@@ -75,8 +75,7 @@ struct FileViewer: View {
 
     private var previewBar: some View {
         HStack(spacing: 6) {
-            let st = FileIcon.style(for: path)
-            Codicon(st.0, size: 14, color: st.1)
+            FileIcon(path: path, size: 14)
             Text(subtitle)
                 .font(.system(size: 12))
                 .foregroundStyle(VS.descFg)
@@ -97,8 +96,7 @@ struct FileViewer: View {
 
     private var message: some View {
         VStack(spacing: 14) {
-            let st = FileIcon.style(for: path)
-            Codicon(st.0, size: 48, color: st.1)
+            FileIcon(path: path, size: 48)
             Text(name)
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(VS.fg)

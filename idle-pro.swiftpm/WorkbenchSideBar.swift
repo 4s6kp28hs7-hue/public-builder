@@ -350,6 +350,7 @@ extension ContentView {
         return HStack(spacing: 0) {
             Codicon(open ? .chevronDown : .chevronRight, size: 16, color: VS.fg)
                 .frame(width: 16)
+            if settings.fileIcons.folders { FolderIcon().padding(.leading, 6) }
             Text(row.name)
                 .font(.system(size: 13))
                 .foregroundStyle(VS.fg)
@@ -386,6 +387,7 @@ extension ContentView {
         HStack(spacing: 6) {
             if folder {
                 Codicon(.chevronRight, size: 16, color: VS.fg)
+                if settings.fileIcons.folders { FolderIcon() }
             } else {
                 Color.clear.frame(width: 16)
                 FileIcon(path: inlineText.isEmpty ? "x.py" : inlineText)

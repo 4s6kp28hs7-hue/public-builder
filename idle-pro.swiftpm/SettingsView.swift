@@ -5,7 +5,7 @@ enum AppInfo {
     static let version = "2.0.0 Pro"
     // The version of GitHub: the IPA gets it from the build workflow (Info.plist "IdleBuild"); a Swift
     // Playgrounds zip shows the build it will become and the commit it starts from
-    static let playgroundsBuild = "build-101 · 14acacb (non-store)"
+    static let playgroundsBuild = "build-102 · 350a494 (non-store)"
     static var build: String { (Bundle.main.object(forInfoDictionaryKey: "IdleBuild") as? String) ?? playgroundsBuild }
     // what the connected AI reads (get_state, the instructions of the connector and of the chats)
     static var forAI: String { "Idle Pro \(version), \(build)" }
@@ -18,7 +18,7 @@ enum AppInfo {
 // A search shows the settings that match from every page.
 
 enum SettingsSection: String, CaseIterable, Identifiable {
-    case appearance = "Appearance", editor = "Editor", layout = "Layout", ai = "AI", languages = "Languages",
+    case appearance = "Appearance", icons = "Icons", editor = "Editor", layout = "Layout", ai = "AI", languages = "Languages",
          browser = "Browser", storage = "Storage", about = "About"
 
     var id: String { rawValue }
@@ -26,6 +26,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     var icon: CI {
         switch self {
         case .appearance: return .symbolColor
+        case .icons: return .fileMedia
         case .editor: return .code
         case .layout: return .layout
         case .ai: return .sparkle
@@ -135,6 +136,8 @@ struct SettingsOverlay: View {
     @State private var query = ""                                // the search of the Python libraries
     @State private var pipName = ""
     @State private var question: SettingsQuestion?
+    @State private var iconSearch = ""
+    @State private var iconType: FileIconType?                   // the type whose icon is being chosen
     @State private var themeEditor: ThemeEditorTarget?           // the Custom theme window
     @FocusState private var searching: Bool
 
@@ -198,10 +201,13 @@ struct SettingsOverlay: View {
             }
         }
         .background(VS.editor)
+        .overlay { if let t = iconType { FileIconCard(type: t) { iconType = nil }.id(t.id) } }
         .overlay { questionCard }
         .background {
             // Esc: first the question, then the window
-            Button("") { if question != nil { question = nil } else { onClose() } }
+            Button("") {
+                if question != nil { question = nil } else if iconType != nil { iconType = nil } else { onClose() }
+            }
                 .keyboardShortcut(.cancelAction).opacity(0).allowsHitTesting(false)
         }
     }
@@ -367,6 +373,7 @@ struct SettingsOverlay: View {
     private func groups(_ s: SettingsSection) -> [SettingGroup] {
         switch s {
         case .appearance: return appearanceGroups
+        case .icons: return iconGroups
         case .editor: return editorGroups
         case .layout: return layoutGroups
         case .ai: return aiGroups
@@ -444,10 +451,8 @@ struct SettingsOverlay: View {
     }
 
     private var accentRow: some View {
-        HStack(alignment: .top, spacing: 10) {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 34), spacing: 10)], alignment: .leading, spacing: 10) {
-                ForEach(AccentPreset.all) { p in accentDot(p) }
-            }
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 34, maximum: 34), spacing: 12)], alignment: .leading, spacing: 10) {
+            ForEach(AccentPreset.all) { p in accentDot(p) }
             accentWheel
         }
     }
@@ -614,6 +619,77 @@ struct SettingsOverlay: View {
         }
         .buttonStyle(.plain)
         .agentControl(agentID, "Custom… (new theme: opens the theme editor)", action: action)
+    }
+
+    // MARK: Icons
+
+    private var iconGroups: [SettingGroup] {
+        let folders = $settings.fileIcons.folders
+        let pack = SettingItem(id: "icons.pack", title: "File icons", detail: "For every type at once. The pictures you added stay.",
+                               keywords: "icon theme original classic default logo", wide: true) { AnyView(IconPackPicker()) }
+        let folderSwitch = toggle("icons.folders", "Folder icons", "A folder next to the arrow, in the Explorer.", folders,
+                                  keywords: "directory mac")
+        let folderColor = SettingItem(id: "icons.folderColor", title: "Color of the folders",
+                                      detail: "The first one follows the accent color of the theme.",
+                                      keywords: "folder colour icon", wide: true) { AnyView(FolderColorRow()) }
+        var out: [SettingGroup] = []
+        out.append(SettingGroup(title: "All the files", items: [pack]))
+        out.append(SettingGroup(title: "Folders", items: [folderSwitch, folderColor]))
+        out.append(SettingGroup(title: "One type at a time", items: [iconSearchItem]))
+        let general: Set<String> = ["icon", "icons", "file", "files"]
+        let asked: [String] = words.filter { !general.contains($0) }
+        let filter: [String] = iconSearch.lowercased().split(separator: " ").map(String.init)
+        for c in FileIconCatalog.categories {
+            let all = FileIconCatalog.types.filter { $0.category == c && $0.matches(filter) }
+            if all.isEmpty { continue }
+            // a search of the whole window shows only the types it names
+            let named: [FileIconType] = all.filter { t in asked.contains { w in t.matches([w]) } }
+            let shown: [FileIconType] = named.isEmpty ? all : named
+            let names: [String] = all.map { $0.name + " " + $0.files }
+            let grid = SettingItem(id: "icons." + c, title: "", keywords: "file icons " + names.joined(separator: " "), wide: true) {
+                AnyView(FileIconGrid(types: shown) { t in iconType = t })
+            }
+            out.append(SettingGroup(title: c, items: [grid]))
+        }
+        return out
+    }
+
+    private var iconSearchItem: SettingItem {
+        SettingItem(id: "icons.search", title: "Choose the icon of a type",
+                    detail: "Tap a type to pick another icon or to use your own picture. A dot marks the ones you changed.",
+                    keywords: "icon custom picture png upload import reset", wide: true) {
+            AnyView(
+                HStack(spacing: 8) {
+                    HStack(spacing: 6) {
+                        Codicon(.search, size: 14, color: VS.descFg)
+                        TextField("", text: $iconSearch, prompt: Text("Python, .cpp, Dockerfile…").foregroundStyle(Color(hex: 0x989898)))
+                            .font(.system(size: 13)).foregroundStyle(VS.fg)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .agentField("settings.icons.search", "Search a type of file", text: $iconSearch)
+                        if !iconSearch.isEmpty {
+                            ActionButton(icon: .close, help: "Clear", size: 18, iconSize: 12, agentID: "settings.icons.search.clear") { iconSearch = "" }
+                        }
+                    }
+                    .padding(.horizontal, 6).frame(height: 28)
+                    .background(VS.input, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(VS.inputBorder, lineWidth: 1))
+                    SettingsButton(title: "Reset All…", id: "settings.icons.resetAll", label: "Reset all the file icons", secondary: true,
+                                   enabled: iconsChanged) { askResetIcons() }
+                }
+            )
+        }
+    }
+
+    private var iconsChanged: Bool {
+        let p = settings.fileIcons
+        return p.packStyle != .standard || !p.types.isEmpty || !p.images.isEmpty
+    }
+
+    private func askResetIcons() {
+        question = SettingsQuestion(title: "Reset all the file icons?",
+                                    message: "Every type goes back to its default icon, and the pictures you added are deleted. The folder icons don't change.",
+                                    button: "Reset") { FileIcons.resetAll() }
     }
 
     // MARK: Editor
@@ -927,7 +1003,7 @@ struct SettingsOverlay: View {
     }
 
     private func askToFree(_ k: StorageKind) {
-        question = SettingsQuestion(title: "\(k.button ?? "Clear"): \(k.title)?", message: k.warning, button: k.button ?? "Clear") {
+        question = SettingsQuestion(title: k.question, message: k.warning, button: k.button ?? "Clear") {
             StorageModel.shared.clear(k, deleteChats: onDeleteChats)
         }
     }
@@ -964,7 +1040,7 @@ struct SyntaxPreview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             line([("def ", theme.keyword), ("area", theme.function), ("(r):", theme.text)])
-            line([("  return ", theme.keyword), ("3.14", theme.number), (" * r * r", theme.text)])
+            line([("  return ", theme.keyword), ("3.14", theme.number), (" * r", theme.text)])
             line([("print", theme.builtin), ("(", theme.text), ("\"Area\"", theme.string), (", ", theme.text),
                   ("True", theme.constant), (")", theme.text)])
             line([("# done", theme.comment)])
@@ -1078,7 +1154,8 @@ struct AboutOverlay: View {
                         .textSelection(.enabled)
                     Text("Developed by \(AppInfo.author)").font(.callout.weight(.semibold)).foregroundStyle(Color.white)
                     Text(AppInfo.year).font(.callout).foregroundStyle(.secondary)
-                    Text("Icons: Codicons © Microsoft, CC BY 4.0").font(.caption).foregroundStyle(.secondary)
+                    Text("Icons: Codicons © Microsoft, CC BY 4.0 · Files: Material Icon Theme © Material Extensions and Devicon © konpa (MIT)")
+                        .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         .padding(.top, 6)
                     Text("DevTools: chii and chobitsu © liriliri (MIT), Chrome DevTools frontend © The Chromium Authors (BSD) · Markdown: marked © Christopher Jeffrey (MIT)")
                         .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)

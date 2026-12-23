@@ -18,13 +18,14 @@ struct SettingsSnapshot: Codable, Equatable {
     var hideTerminal: Bool
     var viz: Bool
     var python: String
+    var fileIcons: FileIconPrefs?       // nil: saved before the icons could be chosen
 
     static func current() -> SettingsSnapshot {
         let s = SettingsStore.shared
         return SettingsSnapshot(accent: s.accentHex, theme: s.backgroundID, syntax: s.syntaxThemeID,
                                 fontSize: s.editorFontSize, autocomplete: s.autocompleteEnabled,
                                 cheat: s.cheatEnabled, pdf: s.pdfEnabled, hideTerminal: s.hideTerminalWhileTyping,
-                                viz: s.vizEnabled, python: s.pythonVersion)
+                                viz: s.vizEnabled, python: s.pythonVersion, fileIcons: s.fileIcons)
     }
 
     func apply() {
@@ -39,6 +40,7 @@ struct SettingsSnapshot: Codable, Equatable {
         if s.hideTerminalWhileTyping != hideTerminal { s.hideTerminalWhileTyping = hideTerminal }
         if s.vizEnabled != viz { s.vizEnabled = viz }
         if s.pythonVersion != python { s.pythonVersion = python }
+        if let i = fileIcons, s.fileIcons != i { s.fileIcons = i }
     }
 }
 

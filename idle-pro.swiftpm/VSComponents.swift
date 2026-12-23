@@ -373,30 +373,6 @@ private struct MenuRow: View {
     }
 }
 
-// MARK: - File icons (in the spirit of the Seti icon theme that VS Code uses by default)
-
-struct FileIcon: View {
-    let path: String
-    var size: CGFloat = 16
-
-    var body: some View {
-        if Workspace.isPython(path) {
-            PythonLogo(size: size - 2).frame(width: size, height: size)
-        } else if FileTypes.languageID(path) == "swift" {
-            // the Swift bird of SF Symbols (Apple allows it only to mean Swift), in the orange of Swift
-            Image(systemName: "swift")
-                .font(.system(size: size - 3, weight: .semibold))
-                .foregroundStyle(Color(hex: 0xF05138))
-                .frame(width: size, height: size)
-        } else {
-            let st = FileIcon.style(for: path)
-            Codicon(st.0, size: size, color: st.1)
-        }
-    }
-    // style(for:) is in FileTypes.swift (one icon per language and per kind of file)
-}
-
-
 // MARK: - Cards of the modern UI (side bar, editor, panel, secondary side bar)
 
 extension View {
