@@ -5,7 +5,7 @@ enum AppInfo {
     static let version = "2.0.0 Pro"
     // The version of GitHub: the IPA gets it from the build workflow (Info.plist "IdleBuild"); a Swift
     // Playgrounds zip shows the build it will become and the commit it starts from
-    static let playgroundsBuild = "build-103 · df991a0 (non-store)"
+    static let playgroundsBuild = "build-104 · deb9a87 (non-store)"
     static var build: String { (Bundle.main.object(forInfoDictionaryKey: "IdleBuild") as? String) ?? playgroundsBuild }
     // what the connected AI reads (get_state, the instructions of the connector and of the chats)
     static var forAI: String { "Idle Pro \(version), \(build)" }
@@ -1162,7 +1162,7 @@ struct AboutOverlay: View {
                         .padding(.top, 6)
                     Text("DevTools: chii and chobitsu © liriliri (MIT), Chrome DevTools frontend © The Chromium Authors (BSD) · Markdown: marked © Christopher Jeffrey (MIT)")
                         .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    Text("C/C++: clang and lld (LLVM, Apache 2.0 with LLVM exceptions) via YoWASP, wasi-libc and libc++ of wasi-sdk · TypeScript \(TSHost.version) © Microsoft (Apache 2.0) · Lua © Lua.org, PUC-Rio (MIT) · Ruby © Yukihiro Matsumoto and others (BSD 2-Clause), ruby.wasm (MIT)")
+                    Text("C/C++: clang and lld (LLVM, Apache 2.0 with LLVM exceptions) via YoWASP, wasi-libc and libc++ of wasi-sdk · TypeScript \(TSHost.version) © Microsoft (Apache 2.0) · Lua © Lua.org, PUC-Rio (MIT) · Ruby © Yukihiro Matsumoto and others (BSD 2-Clause), ruby.wasm (MIT) · Java: javac of OpenJDK (GPL 2 with the Classpath Exception) and TeaVM © Alexey Andreev (Apache 2.0), as packaged by LiveCodes")
                         .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
             }

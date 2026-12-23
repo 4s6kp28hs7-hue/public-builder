@@ -106,7 +106,12 @@ final class BridgeClient: ObservableObject {
     Lua 5.4 (.lua) and Ruby 3.4 (.rb; downloaded the first time, about 10 MB) run offline too: run_file, or lua / ruby file
     [args] in the terminal (lua, irb alone = interactive mode; os.exit() / exit closes it). Input, the files of the folder,
     require of other files and the debugger (tool debug: breakpoints in any file, eval, step_back) work like in Python;
-    Ruby has its standard library but no threads, processes or gems. Settings › Languages › Other languages:
+    Ruby has its standard library but no threads, processes or gems.
+    Java 25 (.java; javac and TeaVM, downloaded the first time, about 5 MB) too: run_file on the file with main (the other
+    files whose classes it uses are compiled with it, packages included), or java File.java [args] / javac File.java (only
+    the errors) in the terminal; no .class files. Exceptions have Java's messages and lines, the debugger works (eval:
+    variables, fields, methods of your classes and of strings and collections, x = value). Missing: Swing, JavaFX, sockets,
+    most of reflection, some rare classes of the library (the compiler says which one). Settings › Languages › Other languages:
     settings.language:<id>/download, /remove.
     Testing like VS Code: the tool tests (list, run with ids / path / failed: true, results) runs pytest inside the app
     (unittest classes too, also offline) and returns every failure with its line and traceback: write tests in

@@ -55,6 +55,7 @@ struct DebugFrame: Identifiable {
     let id = UUID()
     let name: String
     let line: Int
+    var file: String? = nil         // nil = the file being debugged
 }
 
 struct DebugState {
@@ -895,6 +896,7 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
             self.fname = "<main>"
             self.entry = set()        # Debug Test with no breakpoints: it stops at the first line of these functions
             self.stopped = False
+            self.since = 0            # lines since the last stop
 
         def trace(self, frame, event, arg):
             if self.stopped or frame.f_code.co_filename != self.fname:
@@ -927,10 +929,18 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
             }
 
         def check(self, frame):
-            self.hist.append(self.snap(frame))
-            if len(self.hist) > _DBG_HISTORY:
-                del self.hist[0:500]
             ln = frame.f_lineno
+            self.since += 1
+            # a long loop: after a while nothing is recorded, so the program goes on at full speed
+            # (what was recorded is forgotten: Step Back never jumps over a hole)
+            fast = self.since > 2000 and self.mode != "into"
+            if fast:
+                if self.hist:
+                    self.hist = []
+            else:
+                self.hist.append(self.snap(frame))
+                if len(self.hist) > _DBG_HISTORY:
+                    del self.hist[0:500]
             stop = ln in self.bps
             if self.mode == "into":
                 stop = True
@@ -939,6 +949,9 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
             elif self.mode == "out" and self.depth < self.target:
                 stop = True
             if stop:
+                if fast:
+                    self.hist.append(self.snap(frame))
+                self.since = 0
                 self.pause(frame)
 
         # the next recorded step for a forward command while looking at the past (None = the present)
@@ -2810,8 +2823,8 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
             }
         }
         let stack: [DebugFrame] = (o["stack"] as? [[Any]] ?? []).compactMap { a in
-            guard a.count == 2, let n = a[0] as? String, let l = a[1] as? Int else { return nil }
-            return DebugFrame(name: n, line: l)
+            guard a.count >= 2, let n = a[0] as? String, let l = a[1] as? Int else { return nil }
+            return DebugFrame(name: n, line: l, file: a.count > 2 ? a[2] as? String : nil)
         }
         if let ev = o["eval"] as? [Any], ev.count == 3 {
             let value = ev[1] as? String ?? ""

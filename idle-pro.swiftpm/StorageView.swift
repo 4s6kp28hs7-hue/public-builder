@@ -35,7 +35,7 @@ enum StorageKind: String, CaseIterable, Identifiable {
         case .libraries: return "numpy, pandas, matplotlib… Downloaded again when you want them."
         case .pypi: return "To have them again you install them again."
         case .clang: return "Downloaded again at the next Run of a .c or .cpp file."
-        case .languages: return "Ruby and the others. Downloaded again at the next Run."
+        case .languages: return "Java, Ruby and the others. Downloaded again at the next Run."
         case .webTools: return "Parts of the DevTools and of the Markdown preview. Downloaded again when needed."
         case .chats: return "The saved chats of the AI panel."
         case .history: return "The older versions of your files (Timeline)."

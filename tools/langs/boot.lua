@@ -119,13 +119,12 @@ local function snapshot(level, line)
       depth = depth + 1
       if depth <= 100 then
         local name = f.what == "main" and "main chunk" or f.name or "function <line " .. f.linedefined .. ">"
-        if f.source ~= inf.source then name = name .. " (" .. clean(f.source) .. ")" end
-        stack[depth] = { name, f.currentline }
+        stack[depth] = { name, f.currentline, clean(f.source) }
       end
     end
     l = l + 1
   end
-  return { file = clean(inf.source), line = line, func = stack[1] and stack[1][1] or "?", depth = depth,
+  return { file = clean(inf.source), line = line, func = stack[1] and stack[1][1] or "?", depth = depth, raw = l - level,
            locals = locals, globals = globals, stack = stack }
 end
 
@@ -168,13 +167,31 @@ local function evaluate(level, line, src)
   send("V", { (statement and r.n == 1) and "" or concat(out, ", "), false, snapshot(level, line) })
 end
 
+-- fast: a long loop is running, only the lines of the breakpoints (or a return to the function being stepped) are told
+local fast
 local function hook(_, line)
+  if fast and not fast.lines[line] and (fast.raw < 0 or getinfo(2 + fast.raw, "l")) then return end
   local src = getinfo(2, "S").source
   if sub(src, 1, 1) ~= "@" or src == BOOT then return end
+  if fast and not (fast.lines[line] and fast.lines[line][clean(src)]) and (fast.raw < 0 or getinfo(2 + fast.raw, "l")) then return end
+  fast = nil
   send("L", snapshot(2, line))
   while true do
     local r = ch_r:read("l")
     if not r or r == "go" then return end
+    if sub(r, 1, 5) == "fast:" then
+      local part = {}
+      for p in r:gmatch("\t([^\t]*)") do part[#part + 1] = p end
+      fast = { raw = tonumber(part[1]), lines = {} }
+      for i = 2, #part, 2 do
+        for n in part[i + 1]:gmatch("%d+") do
+          n = math.tointeger(n)
+          fast.lines[n] = fast.lines[n] or {}
+          fast.lines[n][part[i]] = true
+        end
+      end
+      return
+    end
     if r == "stop" then io.stdout:flush() exit(0) end
     if sub(r, 1, 5) == "eval:" then
       sethook()                          -- the functions called by the expression aren't debugged

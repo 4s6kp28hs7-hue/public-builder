@@ -6,6 +6,8 @@
 //                   L{file, line, func, depth, locals, globals, stack}   debugging: about to run this line
 //                   V[text, failed, snapshot or null]   the value of an expression asked with eval:
 //   app → program   go · stop · eval:<expression>   (after every L and V)
+//                   fast:<TAB>raw<TAB>file<TAB>lines…   like go, but from now on only these lines are told (and, if raw >= 0, the
+//                   lines where the stack isn't deeper than raw, the number sent with L): nothing is recorded meanwhile
 // The debugger itself (breakpoints, steps, stepping back, WATCH) is here, the same for every language.
 (function () {
 const NLc = 10;
@@ -32,6 +34,7 @@ async function langModule(url) {
 }
 
 const HISTORY = 5000;
+const SLOW = 2000;          // after so many lines (or 0.4 seconds) without a stop the program goes on at full speed
 
 class Channel {
   constructor(opts, dir, told, flush) {
@@ -91,22 +94,45 @@ class Debugger {
     for (const f of Object.keys(conf.bps || {})) this.bps[f] = new Set(conf.bps[f]);
     this.mode = conf.first ? 'into' : 'continue';
     this.target = 0;
+    this.raw = -1;
+    this.since = 0;
+    this.fast = false;
     this.hist = [];
     this.watches = [];
     this.asking = null;
   }
   at(h) { const s = this.bps[h.file]; return !!s && s.has(h.line); }
   line(h) {
-    h.file = this.chan.path(h.file);
+    this.fix(h);
     this.hist.push(h);
+    this.since++;
     if (this.hist.length > HISTORY) this.hist.splice(0, 500);
-    const stop = this.at(h) || this.mode === 'into' || (this.mode === 'over' && h.depth <= this.target)
+    const stop = this.fast || this.at(h) || this.mode === 'into' || (this.mode === 'over' && h.depth <= this.target)
       || (this.mode === 'out' && h.depth < this.target);
-    if (!stop) { this.chan.reply('go'); return; }
+    if (!stop) {
+      if (this.since === 1) this.start = performance.now();
+      if (this.since < SLOW && (this.since < 100 || performance.now() - this.start < 400)) { this.chan.reply('go'); return; }
+      // a long loop: what was recorded is forgotten, so Step Back never jumps over a hole
+      this.hist = [];
+      this.fast = true;
+      let m = 'fast:\t' + (this.mode === 'over' ? this.raw : this.mode === 'out' ? this.raw - 1 : -1);
+      const root = this.chan.dir ? this.chan.dir + '/' : '';
+      for (const f of Object.keys(this.bps)) {
+        if (f.startsWith(root) && this.bps[f].size) m += '\t' + f.slice(root.length) + '\t' + Array.from(this.bps[f]).join(',');
+      }
+      this.chan.reply(m);
+      return;
+    }
+    this.fast = false;
+    this.since = 0;
     this.chan.flush();
     this.pos = this.hist.length - 1;
     this.ev = null;
     this.watch();
+  }
+  fix(h) {
+    h.file = this.chan.path(h.file);
+    for (const s of h.stack) s[2] = this.chan.path(s[2] || h.file);
   }
   // WATCH: the expressions are worked out by the program, one at a time (only for the present step)
   watch() {
@@ -124,7 +150,7 @@ class Debugger {
       return;
     }
     this.ev = [this.source, v[0], !!v[1]];
-    if (v[2]) { v[2].file = this.chan.path(v[2].file); this.hist[this.hist.length - 1] = v[2]; }
+    if (v[2]) { this.fix(v[2]); this.hist[this.hist.length - 1] = v[2]; }
     this.watch();
   }
   // the next recorded step for a forward command while looking at the past (-1 = the present)
@@ -170,6 +196,7 @@ class Debugger {
       }
       this.mode = mode;
       this.target = h.depth;
+      this.raw = h.raw;
       this.chan.reply('go');
       return;
     }

@@ -16,18 +16,22 @@ struct RunLanguage: Identifiable, Equatable {
     let version: String
     let exts: Set<String>
     let command: String                 // what you type in the terminal: lua file.lua
-    var repl: String? = nil             // the command of the interactive mode (nil: `command` with no file)
+    var repl: String? = nil             // the command of the interactive mode (nil: `command` with no file, "": there isn't one)
     let about: String
     var download: LangDownload? = nil   // nil = it's in the app
 }
 
 struct LangDownload: Equatable {
+    struct File: Equatable {
+        let path: String                // in the package
+        let name: String                // in the app (and in pyapp://localhost/lang/<id>/)
+        let bytes: Int64                // on the iPad
+        let sha256: String
+    }
     let package: String                 // the npm package with its version
-    let path: String                    // the file in the package
-    let file: String                    // its name in the app (and in pyapp://localhost/lang/<id>/)
-    let bytes: Int64                    // on the iPad
-    let sha256: String
+    let files: [File]
     var transfer: String                // how much is downloaded, for the message
+    var bytes: Int64 { files.reduce(0) { $0 + $1.bytes } }
 }
 
 enum Languages {
@@ -36,10 +40,18 @@ enum Languages {
                     about: "The official Lua, in the app: it works offline at once."),
         RunLanguage(id: "ruby", name: "Ruby", version: "3.4", exts: ["rb"], command: "ruby", repl: "irb",
                     about: "The official Ruby (ruby.wasm) with its standard library. No threads, processes or native gems.",
-                    download: LangDownload(package: "@ruby/3.4-wasm-wasi@2.10.1", path: "dist/ruby+stdlib.wasm", file: "ruby.wasm",
-                                           bytes: 30_635_497,
-                                           sha256: "4b814fc9d13505ea5b4c1f3bd3a7cc7ccca137f551196b9b21f0a7caf9cc5878",
-                                           transfer: "about 10 MB"))
+                    download: LangDownload(package: "@ruby/3.4-wasm-wasi@2.10.1", files: [
+                        .init(path: "dist/ruby+stdlib.wasm", name: "ruby.wasm", bytes: 30_635_497,
+                              sha256: "4b814fc9d13505ea5b4c1f3bd3a7cc7ccca137f551196b9b21f0a7caf9cc5878")
+                    ], transfer: "about 10 MB")),
+        RunLanguage(id: "java", name: "Java", version: "25", exts: ["java"], command: "java", repl: "",
+                    about: "The compiler of OpenJDK (javac) with TeaVM. Most of java.lang, java.util, java.io, java.time and java.util.concurrent; no Swing, JavaFX or network.",
+                    download: LangDownload(package: "@live-codes/java-wasm@0.1.0", files: [
+                        .init(path: "dist/teavm/compiler.wasm", name: "compiler.wasm", bytes: 5_459_727, sha256: "bad2b9856e263d185d09bb377daa85f25a09598da8b2854111e3db5358dc3dc8"),
+                        .init(path: "dist/teavm/compiler.wasm-runtime.js", name: "compiler.wasm-runtime.js", bytes: 16_781, sha256: "4709a64b0b979090bb14999720576d614f13127932109ea3c9638154c04887cc"),
+                        .init(path: "dist/teavm/compile-classlib-teavm.bin", name: "compile-classlib-teavm.bin", bytes: 221_666, sha256: "2148f03d1ff554c8114d434cb826d4c4abad9d898df82f9115daa6ac1be16dba"),
+                        .init(path: "dist/teavm/runtime-classlib-teavm.bin", name: "runtime-classlib-teavm.bin", bytes: 2_367_751, sha256: "f677a5f6a2e9daa94a1438982737e7778777cf23ec93eca303e49aa9dee45a16")
+                    ], transfer: "about 5 MB"))
     ]
 
     static func of(_ path: String) -> RunLanguage? {
@@ -48,26 +60,31 @@ enum Languages {
     }
     static func isSource(_ path: String) -> Bool { of(path) != nil }
     // lua, ruby, irb: the language of a command of the terminal
-    static func command(_ c: String) -> RunLanguage? { all.first { $0.command == c || $0.repl == c } }
+    static func command(_ c: String) -> RunLanguage? {
+        all.first { $0.command == c || $0.repl == c || (c == "javac" && $0.id == "java") }
+    }
 
     static func folder(_ l: RunLanguage) -> URL {
         WebAssets.root.appendingPathComponent("languages/" + l.id, isDirectory: true)
     }
     static func isInstalled(_ l: RunLanguage) -> Bool {
         guard let d = l.download else { return true }
-        let u = folder(l).appendingPathComponent(d.file)
-        return (try? u.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init) == d.bytes
+        return d.files.allSatisfy { has($0, l) }
+    }
+    static func has(_ f: LangDownload.File, _ l: RunLanguage) -> Bool {
+        let u = folder(l).appendingPathComponent(f.name)
+        return (try? u.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init) == f.bytes
     }
 
     // pyapp://localhost/lang/<name>: a file of the app, or a downloaded one
     static func appFile(_ name: String) -> (Data, String)? {
-        let sets = ["host.js": "LangHost", "boot.lua": "LangBootLua", "boot.rb": "LangBootRuby", "lua.wasm": "LangLua"]
+        let sets = ["host.js": "LangHost", "boot.lua": "LangBootLua", "boot.rb": "LangBootRuby", "lua.wasm": "LangLua", "java.bin": "LangJava"]
         guard let set = sets[name], let d = NSDataAsset(name: set)?.data else { return nil }
         return (d, PyodideScheme.mime(name))
     }
     static func downloadedFile(_ name: String) -> URL? {
         let p = name.split(separator: "/").map(String.init)
-        guard p.count == 2, let l = all.first(where: { $0.id == p[0] }), l.download?.file == p[1] else { return nil }
+        guard p.count == 2, let l = all.first(where: { $0.id == p[0] }), l.download?.files.contains(where: { $0.name == p[1] }) == true else { return nil }
         return folder(l).appendingPathComponent(p[1])
     }
 }
@@ -93,38 +110,48 @@ final class LangStore: ObservableObject {
         progress[l.id] = 0
         problem[l.id] = nil
         log("Downloading \(l.name) \(l.version) (first time only: \(d.transfer))…", .info)
-        let dest = Languages.folder(l).appendingPathComponent(d.file)
-        let path = d.path.replacingOccurrences(of: "+", with: "%2B")
+        let total = Double(d.bytes)
+        var before: Int64 = 0
+        for f in d.files {
+            if !Languages.has(f, l), let why = await fetch(f, of: l, package: d.package, before: before, total: total) {
+                progress[l.id] = nil
+                problem[l.id] = why
+                log("\(l.name) couldn't be downloaded: \(why)", .err)
+                return false
+            }
+            before += f.bytes
+        }
+        progress[l.id] = nil
+        log("\(l.name) \(l.version) is ready. From now on it works offline.", .info)
+        return true
+    }
+
+    // One file of a language; nil when it's in its place, or what went wrong
+    private func fetch(_ f: LangDownload.File, of l: RunLanguage, package: String, before: Int64, total: Double) async -> String? {
+        let dest = Languages.folder(l).appendingPathComponent(f.name)
+        let path = f.path.replacingOccurrences(of: "+", with: "%2B")
         var failure = "no connection"
         for base in ["https://cdn.jsdelivr.net/npm/", "https://unpkg.com/"] {
-            guard let url = URL(string: base + d.package + "/" + path) else { continue }
+            guard let url = URL(string: base + package + "/" + path) else { continue }
             let loader = ClangDownloader()
             let id = l.id
-            let total = Double(d.bytes)
             loader.onProgress = { n in
-                let p = min(1, Double(n) / total)
+                let p = min(1, Double(before + n) / total)
                 Task { @MainActor in
                     if LangStore.shared.progress[id] != nil { LangStore.shared.progress[id] = p }
                 }
             }
             do {
                 try await loader.fetch(url, to: dest)
-                let good = await Task.detached(priority: .userInitiated) { LangStore.check(dest, d.sha256) }.value
-                if good {
-                    progress[l.id] = nil
-                    log("\(l.name) \(l.version) is ready. From now on it works offline.", .info)
-                    return true
-                }
+                let good = await Task.detached(priority: .userInitiated) { LangStore.check(dest, f.sha256) }.value
+                if good { return nil }
                 try? FileManager.default.removeItem(at: dest)
                 failure = "the file that arrived isn't the right one"
             } catch {
                 failure = error.localizedDescription
             }
         }
-        progress[l.id] = nil
-        problem[l.id] = failure
-        log("\(l.name) couldn't be downloaded: \(failure)", .err)
-        return false
+        return failure
     }
 
     nonisolated static func check(_ file: URL, _ sha: String) -> Bool {
@@ -144,8 +171,8 @@ extension PythonRunner {
     // A program of one of the languages. debug: the breakpoints of every file of that language ([:] = stop at the first
     // line), nil = just run. repl: the interactive mode (name is the folder's file it belongs to, or "")
     func runLanguage(_ l: RunLanguage, name: String, args: [String] = [], files: [String: String],
-                     debug bps: [String: [Int]]? = nil, repl: Bool = false) {
-        var o: [String: Any] = ["lang": l.id, "file": Workspace.displayName(name), "args": args, "repl": repl]
+                     debug bps: [String: [Int]]? = nil, repl: Bool = false, check: Bool = false) {
+        var o: [String: Any] = ["lang": l.id, "file": Workspace.displayName(name), "args": args, "repl": repl, "check": check]
         if let b = bps { o["debug"] = ["bps": b, "first": !b.values.contains { !$0.isEmpty }] as [String: Any] }
         guard let d = try? JSONSerialization.data(withJSONObject: o, options: [.withoutEscapingSlashes]),
               let j = String(data: d, encoding: .utf8) else { return }
@@ -160,7 +187,7 @@ extension ContentView {
     private func runnerFor(_ extra: TerminalSession?) -> PythonRunner { extra.map { terms.runner(for: $0) } ?? py }
 
     func runLanguageFile(_ n: String, _ l: RunLanguage, args: [String] = [], extra: TerminalSession? = nil,
-                         echo: Bool = true, debugging: Bool = false) {
+                         echo: Bool = true, debugging: Bool = false, check: Bool = false) {
         if extra == nil { revealTerminal() }
         ws.flush()
         if echo {
@@ -187,9 +214,23 @@ extension ContentView {
                 return
             }
             ws.loadTextFiles(forFile: n) { files in
-                runner.runLanguage(l, name: n, args: args, files: files, debug: breakpoints)
+                runner.runLanguage(l, name: n, args: args, files: files, debug: breakpoints, check: check)
             }
         }
+    }
+
+    // java File.java [args], java Class [args] (its file) · javac File.java: only the errors. The program is made in memory,
+    // so there are no .class files
+    private func shellJava(_ cmd: String, _ l: RunLanguage, _ args: [String], extra: TerminalSession?) {
+        let out = ShellOut(py: py, extra: extra)
+        guard let i = args.firstIndex(where: { !$0.hasPrefix("-") }) else {
+            out.log(cmd == "javac" ? "usage: javac File.java (shows the errors; java File.java runs it)" : "usage: java File.java [arguments]", .err)
+            return
+        }
+        var name = args[i]
+        if !name.hasSuffix(".java") { name = name.replacingOccurrences(of: ".", with: "/") + ".java" }
+        guard let rel = shellFile(cmd, name, out) else { return }
+        runLanguageFile(rel, l, args: cmd == "javac" ? [] : Array(args[(i + 1)...]), extra: extra, echo: false, check: cmd == "javac")
     }
 
     // lua [file] [args] · ruby … · irb: with no file, the interactive mode
@@ -199,6 +240,7 @@ extension ContentView {
             out.log("\(l.name) \(l.version) (WebAssembly, inside Idle Pro)", .out)
             return
         }
+        if l.id == "java" { shellJava(cmd, l, args, extra: extra); return }
         if let a = args.first(where: { !$0.hasPrefix("-") }), cmd != l.repl {
             guard let rel = shellFile(cmd, a, out) else { return }
             let rest = args.firstIndex(of: a).map { Array(args[(args.index(after: $0))...]) } ?? []
@@ -207,6 +249,10 @@ extension ContentView {
         }
         if extra == nil { terminalTitle = cmd } else { extra?.runTitle = cmd }
         let runner = runnerFor(extra)
+        if runner.running {
+            out.log("A program is still running in this terminal: stop it first (or open another terminal).", .info)
+            return
+        }
         Task { @MainActor in
             guard await LangStore.shared.install(l, log: { t, k in out.log(t, k) }) else { return }
             out.log(l.id == "lua" ? "os.exit() (or Stop) closes the interactive mode" : "exit (or Stop) closes the interactive mode", .info)
@@ -288,6 +334,26 @@ enum WordCompleter {
             "Time": "now at mktime",
             "JSON": "parse generate pretty_generate",
             "": "all? any? append capitalize ceil chars chomp class clear collect compact concat count delete delete_at delete_if detect downcase dup each each_char each_cons each_index each_key each_line each_pair each_slice each_value each_with_index each_with_object empty? even? fetch filter filter_map find find_all first flat_map flatten floor freeze group_by gsub has_key? include? index inject insert inspect is_a? join key? keys last length lines map match match? max max_by merge min min_by minmax negative? new nil? none? odd? partition pop positive? pred push reduce reject replace respond_to? reverse rjust ljust center rotate round sample scan select send shift shuffle size slice sort sort_by split squeeze start_with? end_with? step strip sub succ sum swapcase take tally tap then times to_a to_f to_h to_i to_s to_sym tr transpose truncate uniq unshift upcase upto downto values zip"
+        ],
+        "java": [
+            "System": "out err in currentTimeMillis nanoTime exit arraycopy lineSeparator getProperty identityHashCode",
+            "out": "println print printf format flush",
+            "err": "println print printf format flush",
+            "Math": "PI E abs max min pow sqrt cbrt sin cos tan asin acos atan atan2 exp log log10 floor ceil round random hypot signum floorMod floorDiv toRadians toDegrees",
+            "Arrays": "toString sort fill copyOf copyOfRange asList equals stream deepToString binarySearch hashCode",
+            "Collections": "sort reverse shuffle max min unmodifiableList emptyList addAll swap frequency reverseOrder nCopies",
+            "Integer": "parseInt valueOf toString toBinaryString toHexString MAX_VALUE MIN_VALUE compare sum max min bitCount",
+            "Long": "parseLong valueOf toString MAX_VALUE MIN_VALUE compare",
+            "Double": "parseDouble valueOf toString MAX_VALUE MIN_VALUE compare isNaN POSITIVE_INFINITY",
+            "Character": "isDigit isLetter isLetterOrDigit isWhitespace isUpperCase isLowerCase toUpperCase toLowerCase getNumericValue",
+            "String": "format valueOf join copyValueOf",
+            "List": "of copyOf", "Set": "of copyOf", "Map": "of entry ofEntries copyOf",
+            "Collectors": "toList toSet toMap joining groupingBy counting partitioningBy averagingInt averagingDouble summingInt mapping",
+            "Stream": "of iterate generate concat empty", "IntStream": "range rangeClosed of iterate generate",
+            "Files": "readString writeString readAllLines lines exists write delete list createDirectories",
+            "Path": "of", "Thread": "sleep currentThread", "Objects": "equals hash hashCode requireNonNull toString isNull nonNull",
+            "Optional": "of empty ofNullable", "LocalDate": "now of parse", "LocalDateTime": "now of parse",
+            "": "length charAt substring indexOf lastIndexOf contains startsWith endsWith equals equalsIgnoreCase compareTo toUpperCase toLowerCase trim strip isEmpty isBlank replace split toCharArray chars repeat matches add get set remove size clear addAll containsKey containsValue put getOrDefault putIfAbsent merge computeIfAbsent keySet values entrySet getKey getValue forEach iterator hasNext next nextLine nextInt nextDouble nextBoolean hasNextInt hasNextLine push pop peek poll offer addFirst addLast removeFirst removeLast getFirst getLast sort stream filter map mapToInt mapToObj boxed reduce collect sum average count limit skip distinct sorted anyMatch allMatch noneMatch findFirst toList toArray append insert reverse deleteCharAt setCharAt toString hashCode getClass getMessage printStackTrace name ordinal start join run close readLine"
         ]
     ]
     private static let noWords: Set<String> = ["plaintext", "markdown", "csv", "tsv", "log", "json", "jsonl", "diff", "restructuredtext", "asciidoc"]

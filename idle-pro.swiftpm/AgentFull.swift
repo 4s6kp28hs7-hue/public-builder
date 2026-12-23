@@ -163,7 +163,7 @@ extension AgentTools {
              description: "Type a line in the terminal of Idle Pro and press Return, like the user: python3 file.py, pip install x, ls, cd, clear, or a line for python3 interactive mode. Returns what it printed.",
              schema: schema(["command": str()], ["command"])),
         Spec(name: "debug",
-             description: "Use the debugger of Idle Pro (Python, Lua, Ruby). action start (path, breakpoints: line numbers) runs the file and stops at the first breakpoint; continue, step_over, step_into, step_out, step_back, reverse_continue move; stop ends it; state tells the line, the variables and the call stack; eval (expression) evaluates Python while paused; console reads the Debug Console.",
+             description: "Use the debugger of Idle Pro (Python, Java, Lua, Ruby). action start (path, breakpoints: line numbers) runs the file and stops at the first breakpoint; continue, step_over, step_into, step_out, step_back, reverse_continue move; stop ends it; state tells the line, the variables and the call stack; eval (expression) evaluates an expression of the language while paused; console reads the Debug Console.",
              schema: schema(["action": choice(["start", "continue", "step_over", "step_into", "step_out", "step_back", "reverse_continue", "stop", "state", "eval", "console"]),
                              "path": str("The file to debug (start)"), "expression": str("Python to evaluate (eval)"),
                              "breakpoints": ints("Lines where to stop (start)")],
@@ -471,7 +471,8 @@ extension AgentTools {
         guard let py = py, let typeLine = terminalCommand else { return AgentResult(text: "The terminal isn't available.", isError: true) }
         let startID = py.term.lines.last?.id
         let ssh = RemoteSession.shared
-        typeLine(line)
+        // the answer to a program that waits for input (input(), irb, lua…), otherwise a command of the shell
+        if !ssh.running, py.term.inputPrompt != nil { py.submitInput(line) } else { typeLine(line) }
         // waits until the command is done and nothing new is printed for a moment (up to 60 seconds)
         var lastCount = -1
         var still = 0

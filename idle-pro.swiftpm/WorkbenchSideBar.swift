@@ -659,7 +659,7 @@ extension ContentView {
             Codicon(top ? .debugStackframe : .circleFilled, size: 14, color: top ? Color(hex: 0xFFCC00) : Color.clear)
             Text(f.name).font(.system(size: 13)).foregroundStyle(VS.fg).lineLimit(1)
             Spacer(minLength: 4)
-            Text("\(py.debugFile.map { Workspace.displayName($0) } ?? "")  \(f.line)")
+            Text("\((f.file ?? py.debugFile).map { Workspace.displayName($0) } ?? "")  \(f.line)")
                 .font(.system(size: 12))
                 .foregroundStyle(VS.descFg)
                 .padding(.trailing, 10)
@@ -669,9 +669,9 @@ extension ContentView {
         .background(top ? Color(hex: 0xFFFF00).opacity(0.12) : Color.clear)
         .contentShape(Rectangle())
         .listRow(selected: false)
-        .onTapGesture { goTo(line: f.line, in: py.debugFile) }
+        .onTapGesture { goTo(line: f.line, in: f.file ?? py.debugFile) }
         .agentControl("debug.frame:\(f.name):\(f.line)", "Call stack: \(f.name), line \(f.line)\(top ? " (current)" : "")",
-                      role: "item", selected: top) { goTo(line: f.line, in: py.debugFile) }
+                      role: "item", selected: top) { goTo(line: f.line, in: f.file ?? py.debugFile) }
     }
 }
 

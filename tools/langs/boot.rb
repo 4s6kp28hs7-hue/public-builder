@@ -31,6 +31,16 @@ module IdleBoot
 
   def self.user?(path) = !path.nil? && !path.start_with?("/.idle", "/bundle", "/usr/", "<internal", "(eval", "eval")
 
+  # the constants of the program (not its classes); looked up again only when there are new ones
+  def self.constants
+    all = Object.constants
+    return @mine if @seen == all.length
+    @seen = all.length
+    @mine = (all - CONSTANTS).select do |n|
+      !Object.autoload?(n) && user?(Object.const_source_location(n)&.first) && !Object.const_get(n).is_a?(Module)
+    end
+  end
+
   def self.snapshot(b, path, line)
     names = b.local_variables
     locals = names.map { |n| v = b.local_variable_get(n); [n.to_s, v.class.to_s, show(v)] }
@@ -42,17 +52,44 @@ module IdleBoot
     end
     globals = (global_variables - GLOBALS).map { |n| v = eval(n.to_s, TOPLEVEL_BINDING); [n.to_s, v.class.to_s, show(v)] }
     globals += TOPLEVEL_BINDING.receiver.instance_variables.map { |n| v = TOPLEVEL_BINDING.receiver.instance_variable_get(n); [n.to_s, v.class.to_s, show(v)] }
-    mine = (Object.constants - CONSTANTS).select { |n| !Object.autoload?(n) && user?(Object.const_source_location(n)&.first) }
-    mine.each { |n| v = Object.const_get(n); globals << [n.to_s, v.class.to_s, show(v)] unless v.is_a?(Module) }
+    constants.each { |n| v = Object.const_get(n); globals << [n.to_s, v.class.to_s, show(v)] }
     frames = caller_locations(0).select { |l| user?(l.path) && l.lineno > 0 }
     stack = frames.first(100).map do |l|
       name = l.label.to_s.sub("<compiled>", "<main>")
-      name += " (#{clean(l.path)})" if l.path != path
-      [name, l.lineno]
+      [name, l.lineno, clean(l.path)]
     end
     stack[0][1] = line if stack[0]
-    { file: clean(path), line: line, func: stack[0] ? stack[0][0] : "main", depth: frames.length,
+    { file: clean(path), line: line, func: stack[0] ? stack[0][0] : "main", depth: frames.length, raw: @raw,
       locals: locals, globals: globals, stack: stack }
+  end
+
+  # Full speed: Ruby itself stops at the lines of the breakpoints, the others aren't traced at all. Possible for the
+  # main file (its code is at hand); with breakpoints in other files every line is still looked at.
+  def self.aim(part)
+    files = part.drop(1).each_slice(2).to_a
+    return unless files.all? { |f, _| f == @main }
+    @aimed = files.flat_map { |_, l| l.split(",").map(&:to_i) }.filter_map do |n|
+      t = TracePoint.new(:line) { |e| @tp.disable; stopped(e.binding, e.path, e.lineno, caller_locations(0).length) }
+      begin
+        t.enable(target: @iseq, target_line: n)
+        t
+      rescue ArgumentError
+        nil                  # nothing to run on that line
+      end
+    end
+  end
+
+  def self.stopped(b, path, line, raw)
+    @fast = nil
+    @aimed&.each(&:disable)
+    @aimed = nil
+    @tp.disable
+    @raw = raw
+    begin
+      pause(b, path, line) if b
+    ensure
+      @tp.enable unless @aimed
+    end
   end
 
   def self.pause(b, path, line)
@@ -60,6 +97,14 @@ module IdleBoot
     while (r = IN.gets)
       r = r.chomp.force_encoding("UTF-8")
       return if r == "go"
+      if r.start_with?("fast:")
+        part = r.split("\t").drop(1)
+        lines = {}
+        part.drop(1).each_slice(2) { |f, l| l.split(",").each { |n| (lines[n.to_i] ||= {})[f] = true } }
+        @fast = [part[0].to_i, lines]
+        aim(part) if @fast[0] < 0
+        return
+      end
       if r == "stop"
         $stdout.flush
         exit!(0)
@@ -113,27 +158,26 @@ module IdleBoot
     tp = nil
     if ENV["IDLE_DEBUG"] == "1"
       tp = TracePoint.new(:line) do |t|
-        if user?(t.path)
-          b = t.binding
-          tp.disable
-          begin
-            pause(b, t.path, t.lineno) if b
-          ensure
-            tp.enable
-          end
+        # a long loop is running: only the breakpoints (or a return to the function being stepped) are told
+        if (f = @fast)
+          next unless (f[1][t.lineno] && f[1][t.lineno][clean(t.path)]) || (f[0] >= 0 && !caller_locations(f[0], 1)&.first)
         end
+        stopped(t.binding, t.path, t.lineno, caller_locations(0).length) if user?(t.path)
       end
     end
     code = 0
     begin
       src = File.read(path, encoding: "UTF-8")
-      iseq = RubyVM::InstructionSequence.compile(src, path, File.expand_path(path))
+      @main = clean(path)
+      @tp = tp
+      @iseq = iseq = RubyVM::InstructionSequence.compile(src, path, File.expand_path(path))
       tp&.enable
       iseq.eval
     rescue SystemExit => e
       code = e.status
     rescue Exception => e
       tp&.disable
+      @aimed&.each(&:disable)
       report(e)
       code = 1
     ensure

@@ -58,6 +58,8 @@ window.runLang = async function (files, dir, o) {
         env: { IDLE_DEBUG: o.debug ? '1' : '', IDLE_FILE: o.repl ? '' : o.file, IDLE_ARGS: JSON.stringify(o.args || []), HOME: '/' },
         imports: r.imports,
         start: function (inst) { r.start(inst, ['ruby', '-EUTF-8', '-e_=0'], "eval(File.read('/.idle/boot.rb'), TOPLEVEL_BINDING.dup, '/.idle/boot.rb')"); } });
+    } else if (o.lang === 'java') {
+      await runJava(files, dir, o, base);
     } else throw new Error('unknown language ' + o.lang);
   } catch (e) {
     post('err', 'Runtime error: ' + String((e && e.message) || e));

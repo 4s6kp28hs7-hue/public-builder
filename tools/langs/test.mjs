@@ -4,7 +4,7 @@ const lab = path.resolve(process.argv[2] || '.'), here = path.dirname(new URL(im
 const { loadPyodide } = createRequire(lab + '/x.js')('pyodide');
 const pyodide = await loadPyodide();
 let out, answers, cmds, pauses, finish;
-const ctx = { console, TextEncoder, TextDecoder, WebAssembly, Map, Set, URL, performance, crypto, atob, setTimeout, DecompressionStream, Response, pyodide,
+const ctx = { console, TextEncoder, TextDecoder, WebAssembly, Map, Set, URL, performance, crypto, atob, setTimeout, clearTimeout, DecompressionStream, CompressionStream, Response, pyodide,
   post: (k, v) => { if (k === 'done') finish(); else out.push([k, v]); },
   prompt: (t) => {
     if (t.startsWith('@@DBG@@')) { const p = JSON.parse(t.slice(7)); pauses.push(p); return cmds.length ? cmds.shift() : 'continue'; }
@@ -14,7 +14,7 @@ const ctx = { console, TextEncoder, TextDecoder, WebAssembly, Map, Set, URL, per
     for (const [f, t] of Object.entries(JSON.parse(files))) { FS.mkdirTree(path.dirname('/home/pyodide/ws/' + f)); FS.writeFile('/home/pyodide/ws/' + f, t); }
     FS.mkdirTree('/home/pyodide/ws/' + dir); FS.chdir('/home/pyodide/ws/' + dir); },
   collectFiles: () => {},
-  fetch: async (u) => { const n = u.replace('pyapp://localhost/lang/', ''); const f = [here + '/' + n, lab + '/build/' + n].find(x => fs.existsSync(x)); return f ? new Response(fs.readFileSync(f)) : { ok: false }; } };
+  fetch: async (u) => { const n = u.replace('pyapp://localhost/lang/', ''); const f = [here + '/' + n, here + '/java/' + n, lab + '/build/' + n].find(x => fs.existsSync(x)); return f ? new Response(fs.readFileSync(f)) : { ok: false }; } };
 ctx.window = ctx; vm.createContext(ctx); vm.runInContext(fs.readFileSync(here + '/host.js', 'utf8'), ctx, { filename: 'host.js' });
 export async function run(o, files, dir = '', a = [], c = []) {
   out = []; answers = a; cmds = c; pauses = [];
