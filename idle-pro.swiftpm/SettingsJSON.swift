@@ -108,6 +108,7 @@ enum SettingsJSON {
             else { problems.append("idle.inlineSuggest.model must be \"auto\" or a local model: " + LocalModel.all.map(\.id).joined(separator: ", ")) }
         }
         // for the tests: how the code is given to the model
+        if let v = obj["idle.localModels.pictureDetail"] as? Int, v == 0 || (128...2048).contains(v) { UserDefaults.standard.set(v, forKey: "localModels.detail") }
         if let v = obj["idle.inlineSuggest.style"] as? String, ["auto", "fim", "chat"].contains(v) { UserDefaults.standard.set(v, forKey: "set.inlineStyle") }
         bool("workbench.activityBar.visible") { s.showActivityBar = $0 }
         if let v = obj["window.menuBarVisibility"] {
@@ -132,7 +133,7 @@ enum SettingsJSON {
         let known: Set<String> = ["code-runner.executorMap", "workbench.colorTheme", "workbench.syntaxColors", "workbench.accentColor",
                                   "workbench.layout.modern", "editor.fontSize", "editor.minimap.enabled",
                                   "editor.stickyScroll.enabled", "editor.bracketPairColorization.enabled",
-                                  "editor.inlineSuggest.enabled", "idle.inlineSuggest.model", "idle.inlineSuggest.style",
+                                  "editor.inlineSuggest.enabled", "idle.inlineSuggest.model", "idle.inlineSuggest.style", "idle.localModels.pictureDetail",
                                   "idle.inlineProblems.enabled", "window.menuBarVisibility",
                                   "workbench.activityBar.visible", "workbench.statusBar.visible",
                                   "editor.guides.indentation", "editor.quickSuggestions", "terminal.hideWhileTyping",

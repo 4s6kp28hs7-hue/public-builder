@@ -509,7 +509,7 @@ final class AgentUI {
         }
         guard now.info.enabled else { return AgentResult(text: "\(it.key) (\"\(now.info.label)\") is disabled now.", isError: true) }
         // what the control does now, not what it did when the pointer left
-        AgentPointer.shared.tap(at: CGPoint(x: now.frame.midX, y: now.frame.midY), in: w, on: now.view)
+        AgentPointer.shared.tap(at: spot(now, in: w), in: w, on: now.view)
         (now.info.action ?? act)()
         try? await Task.sleep(nanoseconds: 450_000_000)
         return AgentResult(text: "Tapped \(it.key) (\"\(info.label)\")." + changes(since: before, in: w), detail: info.label)
@@ -517,10 +517,27 @@ final class AgentUI {
 
     // The pointer takes half a second to arrive, and in the meantime the interface can move (a panel that opens, the
     // terminal that scrolls, the user): it follows the control, and nothing is tapped if the control is gone
+    // Where the pointer goes on a control: where a person would click. A wide row: on its text, at the left; what is under
+    // a window (a click out of it closes it): at its side; the code: at the cursor, which is what its menu works on
+    private func spot(_ it: Item, in w: UIWindow) -> CGPoint {
+        let f = it.frame, mid = CGPoint(x: f.midX, y: f.midY)
+        if it.info.role == "window" || it.info.id == "menu.close" || it.info.id.hasSuffix(".dismiss") {
+            return CGPoint(x: f.minX + min(24, f.width / 2), y: f.maxY - min(70, f.height / 2))
+        }
+        if it.info.id.hasPrefix("editor.code:") {
+            guard let tv = textView(at: mid, in: w), let r = tv.selectedTextRange else { return mid }
+            let c = tv.convert(tv.caretRect(for: r.end), to: w)
+            let p = CGPoint(x: c.midX + 1, y: c.midY)
+            return f.insetBy(dx: 2, dy: 2).contains(p) ? p : mid
+        }
+        if f.width > 180, f.height < 60 { return CGPoint(x: f.minX + 90, y: f.midY) }
+        return mid
+    }
+
     private func reach(_ it: Item, in w: UIWindow) async -> Found {
         var cur = it
         for _ in 0..<3 {
-            let p = CGPoint(x: cur.frame.midX, y: cur.frame.midY)
+            let p = spot(cur, in: w)
             await AgentPointer.shared.move(to: p, in: w, on: cur.view)
             if ClaudeActivity.shared.halted { return .problem(AgentTools.stoppedText) }
             guard let now = same(cur, in: w) else {
@@ -528,7 +545,8 @@ final class AgentUI {
                                 "Look again (get_ui_tree).")
             }
             cur = now
-            if hypot(now.frame.midX - p.x, now.frame.midY - p.y) < 5 { break }
+            let q = spot(now, in: w)
+            if hypot(q.x - p.x, q.y - p.y) < 5 { break }
         }
         return .item(cur, w)
     }
@@ -542,7 +560,8 @@ final class AgentUI {
     }
 
     // A menu opened by Claude: the same dark menu of VS Code, next to the control
-    func openMenu(_ menu: () -> [VSMenuItem], at it: Item, in w: UIWindow) async -> AgentResult {
+    // press: a right-click menu, which opens at the pointer; the others hang from their control
+    func openMenu(_ menu: () -> [VSMenuItem], at it: Item, in w: UIWindow, press: Bool = false) async -> AgentResult {
         guard let center = menuCenter(in: w) else {
             return AgentResult(text: "unsupported_action: the menus can't be opened in this window.", isError: true)
         }
@@ -556,10 +575,11 @@ final class AgentUI {
         case .problem(let p): return AgentResult(text: p, isError: true)
         case .item(let i, _): now = i
         }
-        AgentPointer.shared.tap(at: CGPoint(x: now.frame.midX, y: now.frame.midY), in: w, on: now.view)
+        AgentPointer.shared.tap(at: spot(now, in: w), in: w, on: now.view)
         // the menus are placed in the workbench, which starts under the status bar of iPadOS
         let inset = w.safeAreaInsets
-        let anchor = now.frame.offsetBy(dx: -inset.left, dy: -inset.top)
+        let from = press || now.info.isPressMenu ? CGRect(origin: spot(now, in: w), size: .zero) : now.frame
+        let anchor = from.offsetBy(dx: -inset.left, dy: -inset.top)
         center.show(list, anchor: anchor, source: "agent:" + it.key)
         try? await Task.sleep(nanoseconds: 400_000_000)
         return AgentResult(text: "Opened the menu of \(it.key) (\"\(it.info.label)\"): its items are menuitem:<title>." +
@@ -581,7 +601,7 @@ final class AgentUI {
             let menuKey = base.count == 2 ? base[0] + "/menu@" + base[1] : key + "/menu"
             let visible = items(in: w)
             if let m = visible.first(where: { $0.key == menuKey }), let menu = m.info.menuItems {
-                return await openMenu(menu, at: it, in: w)
+                return await openMenu(menu, at: it, in: w, press: true)
             }
             return AgentResult(text: "unsupported_action: \(key) has no long-press menu.", isError: true)
         }
@@ -693,7 +713,7 @@ final class AgentUI {
                 }
                 let info = now.info
                 guard let set = info.setText else { return AgentResult(text: "\(it.key) isn't a field any more: look again.", isError: true) }
-                AgentPointer.shared.tap(at: CGPoint(x: now.frame.midX, y: now.frame.midY), in: w, on: now.view)
+                AgentPointer.shared.tap(at: spot(now, in: w), in: w, on: now.view)
                 info.action?()                    // gives it the keyboard, like a tap
                 let old = info.getText?() ?? ""
                 set(replace ? text : old + text)
@@ -1411,13 +1431,15 @@ final class AgentPointer: NSObject {
         }
         w.bringSubviewToFront(v)
         AgentOverlay.shared.bringBarToFront(in: w)
-        let appearing = v.alpha < 0.5
-        UIView.animate(withDuration: appearing ? 0.25 : 0.42, delay: 0, usingSpringWithDamping: 0.84,
-                       initialSpringVelocity: 0.2, options: [.beginFromCurrentState, .allowUserInteraction]) {
+        // it leaves gently and slows down on the control, without going past it; a long way takes a little longer
+        let way = hypot(p.x - AgentPointerView.tip.x - v.frame.minX, p.y - AgentPointerView.tip.y - v.frame.minY)
+        let time = 0.28 + min(0.3, Double(way) / 2400)
+        let move = UIViewPropertyAnimator(duration: time, controlPoint1: CGPoint(x: 0.35, y: 0), controlPoint2: CGPoint(x: 0.15, y: 1)) {
             v.alpha = 1
             v.frame.origin = CGPoint(x: p.x - AgentPointerView.tip.x, y: p.y - AgentPointerView.tip.y)
         }
-        try? await Task.sleep(nanoseconds: appearing ? 320_000_000 : 470_000_000)
+        move.startAnimation()
+        try? await Task.sleep(nanoseconds: UInt64((time + 0.03) * 1_000_000_000))
         if let t = target { hold(t, at: p, in: w) }
         scheduleHide()
     }
@@ -1442,7 +1464,7 @@ final class AgentPointer: NSObject {
         lost = nil
         if link == nil {
             let l = CADisplayLink(target: self, selector: #selector(follow))
-            l.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 60, preferred: 30)
+            l.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
             l.add(to: .main, forMode: .common)
             link = l
         }

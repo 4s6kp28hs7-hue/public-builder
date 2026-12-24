@@ -96,8 +96,30 @@ struct LocalModel: Identifiable, Equatable, Sendable {
 
     static let mostPictures = 3
 
-    // the detail of each picture: 1024 tokens are about a million pixels. Gemma reads a picture all at once: less
-    func detail(_ pictures: Int) -> Int32 { format == .gemma ? 280 : (pictures <= 1 ? 1024 : Int32(1280 / pictures)) }
+    // The detail of each picture, in tokens (1024 are about a million pixels). The memory it takes grows with its square:
+    // measured with Metal, 1.1 GB for 1024 and 0.3 GB for 512, and a 2B answers the same. Gemma reads a picture all at once: less.
+    // idle.localModels.pictureDetail in settings.json tries another value; after a crash on a picture, half
+    func detail(_ pictures: Int) -> Int32 {
+        if format == .gemma { return 280 }
+        let mine = UserDefaults.standard.integer(forKey: "localModels.detail")
+        var one = mine > 0 ? mine : (LocalModel.deviceMemory > 6 ? 1024 : 512)
+        if mine == 0, lookFails > 0 { one /= 2 }
+        return Int32(pictures <= 1 ? one : one * 5 / 4 / pictures)
+    }
+
+    // the memory to look at pictures with that detail: the file, the work, and something for the rest of the app
+    func lookMemory(_ pictures: Int) -> Int64 {
+        let k = Double(detail(pictures)) / 1024
+        return eyes + Int64(k * k * 1_130_000_000) + 450_000_000
+    }
+
+    // how many times iPadOS closed the app while this model looked at a picture
+    var lookFails: Int { (UserDefaults.standard.dictionary(forKey: "localModels.lookFails") as? [String: Int])?[id] ?? 0 }
+    func setLookFails(_ n: Int) {
+        var d = UserDefaults.standard.dictionary(forKey: "localModels.lookFails") as? [String: Int] ?? [:]
+        d[id] = n == 0 ? nil : n
+        UserDefaults.standard.set(d, forKey: "localModels.lookFails")
+    }
 
     // MARK: The conversation as the model reads it
 
@@ -419,6 +441,11 @@ final class LlamaEngine: @unchecked Sendable {
         _ = llama_batch_ext_set_output_logits(batch, i, last)
     }
 
+    // written before every step: if iPadOS closes the app, the next launch says where it was
+    private static func stage(_ s: String) {
+        UserDefaults.standard.set("looking at a picture (" + s + ", " + AppMemory.text(AppMemory.left) + " left)", forKey: LocalModels.markKey)
+    }
+
     // the pixels of a picture, on white where it is transparent
     private static func pixels(_ d: Data) -> (w: Int, h: Int, rgb: [UInt8])? {
         guard let src = CGImageSourceCreateWithData(d as CFData, nil) else { return nil }
@@ -457,10 +484,11 @@ final class LlamaEngine: @unchecked Sendable {
     private func look(_ prompt: String, _ images: [Data], _ eyes: URL, _ detail: Int32, _ me: Int, _ run: inout LlamaRun) -> (tokens: Int, next: Int)? {
         guard let ctx = ctx, let model = model else { return nil }
         run.blind = true                 // until everything is read
+        LlamaEngine.stage("opening the part for pictures")
         var p = mtmd_context_params_default()
         p.use_gpu = true
         p.print_timings = false
-        p.warmup = false
+        p.warmup = true                  // no picture is read: it only chooses the way that takes less memory
         p.n_threads = Int32(max(2, min(4, ProcessInfo.processInfo.activeProcessorCount - 2)))
         p.image_max_tokens = detail
         let t = CACurrentMediaTime()
@@ -470,6 +498,7 @@ final class LlamaEngine: @unchecked Sendable {
         }
         defer { mtmd_free(see) }
         run.eyesTime = CACurrentMediaTime() - t
+        LlamaEngine.stage("preparing the picture" + (LlamaLog.last.contains("flash attention is disabled") ? " (the way that takes more memory)" : ""))
         guard mtmd_support_vision(see), let chunks = mtmd_input_chunks_init() else {
             run.problem = "This model can't look at pictures."
             return nil
@@ -509,6 +538,7 @@ final class LlamaEngine: @unchecked Sendable {
                 run.problem = "This picture is too large for the model."
                 return nil
             }
+            if mtmd_input_chunk_get_type(c) == MTMD_INPUT_CHUNK_TYPE_IMAGE { LlamaEngine.stage("looking, \(mtmd_input_chunk_get_n_tokens(c)) tokens") }
             var next = at
             let e = mtmd_helper_eval_chunk_single(see, ctx, c, at, 0, 512, i == count - 1, &next)
             guard e == 0 else {
@@ -633,6 +663,13 @@ enum LlamaLog {
             guard level.rawValue >= GGML_LOG_LEVEL_WARN.rawValue, let t = text else { return }
             LlamaLog.add(String(cString: t))
         }, nil)
+        // when llama.cpp gives up it closes the app: at least it says why
+        _ = ggml_set_abort_callback({ m in
+            guard let m = m else { return }
+            let t = String(cString: m)
+            UserDefaults.standard.set("using a local model: llama.cpp stopped with \"" + String(t.prefix(300)) + "\"", forKey: LocalModels.markKey)
+            LaunchGuard.crash("llama.cpp: " + t)
+        })
         mtmd_helper_log_set({ level, text, _ in
             guard level.rawValue >= GGML_LOG_LEVEL_WARN.rawValue, let t = text else { return }
             LlamaLog.add(String(cString: t))
@@ -773,7 +810,7 @@ final class LocalModels: ObservableObject {
     private var opening: CheckedContinuation<String?, Never>?
     private var running: CheckedContinuation<LlamaRun, Never>?
     private var onText: (@MainActor (String) -> Void)?
-    private static let markKey = "localModels.using"        // set while a model is in memory: still there at the launch = iPadOS closed the app
+    nonisolated static let markKey = "localModels.using"        // set while a model is in memory: still there at the launch = iPadOS closed the app
 
     private init() {
         let d = UserDefaults.standard
@@ -783,7 +820,12 @@ final class LocalModels: ObservableObject {
             d.removeObject(forKey: LocalModels.markKey)
             // it opened by itself: not again until the user wants it
             if was.contains("suggestions") { DispatchQueue.main.async { SettingsStore.shared.inlineSuggest = false } }
-            note("Idle Pro was closed while it was " + was + " (probably too little memory).")
+            note("Idle Pro was closed while it was " + was + (was.contains("llama.cpp stopped") ? "." : " (probably too little memory)."))
+        }
+        // it was looking at a picture: the next time with less detail, then not any more
+        if let id = d.string(forKey: "localModels.looking") {
+            d.removeObject(forKey: "localModels.looking")
+            if let m = LocalModel.find(id) { m.setLookFails(m.lookFails + 1) }
         }
         refresh()
         let c = NotificationCenter.default
@@ -797,6 +839,7 @@ final class LocalModels: ObservableObject {
         // closed by the user with a model open: not a crash
         c.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
             UserDefaults.standard.removeObject(forKey: LocalModels.markKey)
+            UserDefaults.standard.removeObject(forKey: "localModels.looking")
         }
         c.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { if self?.openID != nil { self?.mark("using a local model") } }
@@ -838,8 +881,10 @@ final class LocalModels: ObservableObject {
     // how much of the download is done, from 0 to 1
     func done(_ m: LocalModel) -> Double { min(1, Double(progress[m.id] ?? 0) / Double(max(1, goals[m.id] ?? m.total))) }
 
-    func sees(_ m: LocalModel) -> Bool { seeing.contains(m.id) && !blind.contains(m.id) }
-    func failedToSee(_ m: LocalModel) -> Bool { blind.contains(m.id) }
+    func sees(_ m: LocalModel) -> Bool { seeing.contains(m.id) && !failedToSee(m) }
+    func failedToSee(_ m: LocalModel) -> Bool {
+        blind.contains(m.id) || (m.lookFails > 1 && UserDefaults.standard.integer(forKey: "localModels.detail") == 0)
+    }
 
     func download(_ m: LocalModel) {
         guard downloads[m.id] == nil, !m.isWhole else { return }
@@ -1046,11 +1091,13 @@ final class LocalModels: ObservableObject {
             if Task.isCancelled { return nil }
         }
         let images = turns.flatMap(\.images)
-        if !images.isEmpty, AppMemory.left < m.eyes + 500_000_000 {
+        if !images.isEmpty, AppMemory.left < m.lookMemory(images.count) {
             blind.insert(m.id)
             return LocalModels.cantSee
         }
         let system = LocalModels.system + LocalModels.editing + (images.isEmpty ? "" : LocalModels.looking)
+        if !images.isEmpty { UserDefaults.standard.set(m.id, forKey: "localModels.looking") }
+        defer { UserDefaults.standard.removeObject(forKey: "localModels.looking") }
         let r = await withTaskCancellationHandler {
             await run(m, m.prompt(system, turns), images: images, most: 1500, text: text)
         } onCancel: { [engine] in
@@ -1319,11 +1366,11 @@ struct LocalModelsSection: View {
                            enabled: models.phase == .closed || models.phase == .ready) { models.open(m) }
             SettingsButton(title: "Remove", id: id + "/remove", label: "Delete the file of " + m.name, secondary: true,
                            sensitive: true) { models.remove(m) }
-            // downloaded before it could look at pictures, or stopped halfway
-            if m.eyes > 0, !models.seeing.contains(m.id) {
-                SettingsButton(title: models.canResume(m) ? "Resume Pictures" : "Add Pictures", id: id + "/pictures",
-                               label: "Download the part of " + m.name + " that looks at pictures (" + AppMemory.text(m.eyes) + ")") { models.download(m) }
-            }
+        }
+        // downloaded before it could look at pictures, or stopped halfway
+        if models.progress[m.id] == nil, models.here.contains(m.id), m.eyes > 0, !models.seeing.contains(m.id) {
+            SettingsButton(title: models.canResume(m) ? "Resume Pictures" : "Add Pictures", id: id + "/pictures",
+                           label: "Download the part of " + m.name + " that looks at pictures (" + AppMemory.text(m.eyes) + ")") { models.download(m) }
         }
     }
 
