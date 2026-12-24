@@ -788,9 +788,34 @@ struct SettingsOverlay: View {
             SettingItem(id: "ai.key." + a.rawValue, title: "", keywords: a.name + " api key model chat", wide: true) {
                 AnyView(ChatKeyRow(agent: a)) }
          }),
+         SettingGroup(title: "Code suggestions", items: [
+            toggle("inlineSuggest", "Suggest code while you type", "When you stop for a moment at the end of a line, a local model writes the rest of the line or of the block in gray. Tab or a tap accepts it; Esc, or typing something else, sends it away. It works offline and nothing leaves the iPad.\nHow quick and how good it is depends on the model and on the processor: on an iPad with an M chip it is much faster, on an older one it can take a second or more. While it is on, a model stays in memory and uses more battery.", $settings.inlineSuggest, keywords: "completion autocomplete copilot ghost text inline suggestions local model ai tab"),
+            inlineModelItem]),
          SettingGroup(title: "Local models", items: [
             SettingItem(id: "ai.localModels", title: "", keywords: "local model hugging face llama qwen minicpm offline download memory",
                         wide: true) { AnyView(LocalModelsSection()) }])]
+    }
+
+    private var inlineModelItem: SettingItem {
+        let models = LocalModels.shared
+        let mine = LocalModel.all.filter { models.here.contains($0.id) }
+        let used = models.modelForSuggestions
+        var detail = "Download a local model below to use the suggestions."
+        if let m = used {
+            detail = settings.inlineModel.isEmpty ? "Automatic takes the model that is already open: now \(m.name)." : "\(m.name) opens by itself when you type."
+            if let t = models.suggestTime(m) { detail += " On this iPad its suggestions arrive in about " + String(format: "%.1f seconds.", t) }
+        }
+        let name = mine.first { $0.id == settings.inlineModel }?.name ?? "Automatic"
+        return SettingItem(id: "inlineModel", title: "Model of the suggestions", detail: detail, keywords: "code suggestions local model") {
+            AnyView(
+                VSMenuControl(id: "settings.inlineModel", label: "Model of the code suggestions", value: name) {
+                    [VSMenuItem.item("Automatic", checked: settings.inlineModel.isEmpty) { settings.inlineModel = "" }]
+                        + mine.map { m in VSMenuItem.item(m.name, checked: settings.inlineModel == m.id) { settings.inlineModel = m.id } }
+                } content: {
+                    VSMenuValue(text: name)
+                }
+            )
+        }
     }
 
     // MARK: Languages

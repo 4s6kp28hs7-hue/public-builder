@@ -166,6 +166,8 @@ final class BridgeClient: ObservableObject {
     there) / screenshot / chats / issue / pull / problems / terminal, chat.attachBack, chat.attachSearch (also every file of the folder),
     chat.attachFile:<path> (tap again: removed), chat.removeFile:<path>, chat.removeAttachment:<name>; also "Add File to Chat" in the menu of a file.
     On the code of an answer chat.apply shows what it would change in the file (codeEdit.changes), then codeEdit.accept / acceptRun / discard;
+    While someone types, a local model can suggest code in gray: editor.inlineSuggestion accepts it (Tab), press_key escape sends it away;
+    settings.inlineSuggest turns it off, settings.inlineModel chooses the model.
     chat.fixError asks to fix the error of the run, chat.tryAgain repeats a question that failed.
     Menus: tap menu:menubar.File (or menu:editor.more.0, menu:explorer.more…) then menuitem:<title>; long_press opens the
     right-click / long-press menu of a file, a tab, the code (editor.code:<file>), a commit, a variable or the gear. title.customizeLayout opens Customize Layout (customizeLayout.menuBar, .activityBar, .primarySideBar, .secondarySideBar, .panel, .statusBar, .zenMode toggles). title.commandCenter opens Quick Open: type in palette.input

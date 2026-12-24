@@ -304,6 +304,7 @@ extension ContentView {
         m.append(VSMenuItem.item("Minimap", checked: st.minimap) { st.minimap.toggle() })
         m.append(VSMenuItem.item("Sticky Scroll", checked: st.stickyScroll) { st.stickyScroll.toggle() })
         m.append(VSMenuItem.item("Bracket Pair Colorization", checked: st.bracketColors) { st.bracketColors.toggle() })
+        m.append(VSMenuItem.item("Code Suggestions While Typing", checked: st.inlineSuggest) { st.inlineSuggest.toggle() })
         m.append(VSMenuItem.item("Problems at the End of the Line", checked: st.inlineProblems) { st.inlineProblems.toggle() })
         m.append(VSMenuItem.separator)
         appendLayoutItems(&m)

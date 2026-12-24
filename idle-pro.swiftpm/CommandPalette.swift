@@ -664,6 +664,7 @@ struct PaletteHost: ViewModifier {
         out.append(PaletteItem(id: "minimap", title: "View: Toggle Minimap", shortcut: nil) { st.minimap.toggle() })
         out.append(PaletteItem(id: "sticky", title: "View: Toggle Sticky Scroll", shortcut: nil) { st.stickyScroll.toggle() })
         out.append(PaletteItem(id: "brackets", title: "View: Toggle Bracket Pair Colorization", shortcut: nil) { st.bracketColors.toggle() })
+        out.append(PaletteItem(id: "inlineSuggest", title: "View: Toggle Code Suggestions While Typing", shortcut: nil) { st.inlineSuggest.toggle() })
         out.append(PaletteItem(id: "inlineProblems", title: "View: Toggle Problems at the End of the Line", shortcut: nil) { st.inlineProblems.toggle() })
         out.append(PaletteItem(id: "folderIcons", title: "View: Toggle Folder Icons", shortcut: nil) { st.fileIcons.folders.toggle() })
         out.append(PaletteItem(id: "zen", title: "View: Toggle Zen Mode", shortcut: "⌘K Z") { v.toggleZen() })

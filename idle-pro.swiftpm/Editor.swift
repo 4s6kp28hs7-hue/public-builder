@@ -698,6 +698,8 @@ final class CodeTextView: UITextView, NSTextStorageDelegate {
     // while the completion popup is open, the arrows and Esc go to it
     var completionVisible = false
     var completionHandler: ((CompletionKey) -> Bool)?
+    weak var ghost: GhostTextView?               // the code suggested in gray (InlineSuggestion.swift)
+    var onGhostDismiss: (() -> Void)?
     // The completion popup lives inside the editor, so it scrolls with the text
     var completionPopup: UIView?
     var onPopupTap: ((Int) -> Void)?
@@ -1047,6 +1049,8 @@ final class CodeTextView: UITextView, NSTextStorageDelegate {
             add(UIKeyCommand.inputUpArrow, [], #selector(completionUp))
             add(UIKeyCommand.inputDownArrow, [], #selector(completionDown))
             add(UIKeyCommand.inputEscape, [], #selector(completionEscape))
+        } else if ghost != nil {
+            add(UIKeyCommand.inputEscape, [], #selector(ghostEscape))
         } else if !extraSelections.isEmpty {
             add(UIKeyCommand.inputEscape, [], #selector(escapeCursors))
         }
@@ -1061,10 +1065,12 @@ final class CodeTextView: UITextView, NSTextStorageDelegate {
     @objc func tabKey() {
         guard isEditable else { return }
         if completionHandler?(.accept) == true { return }
+        if let g = ghost { g.accept(); return }
         if expandEmmet() { return }
         if selectedRange.length > 0 { indentLines() } else { insertText(CodeTextView.indentUnit) }
     }
     
+    @objc func ghostEscape() { onGhostDismiss?() }
     @objc func shiftTabKey() { outdentLines() }
     @objc func f5Key() { AppCommand.debug.send() }
     @objc func ctrlF5Key() { AppCommand.run.send() }
@@ -1205,6 +1211,10 @@ final class CodeTextView: UITextView, NSTextStorageDelegate {
             onPopupTap?(row)
             return
         }
+        if let gh = ghost, gh.hit(p) {
+            gh.accept()
+            return
+        }
         if p.x < gutterWidth {
             let n = lineNumber(atY: p.y)
             // the last part of the margin is the folding one
@@ -1235,6 +1245,10 @@ final class CodeTextView: UITextView, NSTextStorageDelegate {
         let p = g.location(in: self)
         if let pop = completionPopup, !pop.isHidden, !(g is UITapGestureRecognizer && g.view === self && g.delegate === tapDelegate),
            pop.frame.contains(p) {
+            return false
+        }
+        if let gh = ghost, gh.hit(p), g is UITapGestureRecognizer || g is UILongPressGestureRecognizer,
+           !(g.view === self && g.delegate === tapDelegate) {
             return false
         }
         // a column selection drag: the text view doesn't scroll or select meanwhile
@@ -1403,7 +1417,7 @@ struct CompletionPopupHost: View {
 // (the last one that got the keyboard): undo, find, go to line and autocomplete act there.
 final class EditorController: ObservableObject {
     weak var textView: UITextView? {
-        didSet { if textView !== oldValue { attachPopup(); find.textView = textView } }
+        didSet { if textView !== oldValue { inline.clear(); attachPopup(); find.textView = textView } }
     }
     let cursor = CursorStatus()
     let find = FindModel()                      // ⌘F: the find widget of the editor you're working in
@@ -1414,6 +1428,7 @@ final class EditorController: ObservableObject {
     
     // Autocomplete state (its own object, so the popup redraws without redrawing the whole app)
     let completion = CompletionModel()
+    let inline = InlineSuggestion()             // the code in gray, from a local model
     private(set) var completionRange: NSRange?
     private var skipNextUpdate = false
     private var extCompletionToken = 0          // the last request to the extensions (older answers are ignored)
@@ -1442,6 +1457,11 @@ final class EditorController: ObservableObject {
             })
         }
         completion.accept = { [weak self] s in self?.accept(s) }
+        inline.owner = self
+        SettingsStore.shared.$inlineSuggest
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] on in if !on { self?.inline.clear() } }
+            .store(in: &subs)
         // The detail box changes height with the selected row
         completion.$selected
             .receive(on: DispatchQueue.main)
@@ -1608,7 +1628,7 @@ final class EditorController: ObservableObject {
     // Pinned under the start of the word being typed (like VS Code), so it doesn't move while typing.
     // It opens above the line only when there is no room below (keyboard included) and stays there.
     // Rectangle of the line where the word starts, read from TextKit (x = start of the word)
-    private func anchorRect(_ tv: CodeTextView, _ loc: Int) -> CGRect {
+    func anchorRect(_ tv: CodeTextView, _ loc: Int) -> CGRect {
         let lm = tv.layoutManager
         let ns = tv.textStorage.string as NSString
         let inset = tv.textContainerInset
@@ -1697,11 +1717,29 @@ final class EditorController: ObservableObject {
         case .up: completion.selected = (completion.selected - 1 + list.count) % list.count
         case .down: completion.selected = (completion.selected + 1) % list.count
         case .accept: accept(list[min(completion.selected, list.count - 1)])
-        case .dismiss: hideCompletions()
+        case .dismiss:
+            hideCompletions()
+            if let tv = codeView { inline.schedule(tv) }
         }
         return true
     }
     
+    // Tab, or a tap on the gray code
+    func acceptInline() {
+        guard let tv = codeView, inline.visible, tv.selectedRange.length == 0 else { return }
+        let text = inline.text, loc = tv.selectedRange.location
+        inline.clear()
+        guard let p = tv.position(from: tv.beginningOfDocument, offset: loc), let range = tv.textRange(from: p, to: p) else { return }
+        hideCompletions()
+        skipNextUpdate = true
+        tv.programmatic = true
+        tv.replace(range, withText: text)
+        tv.programmatic = false
+        tv.selectedRange = NSRange(location: loc + (text as NSString).length, length: 0)
+        tv.delegate?.textViewDidChange?(tv)
+        hideCompletions()
+    }
+
     func accept(_ s: Suggestion) {
         guard let tv = textView as? CodeTextView, let r = completionRange else { return }
         let ns = tv.textStorage.string as NSString
@@ -1781,6 +1819,7 @@ struct CodeEditor: UIViewRepresentable {
         context.coordinator.synced = text
         tv.autoFocus = (GCKeyboard.coalesced != nil)
         tv.completionHandler = { [weak controller] k in controller?.handleKey(k) ?? false }
+        tv.onGhostDismiss = { [weak controller] in controller?.inline.clear() }
         if focused || controller.textView == nil { controller.textView = tv }
         controller.refreshUndo()
         let cursor = controller.cursor
@@ -1822,6 +1861,7 @@ struct CodeEditor: UIViewRepresentable {
         if text != context.coordinator.synced {
             context.coordinator.synced = text
             if tv.text != text {
+                if controller.textView === tv { controller.inline.clear() }
                 // only the part that changed: the cursor stays where it is (Aula live, Git, extensions)
                 tv.replaceTextKeepingCursor(text)
                 // still different (the system changed some characters on the way): put it in as it is
@@ -1876,6 +1916,7 @@ struct CodeEditor: UIViewRepresentable {
 
         func textViewDidEndEditing(_ tv: UITextView) {
             parent.controller.hideCompletions()
+            if parent.controller.textView === tv { parent.controller.inline.clear() }
             DispatchQueue.main.async {
                 self.parent.controller.isEditing = false
                 self.parent.onEditingChange(false)
@@ -1893,6 +1934,10 @@ struct CodeEditor: UIViewRepresentable {
             (tv as? CodeTextView)?.updateCursorLine()
             if parent.controller.textView === tv { parent.controller.cursor.update(tv) }
             let c = parent.controller
+            if let ctv = tv as? CodeTextView {
+                // a moment later: when a letter is typed the cursor moves before the text is told
+                DispatchQueue.main.async { [weak ctv] in if let v = ctv { c.inline.moved(v) } }
+            }
             guard c.completionRange != nil else { return }
             DispatchQueue.main.async { [weak tv] in
                 guard let tv = tv, let r = c.completionRange else { return }
@@ -1922,7 +1967,10 @@ struct CodeEditor: UIViewRepresentable {
             (tv as? CodeTextView)?.guides.setNeedsDisplay()
             (tv as? CodeTextView)?.minimap.setNeedsDisplay()
             (tv as? CodeTextView)?.cursorsView.setNeedsDisplay()
-            if !busy { parent.controller.updateCompletions() }
+            if !busy {
+                let c = parent.controller
+                if let ctv = tv as? CodeTextView, c.textView === ctv, c.inline.edited(ctv) { c.hideCompletions() } else { c.updateCompletions() }
+            }
             highlightWork?.cancel()
             guard tv.markedTextRange == nil else { return }
             let w = DispatchWorkItem { [weak tv] in

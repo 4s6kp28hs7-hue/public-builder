@@ -28,6 +28,8 @@ enum SettingsJSON {
             ("editor.stickyScroll.enabled", b(s.stickyScroll)),
             ("editor.bracketPairColorization.enabled", b(s.bracketColors)),
             ("idle.inlineProblems.enabled", b(s.inlineProblems)),
+            ("editor.inlineSuggest.enabled", b(s.inlineSuggest)),
+            ("idle.inlineSuggest.model", q(s.inlineModel.isEmpty ? "auto" : s.inlineModel)),
             ("window.menuBarVisibility", s.showMenuBar ? "\"classic\"" : "\"compact\""),
             ("workbench.activityBar.visible", b(s.showActivityBar)),
             ("workbench.statusBar.visible", b(s.showStatusBar)),
@@ -98,6 +100,15 @@ enum SettingsJSON {
         bool("editor.stickyScroll.enabled") { s.stickyScroll = $0 }
         bool("editor.bracketPairColorization.enabled") { s.bracketColors = $0 }
         bool("idle.inlineProblems.enabled") { s.inlineProblems = $0 }
+        bool("editor.inlineSuggest.enabled") { s.inlineSuggest = $0 }
+        if let v = obj["idle.inlineSuggest.model"] {
+            let id = v as? String ?? ""
+            if id == "auto" || id == "" { s.inlineModel = "" }
+            else if LocalModel.find(id) != nil { s.inlineModel = id }
+            else { problems.append("idle.inlineSuggest.model must be \"auto\" or a local model: " + LocalModel.all.map(\.id).joined(separator: ", ")) }
+        }
+        // for the tests: how the code is given to the model
+        if let v = obj["idle.inlineSuggest.style"] as? String, ["auto", "fim", "chat"].contains(v) { UserDefaults.standard.set(v, forKey: "set.inlineStyle") }
         bool("workbench.activityBar.visible") { s.showActivityBar = $0 }
         if let v = obj["window.menuBarVisibility"] {
             if let m = v as? String, ["classic", "compact"].contains(m) { s.showMenuBar = m == "classic" }
@@ -121,6 +132,7 @@ enum SettingsJSON {
         let known: Set<String> = ["code-runner.executorMap", "workbench.colorTheme", "workbench.syntaxColors", "workbench.accentColor",
                                   "workbench.layout.modern", "editor.fontSize", "editor.minimap.enabled",
                                   "editor.stickyScroll.enabled", "editor.bracketPairColorization.enabled",
+                                  "editor.inlineSuggest.enabled", "idle.inlineSuggest.model", "idle.inlineSuggest.style",
                                   "idle.inlineProblems.enabled", "window.menuBarVisibility",
                                   "workbench.activityBar.visible", "workbench.statusBar.visible",
                                   "editor.guides.indentation", "editor.quickSuggestions", "terminal.hideWhileTyping",

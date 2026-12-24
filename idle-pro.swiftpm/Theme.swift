@@ -340,6 +340,9 @@ final class SettingsStore: ObservableObject {
     // the problems written at the end of the line, with the line colored (like the Error Lens extension of VS Code);
     // off: they stay in PROBLEMS and in the status bar
     @Published var inlineProblems: Bool { didSet { UserDefaults.standard.set(inlineProblems, forKey: "set.inlineProblems") } }
+    // the gray code while you type, from a local model (InlineSuggestion.swift); inlineModel: "" = chosen by Idle Pro
+    @Published var inlineSuggest: Bool { didSet { UserDefaults.standard.set(inlineSuggest, forKey: "set.inlineSuggest") } }
+    @Published var inlineModel: String { didSet { UserDefaults.standard.set(inlineModel, forKey: "set.inlineModel") } }
     // Customize Layout (like VS Code): the parts of the window that can be hidden
     @Published var showMenuBar: Bool { didSet { UserDefaults.standard.set(showMenuBar, forKey: "set.showMenuBar") } }
     @Published var showActivityBar: Bool { didSet { UserDefaults.standard.set(showActivityBar, forKey: "set.showActivityBar") } }
@@ -373,6 +376,8 @@ final class SettingsStore: ObservableObject {
         stickyScroll = d.object(forKey: "set.sticky") as? Bool ?? true
         bracketColors = d.object(forKey: "set.brackets") as? Bool ?? true
         inlineProblems = d.object(forKey: "set.inlineProblems") as? Bool ?? true
+        inlineSuggest = d.object(forKey: "set.inlineSuggest") as? Bool ?? true
+        inlineModel = d.string(forKey: "set.inlineModel") ?? ""
         showMenuBar = d.object(forKey: "set.showMenuBar") as? Bool ?? true
         showActivityBar = d.object(forKey: "set.showActivityBar") as? Bool ?? true
         showStatusBar = d.object(forKey: "set.showStatusBar") as? Bool ?? true

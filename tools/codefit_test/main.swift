@@ -35,4 +35,51 @@ for _ in 0..<4000 {
     check(TextUndo.text(before: before, after: after, now: after) == before, "nothing after")
 }
 print("undo: \(tried) cases, \(wrong) different, \(refused) refused")
-exit(bad == 0 && wrong == 0 ? 0 : 1)
+
+// Suggestions while typing (InlineFit.swift): "¦" is the cursor; raw is what a model writes from there
+var off = 0, tries = 0
+func suggest(_ name: String, _ code: String, _ raw: String, _ want: String?) {
+    tries += 1
+    let p = code.components(separatedBy: "¦")
+    let got = InlineFit(p[0] + p[1], cursor: (p[0] as NSString).length)?.clean(raw, last: true).text
+    if got != want { off += 1; print("SUGGESTION WRONG \(name): \(got.debugDescription) instead of \(want.debugDescription)") }
+    // while it is being written: always the start of what is shown at the end, and never after "done" something else
+    if let f = InlineFit(p[0] + p[1], cursor: (p[0] as NSString).length) {
+        var end: String??
+        for i in raw.indices {
+            let r = f.clean(String(raw[..<i]), last: false)
+            if let t = r.text, want == nil || !want!.hasPrefix(t) { off += 1; print("SUGGESTION WRONG \(name), partial: \(t.debugDescription)"); break }
+            if r.done, end == nil { end = .some(r.text) }
+        }
+        if let e = end, e != want { off += 1; print("SUGGESTION WRONG \(name), stopped too early: \(e.debugDescription)") }
+    }
+}
+let def = "def media(numeri):\n"
+suggest("empty line", def + "    ¦", "    return sum(numeri) / len(numeri)\n\nprint(1)\n", "return sum(numeri) / len(numeri)")
+suggest("block", def + "    ¦\n\nprint(media([1]))\n", "    tot = 0\n    for n in numeri:\n        tot += n\n    return tot\n\n\nprint(", "tot = 0\n    for n in numeri:\n        tot += n\n    return tot")
+suggest("goes out", def + "    ¦", "    return 1\nprint(media([]))\n", "return 1")
+suggest("already there", def + "    ¦\n    return tot\n", "    tot = sum(numeri)\n    return tot\n", "tot = sum(numeri)")
+suggest("only what is there", def + "    ¦\n    return tot\n", "    return tot\n", nil)
+suggest("wants to go out", def + "    x = 1\n    ¦", "print(1)\n", nil)
+suggest("rest of the line", def + "    return ¦", " sum(numeri) / len(numeri)\nprint(2)\n", "sum(numeri) / len(numeri)")
+suggest("no space", def + "    return¦", " sum(numeri)\n", " sum(numeri)")
+suggest("opens a block", "def media(numeri):¦", "\n    return 1\n\n", "\n    return 1")
+suggest("line complete", "x = 5¦", "\ny = 6\n", nil)
+suggest("for", "for n in ¦", " range(10):\n    print(n)\nprint(0)\n", "range(10):\n    print(n)")
+suggest("fence", "x = ¦", " 5\n```\nThis code", "5")
+suggest("no end", "x = ¦", " 5", "5")
+suggest("filler", def + "    ¦", "    # Your code here\n    pass\n", nil)
+suggest("same as before", "a = 1\nprint(a)\n¦", "print(a)\nprint(a)\n", nil)
+suggest("repeats", "a = 1\n¦", "b = 2\nc = 3\nc = 3\nc = 3\nc = 3\nc = 3\n", "b = 2\nc = 3\nc = 3")
+suggest("C", "int main() {\n    int a = 1;\n    ¦\n}\n", "    printf(\"%d\", a);\n    return 0;\n}\n", "printf(\"%d\", a);\n    return 0;")
+suggest("C, no bracket yet", "int f(int a) {\n    ¦", "    return a * 2;\n}\n\nint main() {\n", "return a * 2;\n}")
+suggest("C if", "int f(int a) {\n    if (a > 0) {¦\n}\n", "\n        return 1;\n    }\n    return 0;\n", "\n        return 1;\n    }")
+suggest("middle of a line", "print(¦)", "x)\n", nil)
+suggest("empty file", "\n¦", "import os\n", nil)
+suggest("accents", "città = [\"Torino\"]\nfor c in ¦", " città:\n    print(c)\n", "città:\n    print(c)")
+let long = (0..<900).map { "riga_\($0) = \($0)\n" }.joined()
+let f1 = InlineFit(long + "x = ", cursor: (long as NSString).length + 4)!, f2 = InlineFit(long + "x = 1\ny", cursor: (long as NSString).length + 7)!
+tries += 1
+if f1.head.utf8.count > InlineFit.most || f1.head.utf8.count < 1500 || !f2.head.hasPrefix(f1.head) { off += 1; print("SUGGESTION WRONG: window \(f1.head.utf8.count)") }
+print("suggestions: \(tries) cases, \(off) wrong")
+exit(bad == 0 && wrong == 0 && off == 0 ? 0 : 1)

@@ -7,7 +7,7 @@ import llama
 // MARK: - Local models from Hugging Face (24 Dec, phase 4)
 // Open models that run on the iPad with llama.cpp and Metal: a list chosen by us, in families, with what each one is
 // good at and the memory it wants (the idea of the list comes from Locally AI). The downloaded ones answer in the chats
-// (Local AI). They only answer for now: the changes to the code go through Apply… (CodeEditView), the suggestions while typing and the images come later.
+// (Local AI). They only answer for now: the changes to the code go through Apply… (CodeEditView), the suggestions while typing are in InlineSuggestion.swift, the images come later.
 
 struct LocalModel: Identifiable, Equatable, Sendable {
     // what a model can do by itself (in Idle Pro they get only text for now)
@@ -219,6 +219,7 @@ struct LlamaRun: Sendable {
     var writeTime = 0.0                  // writing the answer
     var problem: String?
     var stopped = false
+    var text = ""                        // only of the suggestions while typing
 }
 
 final class LlamaEngine: @unchecked Sendable {
@@ -226,11 +227,13 @@ final class LlamaEngine: @unchecked Sendable {
 
     private let queue = DispatchQueue(label: "idle.llama", qos: .userInitiated)
     private let lock = NSLock()
-    private var stopFlag = false
+    // every request has a number: stop() ends the ones asked until then, not the ones after
+    private var asked = 0
+    private var stopped = 0
 
-    func stop() { lock.lock(); stopFlag = true; lock.unlock() }
-    private func start() { lock.lock(); stopFlag = false; lock.unlock() }
-    private var stopping: Bool { lock.lock(); defer { lock.unlock() }; return stopFlag }
+    func stop() { lock.lock(); stopped = asked; lock.unlock() }
+    private func number() -> Int { lock.lock(); defer { lock.unlock() }; asked += 1; return asked }
+    private func stopping(_ n: Int) -> Bool { lock.lock(); defer { lock.unlock() }; return stopped >= n }
 
     #if canImport(llama)
     static let included = true
@@ -279,6 +282,109 @@ final class LlamaEngine: @unchecked Sendable {
         if let m = model { llama_model_free(m) }
         ctx = nil
         model = nil
+        kept = []
+        state = []
+    }
+
+    // what the model had read of the last suggestion, and its state right after: the next one starts from there
+    private var kept: [llama_token] = []
+    private var state: [UInt8] = []
+
+    private func tokens(_ vocab: OpaquePointer, _ s: String, _ first: Bool) -> [llama_token] {
+        guard !s.isEmpty else { return [] }
+        var ids = [llama_token](repeating: 0, count: s.utf8.count + 16)
+        let n = Int(llama_tokenize(vocab, s, Int32(s.utf8.count), &ids, Int32(ids.count), first, true))
+        return n > 0 ? Array(ids[0..<n]) : []
+    }
+
+    // Suggestions while typing: head changes only with the line, tail at every key. step gets all the text written so
+    // far, and says if it is enough
+    func complete(_ head: String, _ tail: String, most: Int, step: @escaping @Sendable (String) -> Bool, done: @escaping @Sendable (LlamaRun) -> Void) {
+        let me = number()
+        queue.async { [self] in
+            var run = LlamaRun()
+            guard !stopping(me) else { run.stopped = true; done(run); return }
+            guard let ctx = ctx, let model = model, let vocab = llama_model_get_vocab(model), let batch = llama_batch_ext_init(ctx) else {
+                run.problem = "No model is open."
+                done(run)
+                return
+            }
+            defer { llama_batch_ext_free(batch) }
+            var a = tokens(vocab, head, true)
+            var b = tokens(vocab, tail, false)
+            // at least one token is read now: the first new one comes from it
+            if b.isEmpty, let l = a.popLast() { b = [l] }
+            let n = a.count + b.count
+            guard !b.isEmpty, n + most + 8 < Int(LlamaEngine.context) else {
+                run.problem = "Too long."
+                done(run)
+                return
+            }
+            run.promptTokens = n
+            // reads ids from a position; false: stopped or failed
+            func read(_ ids: [llama_token], at from: Int, answer: Bool) -> Bool {
+                var i = 0
+                while i < ids.count {
+                    if stopping(me) { run.stopped = true; return false }
+                    let end = min(ids.count, i + 256)
+                    llama_batch_ext_clear(batch)
+                    for k in i..<end { add(batch, ids[k], from + k, answer && k == ids.count - 1) }
+                    let r = llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch)
+                    guard r == 0 else { run.problem = "The model stopped while reading (\(r))."; return false }
+                    i = end
+                }
+                return true
+            }
+            let t0 = CACurrentMediaTime()
+            let memory = llama_get_memory(ctx)
+            llama_memory_clear(memory, true)
+            var had = 0
+            if !kept.isEmpty, a.starts(with: kept), !state.isEmpty {
+                if llama_state_seq_set_data(ctx, state, state.count, 0) > 0 { had = kept.count } else { llama_memory_clear(memory, true) }
+            }
+            if had < a.count {
+                guard read(Array(a[had...]), at: had, answer: false) else { done(run); return }
+                llama_synchronize(ctx)
+                let size = llama_state_seq_get_size(ctx, 0)
+                // some models keep a lot: then it is read again every time
+                if size > 0, size < 120_000_000 {
+                    var d = [UInt8](repeating: 0, count: size)
+                    let got = llama_state_seq_get_data(ctx, &d, size, 0)
+                    state = got == size ? d : []
+                    kept = got == size ? a : []
+                } else {
+                    state = []
+                    kept = []
+                }
+            }
+            guard read(b, at: a.count, answer: true) else { done(run); return }
+            run.promptTime = CACurrentMediaTime() - t0
+
+            // always the most probable: the same code gives the same suggestion
+            let chain = llama_sampler_chain_init(llama_sampler_chain_default_params())
+            defer { llama_sampler_free(chain) }
+            llama_sampler_chain_add(chain, llama_sampler_init_greedy())
+            let t = CACurrentMediaTime()
+            var bytes: [UInt8] = []
+            var piece = [CChar](repeating: 0, count: 256)
+            while run.tokens < most, CACurrentMediaTime() - t0 < 8 {
+                if stopping(me) { run.stopped = true; break }
+                let id = llama_sampler_sample(chain, ctx, -1)
+                if llama_vocab_is_eog(vocab, id) { break }
+                let k = Int(llama_token_to_piece(vocab, id, &piece, Int32(piece.count), 0, false))
+                if k > 0 { bytes += piece[0..<k].map { UInt8(bitPattern: $0) } }
+                run.tokens += 1
+                if let s = String(bytes: bytes, encoding: .utf8) {
+                    run.text = s
+                    if step(s) { break }
+                }
+                llama_batch_ext_clear(batch)
+                add(batch, id, n + run.tokens - 1, true)
+                if llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch) != 0 { break }
+            }
+            run.writeTime = CACurrentMediaTime() - t
+            done(run)
+        }
     }
 
     private func add(_ batch: OpaquePointer, _ id: llama_token, _ at: Int, _ last: Bool) {
@@ -290,7 +396,7 @@ final class LlamaEngine: @unchecked Sendable {
     }
 
     func ask(_ prompt: String, most: Int, heat: Float, text: @escaping @Sendable (String) -> Void, done: @escaping @Sendable (LlamaRun) -> Void) {
-        start()
+        let me = number()
         queue.async { [self] in
             var run = LlamaRun()
             guard let ctx = ctx, let model = model, let vocab = llama_model_get_vocab(model),
@@ -312,7 +418,7 @@ final class LlamaEngine: @unchecked Sendable {
             var t = CACurrentMediaTime()
             var at = 0
             while at < n {
-                if stopping { run.stopped = true; done(run); return }
+                if stopping(me) { run.stopped = true; done(run); return }
                 let end = min(n, at + 512)
                 llama_batch_ext_clear(batch)
                 for i in at..<end { add(batch, ids[i], i, i == n - 1) }
@@ -339,7 +445,7 @@ final class LlamaEngine: @unchecked Sendable {
             var piece = [CChar](repeating: 0, count: 256)
             let limit = min(most, Int(LlamaEngine.context) - n - 1)
             while run.tokens < limit {
-                if stopping { run.stopped = true; break }
+                if stopping(me) { run.stopped = true; break }
                 let id = llama_sampler_sample(chain, ctx, -1)
                 if llama_vocab_is_eog(vocab, id) { break }
                 let k = Int(llama_token_to_piece(vocab, id, &piece, Int32(piece.count), 0, false))
@@ -369,6 +475,9 @@ final class LlamaEngine: @unchecked Sendable {
     func open(_ url: URL, done: @escaping @Sendable (String?) -> Void) { done("llama.cpp isn't in this build.") }
     func close(done: @escaping @Sendable () -> Void) { done() }
     func ask(_ prompt: String, most: Int, heat: Float, text: @escaping @Sendable (String) -> Void, done: @escaping @Sendable (LlamaRun) -> Void) {
+        done(LlamaRun(problem: "llama.cpp isn't in this build."))
+    }
+    func complete(_ head: String, _ tail: String, most: Int, step: @escaping @Sendable (String) -> Bool, done: @escaping @Sendable (LlamaRun) -> Void) {
         done(LlamaRun(problem: "llama.cpp isn't in this build."))
     }
     #endif
@@ -521,6 +630,8 @@ final class LocalModels: ObservableObject {
         speeds = d.dictionary(forKey: "localModels.speeds") as? [String: Double] ?? [:]
         if let was = d.string(forKey: LocalModels.markKey) {
             d.removeObject(forKey: LocalModels.markKey)
+            // it opened by itself: not again until the user wants it
+            if was.contains("suggestions") { DispatchQueue.main.async { SettingsStore.shared.inlineSuggest = false } }
             note("Idle Pro was closed while it was " + was + " (probably too little memory).")
         }
         refresh()
@@ -530,7 +641,7 @@ final class LocalModels: ObservableObject {
         }
         // in the background the GPU can't be used
         c.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { if self?.phase == .answering { self?.stop() } }
+            MainActor.assumeIsolated { if self?.phase == .answering || self?.suggesting == true { self?.stop() } }
         }
         // closed by the user with a model open: not a crash
         c.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
@@ -623,7 +734,8 @@ final class LocalModels: ObservableObject {
         answer = ""
         openID = m.id
         phase = .opening
-        mark("opening \(m.name)")
+        engine.stop()                    // a suggestion being written
+        mark("opening \(m.name)" + (whenOpen == nil ? "" : " for the suggestions while typing, now off"))
         let t = CACurrentMediaTime()
         engine.open(m.local) { e in
             Task { @MainActor in LocalModels.shared.opened(m, e, CACurrentMediaTime() - t) }
@@ -643,7 +755,65 @@ final class LocalModels: ObservableObject {
         }
         opening?.resume(returning: e)
         opening = nil
+        if let w = whenOpen {
+            whenOpen = nil
+            if e != nil { pausedUntil = Date().addingTimeInterval(300) }
+            w(e == nil)
+        }
     }
+
+    // MARK: Suggestions while typing (InlineSuggestion.swift)
+
+    private(set) var suggesting = false
+    private var whenOpen: ((Bool) -> Void)?
+    private var pausedUntil = Date.distantPast       // after a problem with the memory: not again right away
+
+    // the one chosen in Settings; otherwise the one already open, the one used last, or the best that is here
+    var modelForSuggestions: LocalModel? {
+        let mine = LocalModel.all.filter { here.contains($0.id) }
+        func find(_ id: String?) -> LocalModel? { mine.first { $0.id == id } }
+        return find(SettingsStore.shared.inlineModel) ?? find(openID)
+            ?? find(UserDefaults.standard.string(forKey: "localModels.suggestedWith")) ?? find(LocalModel.best.id) ?? mine.first
+    }
+
+    // opens it if needed; false: not now. Only the last request waits
+    func prepare(_ m: LocalModel, _ then: @escaping (Bool) -> Void) {
+        if phase == .opening {
+            let id = openID
+            whenOpen = { ok in then(ok && id == m.id) }
+            return
+        }
+        if openID == m.id { then(phase == .ready); return }
+        guard phase == .closed || phase == .ready, Date() > pausedUntil, AppMemory.left > 700_000_000, m.isHere else { then(false); return }
+        whenOpen = then
+        open(m)
+    }
+
+    func suggest(_ m: LocalModel, head: String, tail: String, step: @escaping @Sendable (String) -> Bool, done: @escaping @MainActor (LlamaRun) -> Void) {
+        guard phase == .ready, openID == m.id else { done(LlamaRun(problem: "Not ready.")); return }
+        suggesting = true
+        used()
+        engine.complete(head, tail, most: 110, step: step) { r in
+            Task { @MainActor in
+                LocalModels.shared.suggesting = false
+                done(r)
+            }
+        }
+    }
+
+    // never a chat that is answering
+    func stopSuggesting() { if phase == .ready { engine.stop() } }
+
+    // how long the first line takes: shown in Settings
+    func suggested(_ m: LocalModel, in time: Double) {
+        let d = UserDefaults.standard
+        var all = d.dictionary(forKey: "localModels.suggestTimes") as? [String: Double] ?? [:]
+        all[m.id] = all[m.id].map { $0 * 0.8 + time * 0.2 } ?? time
+        d.set(all, forKey: "localModels.suggestTimes")
+        d.set(m.id, forKey: "localModels.suggestedWith")
+    }
+
+    func suggestTime(_ m: LocalModel) -> Double? { (UserDefaults.standard.dictionary(forKey: "localModels.suggestTimes") as? [String: Double])?[m.id] }
 
     // a model nobody uses leaves the memory after five minutes
     private func used() {
@@ -687,6 +857,8 @@ final class LocalModels: ObservableObject {
     // a chat: the model opens by itself; what comes back is a problem to show, or nil
     func reply(_ m: LocalModel, _ turns: [LocalModel.Turn], text: @escaping @MainActor (String) -> Void) async -> String? {
         guard m.isHere else { return "\(m.name) isn't on this iPad any more: download it again, or choose another model." }
+        // the suggestions while typing may be opening it now
+        while phase == .opening, !Task.isCancelled { try? await Task.sleep(nanoseconds: 100_000_000) }
         guard phase == .closed || phase == .ready else { return "Another chat is using the local model: wait for its answer." }
         if openID != m.id {
             let e: String? = await withCheckedContinuation { c in
@@ -707,6 +879,7 @@ final class LocalModels: ObservableObject {
     private func run(_ m: LocalModel, _ prompt: String, most: Int, text: @escaping @MainActor (String) -> Void) async -> LlamaRun {
         guard phase == .ready else { return LlamaRun(problem: "The model isn't ready.") }
         problem = nil
+        engine.stop()                    // a suggestion being written
         phase = .answering
         mark("answering with \(m.name)")
         idle?.invalidate()
@@ -767,6 +940,7 @@ final class LocalModels: ObservableObject {
             problem = "The answer was stopped: there was almost no memory left."
         } else if phase == .ready, left < 300_000_000 || Date().timeIntervalSince(lastUse) > 60 {
             problem = "iPadOS asked for memory: the model was closed. It opens again when you use it."
+            pausedUntil = Date().addingTimeInterval(120)
             close()
         }
     }
@@ -822,7 +996,7 @@ struct LocalModelsSection: View {
             }
             heading("ALL THE MODELS")
             VStack(spacing: 8) { ForEach(LocalFamily.all) { f in family(f) } }
-            Text("The labels say what a model is made for. In Idle Pro the local models answer in the chats and propose changes to your code, which you accept or discard. They don't look at pictures yet. Models from Hugging Face, each with its own license.")
+            Text("The labels say what a model is made for. In Idle Pro the local models answer in the chats and propose changes to your code, which you accept or discard, and suggest code while you type. They don't look at pictures yet. Models from Hugging Face, each with its own license.")
                 .font(.system(size: 11)).foregroundStyle(VS.descFg).fixedSize(horizontal: false, vertical: true)
             if !models.results.isEmpty { measured }
         }

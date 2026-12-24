@@ -9,5 +9,5 @@ jobs:
       - working-directory: tools/codefit_test
         run: |
           python3 make.py
-          swiftc -O -o t ../../idle-pro.swiftpm/CodeFit.swift ../../idle-pro.swiftpm/LineDiff.swift main.swift
+          swiftc -O -o t ../../idle-pro.swiftpm/CodeFit.swift ../../idle-pro.swiftpm/LineDiff.swift ../../idle-pro.swiftpm/InlineFit.swift main.swift
           time ./t
