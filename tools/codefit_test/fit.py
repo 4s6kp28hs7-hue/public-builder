@@ -12,6 +12,10 @@ def trim(L):
     while a<b and blank(L[a]): a+=1
     while b>a and blank(L[b-1]): b-=1
     return L[a:b]
+def trim_end(L):
+    b=len(L)
+    while b>0 and blank(L[b-1]): b-=1
+    return L[:b]
 def shift(L,to):
     m=min([ind(l) for l in L if not blank(l)] or [0])
     return ["" if blank(l) else to+l[m:] for l in L]
@@ -159,7 +163,7 @@ def place(F,C,py,inside=None):
     size=sum(1 for l in F[a:b+1] if not blank(l))
     if met<0.5*size or met<0.25*len(nC): return None
     # imports of the snippet far above the rest
-    m=ind(F[a])-ind(C[best[0][0]])
+    m=ind(F[best[0][1]])-ind(C[best[0][0]])
     body=shift(C," "*max(0,min(ind(l) for l in C if not blank(l))+m))
     return F[:a]+body+F[b+1:],f"lines {a+1}-{b+1}"
 def propose(file,code,py=True,sel=None):
@@ -172,15 +176,20 @@ def propose(file,code,py=True,sel=None):
         if not file[ls:i].strip():
             k=re.match(r"\s*",file[ls:].split("\n")[0]).group(0)
             new="\n".join(shift(trim(C),k)); return file[:ls]+new+file[i+len(s):],"selection"
-    segs=[[]]
+    segs=[[]]; opened=[False]
     for l in C:
-        if elision(l,F): segs.append([])
+        if elision(l,F):
+            # left out inside a function: what came before is only its beginning, not the whole function
+            d=defs(segs[-1]) if py else []
+            opened[-1]=any(x[2]==len(trim_end(segs[-1])) and x[3]<ind(l) for x in d)
+            segs.append([]); opened.append(False)
         else: segs[-1].append(l)
+    opened=[o for s,o in zip(segs,opened) if trim(s)]
     segs=[s for s in segs if trim(s)]
     if not segs: return None
     how=[]; inside=None; cut=len(segs)>1 or any(elision(l,F) for l in C)
-    for s in segs:
-        r=place_part(F,s,py,inside) if cut else place(F,s,py)
+    for s,o in zip(segs,opened):
+        r=place_part(F,s,py and not o,inside) if cut else place(F,s,py)
         if not r: return None
         F,h=r
         if h: how.append(h)

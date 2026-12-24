@@ -8,3 +8,4 @@ idle-pro.swiftpm/build.log
 xcuserdata/
 tools/langs/host.js
 tools/codefit_test/cases.json
+__pycache__/

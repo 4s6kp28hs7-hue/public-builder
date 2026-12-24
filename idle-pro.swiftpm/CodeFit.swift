@@ -33,16 +33,23 @@ enum CodeFit {
                 }
             }
         }
-        var segments: [[String]] = [[]]
+        // a piece, and if something was left out inside its last function: then it is only the beginning of that function
+        var segments: [(code: [String], open: Bool)] = [([], false)]
         for l in C {
-            if elision(l, F, known) { segments.append([]) } else { segments[segments.count - 1].append(l) }
+            guard elision(l, F, known) else { segments[segments.count - 1].code.append(l); continue }
+            if python {
+                let so = segments[segments.count - 1].code
+                let end = (so.lastIndex { !blank($0) } ?? -1) + 1
+                segments[segments.count - 1].open = defs(so).contains { $0.end == end && $0.indent < indent(l) }
+            }
+            segments.append(([], false))
         }
-        segments = segments.filter { !trim($0).isEmpty }
+        segments = segments.filter { !trim($0.code).isEmpty }
         guard !segments.isEmpty else { return nil }
         var how: [String] = []
         var inside: String?
-        for s in segments {
-            guard let r = place(F, s, python, inside), !(cut && r.1 == "whole") else { return nil }
+        for (s, open) in segments {
+            guard let r = place(F, s, python && !open, inside), !(cut && r.1 == "whole") else { return nil }
             F = r.0
             if !r.1.isEmpty { how.append(r.1) }
             guard python else { continue }

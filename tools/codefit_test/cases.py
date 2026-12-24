@@ -75,3 +75,6 @@ show("decorated",dec,"@app.route('/')\ndef home():\n    return 'b'")
 show("multi-line signature",dec,"def f(a, b):\n    return a + b")
 show("same code",plot,plot)
 show("comment kept",'# ... note\nx = 1\ny = 2\n','# ... note\nx = 1\ny = 3')
+
+show("function cut at the end",fun,"def main():\n    r = float(input(\"Raggio: \"))\n    # ... resto del codice")
+show("function cut in the middle",fun,"def main():\n    r = float(input(\"Raggio: \"))\n    # ...\n    c = Conto(5)")
