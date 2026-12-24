@@ -705,6 +705,17 @@ final class LlamaEngine: @unchecked Sendable {
 
             let chain = llama_sampler_chain_init(llama_sampler_chain_default_params())
             defer { llama_sampler_free(chain) }
+            // the question already closes the thinking: a mark written again would stay in the answer, and the model answers twice
+            var never: [llama_logit_bias] = []
+            for w in ["<think>", "</think>"] {
+                var ids = [llama_token](repeating: 0, count: 8)
+                if llama_tokenize(vocab, w, Int32(w.utf8.count), &ids, 8, false, true) == 1 {
+                    never.append(llama_logit_bias(token: ids[0], bias: -Float.infinity))
+                }
+            }
+            if !never.isEmpty {
+                llama_sampler_chain_add(chain, llama_sampler_init_logit_bias(llama_vocab_n_tokens(vocab), Int32(never.count), never))
+            }
             llama_sampler_chain_add(chain, llama_sampler_init_top_k(20))
             llama_sampler_chain_add(chain, llama_sampler_init_top_p(0.8, 1))
             llama_sampler_chain_add(chain, llama_sampler_init_temp(heat))
