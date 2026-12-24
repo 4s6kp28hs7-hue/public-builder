@@ -241,6 +241,7 @@ final class ChatConversation: ObservableObject, Identifiable {
     // the local AI: its session (with the mode it was made for: its tools depend on it)
     private var session: LanguageModelSession?
     private var sessionMode: ChatMode?
+    private var goal: (file: String, selection: String?)?      // the open file of the last question: its answer can change it
 
     // a new chat
     init(agent: AIAgent, model: String) {
@@ -370,6 +371,7 @@ final class ChatConversation: ObservableObject, Identifiable {
         // Apple's model opens the files with its tools; the ones of Hugging Face get the text, as much as they can remember
         let small = localModel
         let (question, context, sources) = agent == .localAI && small == nil ? host.localQuestion(text) : host.question(text, most: small == nil ? 60_000 : 6000)
+        goal = host.target
         if messages.isEmpty, title == "New Chat" {
             let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? text
             title = line.count > 48 ? String(line.prefix(48)).trimmingCharacters(in: .whitespaces) + "…" : line
@@ -412,7 +414,7 @@ final class ChatConversation: ObservableObject, Identifiable {
     // stream an answer, run its tools, send back the results…
     private func loop(key: String, question: String, files: [ChatFilePart], _ host: ChatStore) async {
         backend.beginTurn(question, files)
-        messages.append(ChatMessage(role: .assistant, agent: agent))
+        messages.append(ChatMessage(role: .assistant, agent: agent, file: goal?.file, selection: goal?.selection))
         let access = host.mode == .agent ? AgentAccess.current : .read
         let specs = AgentTools.allSpecs.filter { access.allows($0.name) }
         let sink = ChatSink(
@@ -460,7 +462,7 @@ final class ChatConversation: ObservableObject, Identifiable {
     var localModel: LocalModel? { agent == .localAI ? LocalModel.find(model) : nil }
 
     private func smallAnswer(_ m: LocalModel, _ question: String) async {
-        messages.append(ChatMessage(role: .assistant, agent: .localAI))
+        messages.append(ChatMessage(role: .assistant, agent: .localAI, file: goal?.file, selection: goal?.selection))
         // what was said before, from the end, as much as fits in its memory
         var turns = [LocalModel.Turn(user: true, text: question)]
         var room = max(0, 7000 - question.count)
@@ -480,7 +482,7 @@ final class ChatConversation: ObservableObject, Identifiable {
     // MARK: The local AI (Foundation Models runs the tools by itself, during the answer)
 
     private func localLoop(_ question: String, _ host: ChatStore) async {
-        messages.append(ChatMessage(role: .assistant, agent: .localAI))
+        messages.append(ChatMessage(role: .assistant, agent: .localAI, file: goal?.file, selection: goal?.selection))
         if sessionMode != host.mode { session = nil }
         await localAnswer(question, host, retry: true)
     }
@@ -549,6 +551,13 @@ final class ChatConversation: ObservableObject, Identifiable {
         // Gemini sends a call whole: its row is added once
         if messages[messages.count - 1].blocks.contains(where: { $0.tool?.id == call.id }) { return }
         messages[messages.count - 1].blocks.append(ChatBlock(tool: call))
+    }
+
+    // something done with an answer after it was written (its code applied, the program run)
+    func note(_ message: UUID, _ c: ChatToolCall) {
+        guard let i = messages.firstIndex(where: { $0.id == message }) else { return }
+        messages[i].blocks.append(ChatBlock(tool: c))
+        save()
     }
 
     private func updateTool(_ id: String, _ f: (inout ChatToolCall) -> Void) {

@@ -47,6 +47,8 @@ struct ChatMessage: Identifiable, Equatable, Codable {
     var error: String?
     var context: String?             // the file attached to a question
     var agent: AIAgent = .claude     // who answered
+    var file: String?                // an answer: the file that was open, and what was selected in it (Apply…)
+    var selection: String?
 }
 
 // What a window shows of the chats: the one open, the list, the page of a provider; and what the AIs can do here
@@ -71,6 +73,16 @@ final class ChatStore: ObservableObject {
         didSet { UserDefaults.standard.set(includeFile, forKey: "chat.includeFile") }
     }
     @Published var extras: [ChatExtra] = []          // what isn't a file of the folder (ChatAttach.swift), for the next question
+    // the changes proposed in an answer (CodeEditView.swift)
+    struct EditNote: Equatable {
+        let message: UUID
+        let text: String
+    }
+    @Published var editNote: EditNote?
+    @Published var toFix: UUID?                      // the answer whose code gave an error when it ran
+    var showEdit: ((CodeEdit?) -> Void)?             // the window shows or closes them
+    private(set) var target: (file: String, selection: String?)?     // the open file sent with the question
+
     @Published var attachBusy = false
     @Published var attachNote: String?               // a problem of what was chosen
     @Published var choosingInFiles = false           // the Files app is open
@@ -244,6 +256,9 @@ final class ChatStore: ObservableObject {
     func question(_ text: String, most: Int = 60_000) -> (String, String?, [ChatFiles.Source]) {
         var userText = text
         var ctx: String?
+        target = nil
+        editNote = nil
+        toFix = nil
         let more = takeFiles()
         if includeFile, let ws = ws, let n = ws.activeName, Workspace.isText(n) {
             let content = String(ws.content(of: n).prefix(most))
@@ -253,6 +268,7 @@ final class ChatStore: ObservableObject {
             }
             userText += extra
             ctx = Workspace.displayName(n)
+            target = (n, selectedText().flatMap { $0.isEmpty ? nil : String($0.prefix(8000)) })
         }
         let added = takeExtras(most == 60_000 ? most : most / max(2, extras.count + 1))
         for (label, t) in added.texts { userText += "\n\n<attachment name=\"\(label)\">\n\(t)\n</attachment>" }
@@ -266,6 +282,7 @@ final class ChatStore: ObservableObject {
     func localQuestion(_ text: String) -> (String, String?, [ChatFiles.Source]) {
         var parts: [String] = []
         var ctx: String?
+        target = nil
         let more = takeFiles()
         if includeFile, let n = ws?.activeName, Workspace.isText(n) {
             parts.append("The user has \(n) open" + (editor.map { " (cursor at line \($0.cursor.line))" } ?? ""))
@@ -791,7 +808,7 @@ struct ChatView: View {
 
     private var whatItDoes: String {
         if chat.localModel != nil {
-            return library.modelName(chat.model, chat.agent) + " answers on this iPad, offline. It doesn't change your files yet."
+            return library.modelName(chat.model, chat.agent) + " answers on this iPad, offline. Ask it to change your code: tap Apply… to see the changes before they are made."
         }
         let n = chat.agent.name
         return store.mode == .agent ? "Agent mode: \(n) can edit your files and run them." : "Ask mode: \(n) reads your files and answers."
@@ -882,10 +899,17 @@ struct ChatView: View {
             }
             ForEach(m.blocks) { b in
                 if let t = b.text {
-                    ChatMarkdown(text: t, onInsert: { store.insertAtCursor($0) })
+                    ChatMarkdown(text: t, onInsert: { store.insertAtCursor($0) }, applyTo: applyTo(m), onApply: { store.proposeEdit($0, m) })
                 } else if let call = b.tool {
                     toolRow(call)
                 }
+            }
+            if let n = store.editNote, n.message == m.id {
+                Text(n.text).font(.system(size: 12)).foregroundStyle(Color(hex: 0xE2C08D)).fixedSize(horizontal: false, vertical: true)
+                    .agentControl("chat.editNote", n.text, role: "text", action: nil)
+            }
+            if store.toFix == m.id, !chat.busy {
+                SettingsButton(title: "Fix the Error", id: "chat.fixError", label: "Ask the AI to fix the error of the program") { store.askToFix() }
             }
             if m.role == .assistant && m.blocks.isEmpty && m.error == nil && chat.busy && m.id == chat.messages.last?.id {
                 HStack(spacing: 6) {
@@ -905,6 +929,12 @@ struct ChatView: View {
                 }
             }
         }
+    }
+
+    // the file the code of an answer can go to: not while it is being written
+    private func applyTo(_ m: ChatMessage) -> String? {
+        guard m.role == .assistant, let f = m.file, !(chat.busy && m.id == chat.messages.last?.id) else { return nil }
+        return f
     }
 
     private func toolRow(_ c: ChatToolCall) -> some View {
@@ -1112,6 +1142,8 @@ struct ChatView: View {
 struct ChatMarkdown: View {
     let text: String
     let onInsert: (String) -> Void
+    var applyTo: String? = nil
+    var onApply: ((String) -> Void)? = nil
 
     enum Part { case text(String), code(String, String) }
 
@@ -1134,6 +1166,7 @@ struct ChatMarkdown: View {
             HStack(spacing: 2) {
                 Text(lang.isEmpty ? "code" : lang).font(.system(size: 10)).foregroundStyle(VS.descFg)
                 Spacer()
+                if let f = applyTo, let go = onApply, !ChatStore.notCode.contains(lang.lowercased()) { applyButton(f) { go(code) } }
                 ActionButton(icon: .copy, help: "Copy", size: 22, iconSize: 13) { UIPasteboard.general.string = code }
                 ActionButton(icon: .insert, help: "Insert at Cursor", size: 22, iconSize: 13) { onInsert(code) }
             }
@@ -1148,6 +1181,19 @@ struct ChatMarkdown: View {
         }
         .background(Color.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 5))
         .overlay(RoundedRectangle(cornerRadius: 5).stroke(VS.border, lineWidth: 1))
+    }
+
+    private func applyButton(_ file: String, _ go: @escaping () -> Void) -> some View {
+        Button(action: go) {
+            HStack(spacing: 4) {
+                Codicon(.diff, size: 12, color: VS.accent)
+                Text("Apply…").font(.system(size: 11, weight: .semibold)).foregroundStyle(VS.accent)
+            }
+            .padding(.horizontal, 6).frame(height: 22)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .agentControl("chat.apply", "Apply this code to \(Workspace.displayName(file)): shows the changes first", action: go)
     }
 
     static func parts(_ s: String) -> [Part] {

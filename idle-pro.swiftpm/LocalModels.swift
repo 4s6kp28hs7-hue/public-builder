@@ -7,7 +7,7 @@ import llama
 // MARK: - Local models from Hugging Face (24 Dec, phase 4)
 // Open models that run on the iPad with llama.cpp and Metal: a list chosen by us, in families, with what each one is
 // good at and the memory it wants (the idea of the list comes from Locally AI). The downloaded ones answer in the chats
-// (Local AI). They only answer for now: the tools, the suggestions while typing and the images come later.
+// (Local AI). They only answer for now: the changes to the code go through Apply… (CodeEditView), the suggestions while typing and the images come later.
 
 struct LocalModel: Identifiable, Equatable, Sendable {
     // what a model can do by itself (in Idle Pro they get only text for now)
@@ -670,6 +670,9 @@ final class LocalModels: ObservableObject {
 
     static let system = "You are the assistant of Idle Pro, a code editor for iPad. Answer briefly, in the language of the question. Put code in markdown code blocks."
 
+    // how to write a change: CodeFit puts it in the file, the user accepts it
+    static let editing = " When the user asks to change the code, write only the functions or the lines that change, each function complete, in ONE code block; if the file is short write all of it. Never write \"...\" in place of code. Say in one sentence what you changed. The user applies the code with a button."
+
     // the test of the page
     func ask() {
         let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -694,7 +697,7 @@ final class LocalModels: ObservableObject {
             if Task.isCancelled { return nil }
         }
         let r = await withTaskCancellationHandler {
-            await run(m, m.prompt(LocalModels.system + " You can't open or change files, nor run code: show the code to write.", turns), most: 900, text: text)
+            await run(m, m.prompt(LocalModels.system + LocalModels.editing, turns), most: 1500, text: text)
         } onCancel: { [engine] in
             engine.stop()
         }
@@ -819,7 +822,7 @@ struct LocalModelsSection: View {
             }
             heading("ALL THE MODELS")
             VStack(spacing: 8) { ForEach(LocalFamily.all) { f in family(f) } }
-            Text("The labels say what a model is made for. In Idle Pro the local models answer questions for now: they don't change files or look at pictures yet. Models from Hugging Face, each with its own license.")
+            Text("The labels say what a model is made for. In Idle Pro the local models answer in the chats and propose changes to your code, which you accept or discard. They don't look at pictures yet. Models from Hugging Face, each with its own license.")
                 .font(.system(size: 11)).foregroundStyle(VS.descFg).fixedSize(horizontal: false, vertical: true)
             if !models.results.isEmpty { measured }
         }

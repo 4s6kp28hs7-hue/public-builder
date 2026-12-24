@@ -618,6 +618,7 @@ struct ContentView: View {
     @StateObject var editor = EditorController()
     // The chats with the AIs (on the right). Kept with @State, not @StateObject: the window doesn't redraw at
     // every word Claude writes, only the Chat panel (it observes the store itself)
+    @State var codeEdit: CodeEdit?                 // the changes proposed in a chat (CodeEditView.swift)
     @State var chat = ChatStore()
     // where Claude is working (the orange lines in the editor)
     @ObservedObject var claudeActivity = ClaudeActivity.shared
@@ -816,7 +817,8 @@ struct ContentView: View {
     
     // a window is open over the workbench (Claude and VoiceOver see only it)
     var windowOpen: Bool {
-        showSettings || showInterpreter || showAccount || compare != nil || py.viz != nil || py.vizLoading
+        if codeEdit != nil { return true }
+        return showSettings || showInterpreter || showAccount || compare != nil || py.viz != nil || py.vizLoading
             || gitDiff != nil || gitPick != nil || gitPatch != nil || showPullRequest || showRepoPicker
             || remote.question != nil || showRemoteKey || showRemotePicker || showFocusMenu || focusEditing || showLayoutMenu || showAIMenu
             || about.shown || extensions.inputBox != nil || extensions.quickPick != nil || extensionDetails != nil
@@ -2344,6 +2346,7 @@ struct WorkbenchChanges: ViewModifier {
         view.chat.runFile = { path, done in v.runForChat(path, done) }
         // the browser shows its tab when a page opens (links, Claude…)
         if LaunchOptions.current.browser { BrowserStore.shared.onShow = { if !v.browserIsOpen || v.activeSpecial != .browser { v.openSpecial(.browser) } } }
+        view.chat.showEdit = { e in v.codeEdit = e }
         view.chat.tools.openBrowser = { url in v.openBrowser(url) }
         view.chat.tools.openFile = { path, line in
             v.activate(path)
@@ -2569,6 +2572,12 @@ extension ContentView {
     }
     
     @ViewBuilder var gitOverlay: some View {
+        if let e = codeEdit {
+            CodeEditOverlay(edit: e, canRun: Workspace.isRunnable(e.path),
+                            onAccept: { run in chat.acceptEdit(e, run: run) },
+                            onClose: { codeEdit = nil })
+                .agentWindow("codeEdit", "Changes proposed for \(e.path)") { codeEdit = nil }
+        }
         if let c = gitDiff {
             GitDiffOverlay(change: c,
                            old: git.headTextForDisplay(c.path) ?? (GitHash.isMarker(git.headText(c.path) ?? "") ? "(binary file)" : ""),
