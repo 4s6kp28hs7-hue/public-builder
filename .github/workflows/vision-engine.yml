@@ -1,0 +1,31 @@
+name: Vision engine test
+# Il motore dell'app (non llama-mtmd-cli) sul Mac, con lo stesso llama.framework: le immagini, e dove si ferma se si ferma
+on:
+  workflow_dispatch:
+    inputs:
+      runner: { default: macos-15 }
+      detail: { default: "512" }
+jobs:
+  test:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          curl -sSfL -o l.zip "$(grep -o 'https://[^"]*xcframework.zip' idle-pro.swiftpm/Package.swift)"
+          unzip -q l.zip
+          F=$PWD/$(dirname $(find . -type d -path '*macos*' -name llama.framework | head -1))
+          B=https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main
+          curl -sSfL -o m.gguf $B/Qwen3.5-2B-Q4_K_M.gguf & curl -sSfL -o v.gguf $B/mmproj-F16.gguf & wait
+          pip3 install --break-system-packages -q matplotlib || pip3 install -q matplotlib
+          python3 tools/vision_test/images.py 2>/dev/null
+          python3 tools/vision_test/engine.py > main.swift
+          swiftc -g -swift-version 5 -F "$F" -framework llama -Xlinker -rpath -Xlinker "$F" main.swift -o t
+          run() { ./t m.gguf v.gguf ${{ inputs.detail }} codice.png "Che errore c'è in questo codice e come lo correggo?" grafico.png "Quali sono i valori di ogni mese?" disegno.png "Scrivi l'HTML di questa pagina."; }
+          run > out.txt 2> err.txt && echo FINE || {
+            echo "CLOSED $?"; tail -30 err.txt
+            lldb --batch -o run -o "thread info" -o "bt 40" -o "register read sp" -- ./t m.gguf v.gguf ${{ inputs.detail }} codice.png "Che errore?" 2>&1 | tail -70
+          }
+          cat out.txt
+          defaults read t test.mark || true
+          ls -t ~/Library/Logs/DiagnosticReports | head -3
