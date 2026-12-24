@@ -628,13 +628,15 @@ enum ExtensionAPI {
           refresh: function () { fire("refreshProviders", []); }
         },
 
-        // menu items: addItem({id, location: "editor/more" | "explorer/context" | "view:<view id>", title, command}) → Disposable
+        // menu items: addItem({id, location: "editor/more" | "explorer/context" | "view:<view id>", title, command, files}) → Disposable
+        // files: ["pdf", "docx"] = only on these files ("folder" = also on folders); without it: on every file
         // (the command gets the file: the active one, or the long-pressed one in the Explorer)
         menus: {
           addItem: function (o) {
             o = o || {};
             var id = String(o.id || o.command || "");
-            fire("addMenuItem", [id, String(o.location || "editor/more"), String(o.title || id), String(o.command || "")]);
+            fire("addMenuItem", [id, String(o.location || "editor/more"), String(o.title || id), String(o.command || ""),
+                                 [].concat(o.files || []).map(String)]);
             var d = new Disposable(function () { fire("removeMenuItem", [id]); });
             subscriptions.push(d);
             return d;

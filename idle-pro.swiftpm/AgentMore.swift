@@ -507,6 +507,7 @@ extension AgentTools {
             guard let m = manifest(id) else { return AgentTools.fail("There is no extension \(id).") }
             var out = [m.name + " (" + m.id + ") " + m.version, m.description,
                        h.isInstalled(m.id) ? (h.isEnabled(m.id) ? "Installed, enabled" : "Installed, disabled") : "Not installed"]
+            if let who = ExtMakers.text(m) { out.append(who) }
             if !m.settings.isEmpty {
                 out.append("Settings:")
                 for s in m.settings { out.append("  " + s.key + " = " + h.configValue(m.id, s) + " — " + s.title + " (\(s.kind))") }
@@ -561,7 +562,7 @@ extension AgentTools {
             }
             let before: String? = ws.names.contains(path) ? ws.readText(path) : nil
             if before != nil { ws.agentWrite(path, src) } else { ws.applyPythonWrites([path: src]) }
-            showChange(path, before: before, after: src)
+            showChange(path, before: before, after: ws.readText(path))
             let undo = ChatUndo(path: path, before: before)
             guard h.folderTrusted else {
                 return AgentResult(text: "Wrote \(path). The folder isn't trusted yet: Idle Pro asks the user (only they can say yes) before its extensions run. When they do, read the report with extensions test id \(newID).", undo: undo)

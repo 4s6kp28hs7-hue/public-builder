@@ -1907,6 +1907,7 @@ struct ContentView: View {
     // an extension of yours (extensions/*.js of the folder): the file is deleted
     func deleteExtension(_ id: String) {
         if let p = ws.names.first(where: { $0.hasPrefix("extensions/") && ExtensionManifest.parse(ws.readText($0), fallbackID: "local." + Workspace.displayName($0)).id == id }) {
+            ExtMakers.forget(id)
             ws.delete(p)
             extensions.reload()
         }

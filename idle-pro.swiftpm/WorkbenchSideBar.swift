@@ -211,22 +211,13 @@ extension ContentView {
         .contentShape(Rectangle())
         .listRow(selected: selected)
         .onTapGesture { openOther(row.path) }
-        .agentControl(id, row.name + " (" + FileTypes.displayName(row.path) + ")", role: "file", selected: selected) {
+        .agentControl(id, row.name + " (" + FileTypes.displayName(row.path) + ")", role: "file", selected: selected,
+                      drag: "file:" + row.path) {
             openOther(row.path)
         }
-        .vsContextMenu(agent: id) {
-            [VSMenuItem.item("Open") { openOther(row.path) },
-             VSMenuItem.item("Open to the Side") { openToSide(row.path) },
-             VSMenuItem.item("Add File to Chat") { attachToChat(row.path) },
-             VSMenuItem.item("Share…") { shareOther(row.path) },
-             VSMenuItem.separator,
-             VSMenuItem.item("Copy") { ws.copyToClipboard(row.path) },
-             VSMenuItem.item("Paste", enabled: Workspace.clipboardHasItems) { paste(into: Workspace.parent(row.path)) },
-             VSMenuItem.separator,
-             VSMenuItem.item("Delete", destructive: true) { fileToDelete = row.path }]
-        }
+        .vsContextMenu(agent: id) { fileMenu(row.path) }
     }
-    
+
     func openOther(_ path: String) {
         activeSpecial = nil
         ws.open(path)
@@ -302,15 +293,17 @@ extension ContentView {
         py.errorLine != nil && py.errorFile == path
     }
 
+    // The menu of every file. The ones that aren't text (PDFs, pictures, archives…) miss only what needs a text
     private func fileMenu(_ path: String) -> [VSMenuItem] {
+        let other = ws.documents.contains(path)
         var list: [VSMenuItem] = [
-            .item("Open") { activate(path) },
+            .item("Open") { if other { openOther(path) } else { activate(path) } },
             .item("Open to the Side") { openToSide(path) }
         ]
-        if SyntaxLanguage.of(path) == .html {
+        if !other, SyntaxLanguage.of(path) == .html {
             list.append(.item("Open in Integrated Browser") { BrowserStore.shared.openWorkspaceFile(path, ws: ws) })
         }
-        if Workspace.isRunnable(path) {
+        if !other, Workspace.isRunnable(path) {
             list.append(.item(runTitle(path)) {
                 activate(path)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { runTapped() }
@@ -319,29 +312,64 @@ extension ContentView {
         list += [
             .separator,
             .item("Add File to Chat") { attachToChat(path) },
-            .item("Share…") { shareFile(path) },
-            .item("Share as GitHub Gist") { shareGist(path) },
+            .item("Share…") { if other { shareOther(path) } else { shareFile(path) } }
+        ]
+        if !other { list.append(.item("Share as GitHub Gist") { shareGist(path) }) }
+        list += [
             .separator,
             .item("Copy") { ws.copyToClipboard(path) },
             .item("Paste", enabled: Workspace.clipboardHasItems) { paste(into: Workspace.parent(path)) },
             .item("Copy Path") { UIPasteboard.general.string = path },
             .separator,
-            .item("Rename…") { startInline(.rename, in: Workspace.parent(path), path: path) }
+            .item("Rename…") { startInline(.rename, in: Workspace.parent(path), path: path) },
+            .submenu("Move to…", moveMenu(path))
         ]
-        let here = Workspace.parent(path)
-        if !here.isEmpty {
-            list.append(.item("Move to Top Level") { ws.move(path, to: "") })
-        }
-        for f in ws.folders where f != here {
-            list.append(.item("Move to \(f)") { ws.move(path, to: f) })
-        }
-        // items of the extensions (they get the path of the file)
-        let extItems = extensions.menuEntries.filter { $0.location == "explorer/context" }
-        if !extItems.isEmpty {
-            list.append(.separator)
-            for e in extItems { list.append(.item(e.title) { extensions.run(command: e.command, args: [path]) }) }
-        }
+        list += extensionItems(path, folder: false)
         list += [.separator, .item("Delete", destructive: true) { fileToDelete = path }]
+        return list
+    }
+
+    // "Move to… ›": the top level and every folder, in the order of the tree. Where it already is: checked
+    private func moveMenu(_ path: String) -> [VSMenuItem] {
+        let here = Workspace.parent(path)
+        var list: [VSMenuItem] = [.item("Top Level", enabled: !here.isEmpty, checked: here.isEmpty) { ws.move(path, to: "") }]
+        // a folder can't go inside itself
+        let folders: [String] = ws.folders.filter { $0 != path && !$0.hasPrefix(path + "/") }.sorted { (a: String, b: String) -> Bool in
+            let x: [String] = a.components(separatedBy: "/"), y: [String] = b.components(separatedBy: "/")
+            for i in 0..<min(x.count, y.count) where x[i] != y[i] { return x[i].localizedStandardCompare(y[i]) == .orderedAscending }
+            return x.count < y.count
+        }
+        if !folders.isEmpty { list.append(.separator) }
+        for f in folders {
+            var it = VSMenuItem.item(f, enabled: f != here, checked: f == here) { ws.move(path, to: f) }
+            it.shown = Workspace.displayName(f)
+            it.indent = f.components(separatedBy: "/").count - 1
+            it.folder = true
+            list.append(it)
+        }
+        return list
+    }
+
+    // the items of the extensions for this file or folder (they get its path)
+    private func extensionItems(_ path: String, folder: Bool) -> [VSMenuItem] {
+        let mine = extensions.menuEntries.filter { $0.location == "explorer/context" && $0.fits(path, folder: folder) }
+        guard !mine.isEmpty else { return [] }
+        return [.separator] + mine.map { e in .item(e.title) { extensions.run(command: e.command, args: [path]) } }
+    }
+
+    private func folderMenu(_ path: String) -> [VSMenuItem] {
+        var list: [VSMenuItem] = [
+            .item("New File…") { startInline(.newFile, in: path) },
+            .item("New Folder…") { startInline(.newFolder, in: path) },
+            .separator,
+            .item("Paste", enabled: Workspace.clipboardHasItems) { paste(into: path) },
+            .item("Copy Path") { UIPasteboard.general.string = path },
+            .separator,
+            .item("Rename…") { startInline(.rename, in: Workspace.parent(path), path: path) },
+            .submenu("Move to…", moveMenu(path))
+        ]
+        list += extensionItems(path, folder: true)
+        list += [.separator, .item("Delete", destructive: true) { folderToDelete = path }]
         return list
     }
 
@@ -368,18 +396,7 @@ extension ContentView {
                       drag: "file:" + row.path, drop: { agentFileDrop($0, into: row.path) }) {
             ws.toggleExpanded(row.path)
         }
-        .vsContextMenu(agent: "explorer.folder:" + row.path) {
-            [
-                .item("New File…") { startInline(.newFile, in: row.path) },
-                .item("New Folder…") { startInline(.newFolder, in: row.path) },
-                .separator,
-                .item("Paste", enabled: Workspace.clipboardHasItems) { paste(into: row.path) },
-                .item("Copy Path") { UIPasteboard.general.string = row.path },
-                .separator,
-                .item("Rename…") { startInline(.rename, in: Workspace.parent(row.path), path: row.path) },
-                .item("Delete", destructive: true) { folderToDelete = row.path }
-            ]
-        }
+        .vsContextMenu(agent: "explorer.folder:" + row.path) { folderMenu(row.path) }
     }
 
     // The text field that appears in the tree for a new file / folder or a rename
@@ -390,7 +407,7 @@ extension ContentView {
                 if settings.fileIcons.folders { FolderIcon() }
             } else {
                 Color.clear.frame(width: 16)
-                FileIcon(path: inlineText.isEmpty ? "x.py" : inlineText)
+                inlineIcon(path)
             }
             InlineNameField(text: $inlineText, onCommit: { commitInline() }, onCancel: { inlineEdit = nil })
                 .agentField("explorer.name", folder ? "Name of the folder" : "Name of the file", text: $inlineText,
@@ -399,6 +416,18 @@ extension ContentView {
         .padding(.leading, indent(depth))
         .padding(.trailing, 8)
         .frame(height: VS.rowHeight)
+    }
+
+    // the icon of the name being written: a blank file until the name says what it is (an extension, Dockerfile…)
+    @ViewBuilder private func inlineIcon(_ old: String?) -> some View {
+        let name = inlineText.trimmingCharacters(in: .whitespaces)
+        if !Workspace.ext(name).isEmpty || FileTypes.languageByName[FileTypes.fileName(name)] != nil {
+            FileIcon(path: name)
+        } else if let p = old {
+            FileIcon(path: p)              // a rename without an extension keeps the old one
+        } else {
+            Codicon(.file, size: 16, color: VS.descFg).frame(width: 16, height: 16)
+        }
     }
 
     // MARK: Outline (functions and classes of the open file) and Timeline (local history)

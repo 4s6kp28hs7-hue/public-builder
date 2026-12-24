@@ -331,10 +331,10 @@ struct PlotWindow: View {
                         .foregroundStyle(VS.fg)
                     Spacer(minLength: 8)
                     if py.plots.count > 1 {
-                        ActionButton(icon: .arrowUp, help: "Previous Figure", size: 22, iconSize: 13, enabled: i > 0) {
+                        ActionButton(icon: .arrowUp, help: "Previous Figure", size: 22, iconSize: 13, enabled: i > 0, agentID: "plot.previous") {
                             py.plotIndex = i - 1
                         }
-                        ActionButton(icon: .arrowDown, help: "Next Figure", size: 22, iconSize: 13, enabled: i < py.plots.count - 1) {
+                        ActionButton(icon: .arrowDown, help: "Next Figure", size: 22, iconSize: 13, enabled: i < py.plots.count - 1, agentID: "plot.next") {
                             py.plotIndex = i + 1
                         }
                     }
@@ -343,7 +343,7 @@ struct PlotWindow: View {
                     }
                     .buttonStyle(.plain)
                     .help("Share or Save the Figure")
-                    ActionButton(icon: .close, help: "Close", size: 22, iconSize: 13) {
+                    ActionButton(icon: .close, help: "Close the Figures", size: 22, iconSize: 13, agentID: "plot.close") {
                         py.plots = []
                         py.plotIndex = 0
                         offset = .zero
@@ -371,6 +371,7 @@ struct PlotWindow: View {
             }
             .frame(width: width)
             .background(VS.titleBar)
+            .agentCover("plot")
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(VS.widgetBorder, lineWidth: 1))
             .shadow(color: .black.opacity(0.45), radius: 14, y: 4)

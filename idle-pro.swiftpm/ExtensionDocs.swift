@@ -55,6 +55,8 @@ enum ExtensionDocs {
     Header (the first 60 lines; only // @name and // @id are needed):
         // @name Import Checker
         // @id user.import-checker            (unique; letters, digits, . - _)
+        // @made-by / // @edited-by           (written by Idle Pro: the AI that created the extension and the ones that
+                                              changed it, shown in the Extensions view. Never write or remove them)
         // @description Checks the imports of the Python files
         // @version 0.0.1
         // @icon checkmark.seal               (an SF Symbol: the icon on its page)
@@ -226,7 +228,11 @@ enum ExtensionDocs {
         ids: editor.ext:<extension id>:<button id>, extView:<view id>.<button id>
     Menu items:
         idle.menus.addItem({ id: "x", location: "editor/more" | "explorer/context" | "view:<view id>", title: "Check File",
-                             command: "myext.checkFile" });   // the command gets the file (active or long-pressed)
+                             command: "myext.checkFile",      // the command gets the file (active or long-pressed)
+                             files: ["pdf", "docx", "folder"] });
+        files: the extensions of the files it works on (explorer/context and editor/more): the item shows only there, also
+        on files that aren't text (PDFs, pictures, archives). "folder" = also on folders (the command gets the folder).
+        Without files: on every file, never on folders. Always give it when the command works only on some types.
     OUTPUT channel:
         const out = idle.window.createOutputChannel("My Ext");
         out.appendLine("text"); out.append("text"); out.clear(); out.show(); out.dispose();
@@ -495,7 +501,7 @@ enum ExtensionDocs {
           CodeLens[] | Promise<CodeLens[]>): Disposable;
         refresh(): void;
       };
-      menus: { addItem(m: { id: string; location: "editor/more" | "explorer/context" | string; title: string; command: string }): Disposable };
+      menus: { addItem(m: { id: string; location: "editor/more" | "explorer/context" | string; title: string; command: string; files?: string[] }): Disposable };
       commands: {
         registerCommand(id: string, title: string, f: (...args: any[]) => any): Disposable;
         registerCommand(id: string, f: (...args: any[]) => any): Disposable;

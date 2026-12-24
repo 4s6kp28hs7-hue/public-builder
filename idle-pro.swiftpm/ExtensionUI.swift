@@ -36,6 +36,14 @@ struct ExtMenuEntry: Identifiable, Equatable {
     var location: String      // "editor/more", "explorer/context", "view:<view id>"
     var title: String
     var command: String
+    // the extensions of the files it is for, without the dot ("pdf", "docx"); "folder" = also folders; empty = every file
+    var files: [String] = []
+
+    func fits(_ path: String, folder: Bool) -> Bool {
+        if folder { return files.contains("folder") }
+        let kinds = files.filter { $0 != "folder" }
+        return kinds.isEmpty || kinds.contains("*") || kinds.contains(Workspace.ext(path).lowercased())
+    }
 }
 
 struct ExtTreeItem: Identifiable, Equatable {

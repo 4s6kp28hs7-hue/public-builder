@@ -92,6 +92,12 @@ extension View {
         }
     }
 
+    // A window over the workbench that doesn't stop the rest (the figures of plt.show()): the controls under it
+    // are out of reach. Its own controls have ids that start with "<id>."
+    func agentCover(_ id: String) -> some View {
+        background { AgentAnchor(info: AgentControlInfo(id: id, role: "cover", label: "")) }
+    }
+
     // A sash between two parts: Claude drags it (drag with dx or dy)
     func agentSash(_ id: String?, _ label: String, resize: @escaping (CGFloat) -> Void) -> some View {
         background {
@@ -152,8 +158,23 @@ final class AgentUI {
     static let shared = AgentUI()
 
     private let anchors = NSHashTable<AgentAnchorView>.weakObjects()
+    // What a number or an id meant when it was given to Claude: the control itself, not only its place in a list.
+    // "#12" and "button.close@2" are places: when the screen changes they would point to another control
+    private struct Known {
+        let key: String
+        let id: String
+        weak var view: UIView?
+    }
     // the numbers of the last list given to Claude (get_ui_tree or a screenshot with marks): #1 = marks[0]
-    private var marks: [String] = []
+    private var marks: [Known] = []
+    // every id given to Claude, also in the answers ("Now on screen: …")
+    private var known: [String: Known] = [:]
+
+    private func remember(_ list: [Item]) {
+        marks = list.map { Known(key: $0.key, id: $0.info.id, view: $0.view) }
+        known = [:]
+        for k in marks where known[k.key] == nil { known[k.key] = k }
+    }
 
     struct Item {
         let key: String              // the id, with "@2", "@3"… when the same id is on screen more than once
@@ -226,6 +247,7 @@ final class AgentUI {
 
     func items(in w: UIWindow) -> [Item] {
         var list: [(UIView, CGRect, AgentControlInfo)] = []
+        var covers: [(id: String, frame: CGRect, layer: Int)] = []
         let sheet = presented(w)
         // a system alert or picker: nothing of the app can be used until the user answers
         if blocker(w) != nil { return [] }
@@ -235,12 +257,20 @@ final class AgentUI {
             // a sheet over the window: only what is inside it
             if let r = root, !v.isDescendant(of: r) { continue }
             if let f = visibleFrame(v, w) {
+                if v.info.role == "cover" { covers.append((v.info.id, f, v.layer_)); continue }
                 list.append((v, f, v.info))
                 top = max(top, v.layer_)
             }
         }
         // only the top layer: under Settings, the palette, a window or an open menu the user can't tap either
         list = list.filter { ($0.0 as? AgentAnchorView)?.layer_ == top }
+        // under a figure of plt.show(): the user can't reach them either
+        for c in covers where c.layer == top {
+            list = list.filter { t in
+                t.2.id.hasPrefix(c.id + ".") || !c.frame.contains(CGPoint(x: t.1.midX, y: t.1.midY))
+                    || t.1.width * t.1.height > c.frame.width * c.frame.height
+            }
+        }
         // a window only the user can answer (a password, a host key): Claude sees it, but none of its buttons
         let userOnly = list.contains { $0.2.role == "window" && $0.2.action == nil }
         if userOnly { list = list.filter { $0.2.role == "window" } }
@@ -381,7 +411,7 @@ final class AgentUI {
         if let b = blocker(w) { return AgentResult(text: b, detail: "alert") }
         let s = AgentUI.scale(w)
         let all = items(in: w)
-        marks = all.map(\.key)
+        remember(all)
         let q = scope.lowercased().trimmingCharacters(in: .whitespaces)
         var out: [String] = []
         for (i, it) in all.enumerated() {
@@ -408,13 +438,30 @@ final class AgentUI {
         if let b = blocker(w) { return .problem(b) }
         var key = ref.trimmingCharacters(in: .whitespacesAndNewlines)
         if key.hasPrefix("#") { key.removeFirst() }
-        if let n = Int(key) {
+        var before: Known?
+        let number = Int(key)
+        if let n = number {
             guard n >= 1, n <= marks.count else {
                 return .problem("There is no control #\(n): call get_ui_tree (or app_screenshot with marks) again.")
             }
-            key = marks[n - 1]
+            before = marks[n - 1]
+            key = marks[n - 1].key
+        } else {
+            before = known[key]
         }
         let list = items(in: w)
+        // the very control Claude was told about, wherever it is now
+        if let k = before {
+            if let v = k.view, let it = list.first(where: { $0.view === v && $0.info.id == k.id }) { return .item(it, w) }
+            let twins = list.filter { $0.info.id == k.id }
+            // drawn again: fine if there is only one with that id, else it could be another one
+            if twins.count == 1, !k.key.contains("@") { return .item(twins[0], w) }
+            if !twins.isEmpty {
+                return .problem("The screen changed: \(ref) isn't the same control any more. Now there " +
+                                (twins.count == 1 ? "is " : "are ") + twins.map(\.key).joined(separator: ", ") +
+                                ": look again (get_ui_tree) and choose.")
+            }
+        }
         if let it = list.first(where: { $0.key == key }) ?? list.first(where: { $0.key.lowercased() == key.lowercased() }) {
             return .item(it, w)
         }
@@ -452,14 +499,43 @@ final class AgentUI {
             if !ok { return AgentResult(text: "The user said no in Idle Pro: \"\(info.label)\" was not tapped.", isError: true) }
         }
         let before = Set(items(in: w).map(\.key))
-        let p = CGPoint(x: it.frame.midX, y: it.frame.midY)
-        await AgentPointer.shared.move(to: p, in: w)
-        if ClaudeActivity.shared.halted { return AgentResult(text: AgentTools.stoppedText, isError: true) }
-        AgentPointer.shared.spotlight(it.frame, in: w)
-        AgentPointer.shared.tap(at: p, in: w)
-        act()
+        let now: Item
+        switch await reach(it, in: w) {
+        case .problem(let p): return AgentResult(text: p, isError: true)
+        case .item(let i, _): now = i
+        }
+        guard now.info.enabled else { return AgentResult(text: "\(it.key) (\"\(now.info.label)\") is disabled now.", isError: true) }
+        // what the control does now, not what it did when the pointer left
+        AgentPointer.shared.tap(at: CGPoint(x: now.frame.midX, y: now.frame.midY), in: w, on: now.view)
+        (now.info.action ?? act)()
         try? await Task.sleep(nanoseconds: 450_000_000)
         return AgentResult(text: "Tapped \(it.key) (\"\(info.label)\")." + changes(since: before, in: w), detail: info.label)
+    }
+
+    // The pointer takes half a second to arrive, and in the meantime the interface can move (a panel that opens, the
+    // terminal that scrolls, the user): it follows the control, and nothing is tapped if the control is gone
+    private func reach(_ it: Item, in w: UIWindow) async -> Found {
+        var cur = it
+        for _ in 0..<3 {
+            let p = CGPoint(x: cur.frame.midX, y: cur.frame.midY)
+            await AgentPointer.shared.move(to: p, in: w)
+            if ClaudeActivity.shared.halted { return .problem(AgentTools.stoppedText) }
+            guard let now = same(cur, in: w) else {
+                return .problem("\(it.key) (\"\(it.info.label)\") went away before the tap (the screen changed): nothing was tapped. " +
+                                "Look again (get_ui_tree).")
+            }
+            cur = now
+            if hypot(now.frame.midX - p.x, now.frame.midY - p.y) < 5 { break }
+        }
+        return .item(cur, w)
+    }
+
+    // the same control now: its view, or the only one with its id if it was drawn again
+    private func same(_ it: Item, in w: UIWindow) -> Item? {
+        let list = items(in: w)
+        if let now = list.first(where: { $0.view === it.view && $0.info.id == it.info.id }) { return now }
+        let twins = list.filter { $0.info.id == it.info.id }
+        return twins.count == 1 ? twins[0] : nil
     }
 
     // A menu opened by Claude: the same dark menu of VS Code, next to the control
@@ -472,13 +548,15 @@ final class AgentUI {
             return AgentResult(text: "The menu of \(it.key) is empty now.", isError: true)
         }
         let before = Set(items(in: w).map(\.key))
-        let p = CGPoint(x: it.frame.midX, y: it.frame.midY)
-        await AgentPointer.shared.move(to: p, in: w)
-        if ClaudeActivity.shared.halted { return AgentResult(text: AgentTools.stoppedText, isError: true) }
-        AgentPointer.shared.tap(at: p, in: w)
+        let now: Item
+        switch await reach(it, in: w) {
+        case .problem(let p): return AgentResult(text: p, isError: true)
+        case .item(let i, _): now = i
+        }
+        AgentPointer.shared.tap(at: CGPoint(x: now.frame.midX, y: now.frame.midY), in: w, on: now.view)
         // the menus are placed in the workbench, which starts under the status bar of iPadOS
         let inset = w.safeAreaInsets
-        let anchor = it.frame.offsetBy(dx: -inset.left, dy: -inset.top)
+        let anchor = now.frame.offsetBy(dx: -inset.left, dy: -inset.top)
         center.show(list, anchor: anchor, source: "agent:" + it.key)
         try? await Task.sleep(nanoseconds: 400_000_000)
         return AgentResult(text: "Opened the menu of \(it.key) (\"\(it.info.label)\"): its items are menuitem:<title>." +
@@ -508,8 +586,11 @@ final class AgentUI {
 
     // what appeared and disappeared after an action (so Claude doesn't need a screenshot every time)
     func changes(since before: Set<String>, in w: UIWindow) -> String {
-        let after = Set(items(in: w).map(\.key))
+        let list = items(in: w)
+        let after = Set(list.map(\.key))
         let new = after.subtracting(before).sorted()
+        // the new ids are given to Claude now; the ones it already had keep their meaning
+        for it in list where !before.contains(it.key) { known[it.key] = Known(key: it.key, id: it.info.id, view: it.view) }
         let gone = before.subtracting(after).sorted()
         var s = ""
         if !new.isEmpty {
@@ -548,7 +629,7 @@ final class AgentUI {
         if let tv = textView(at: p, in: w) {
             let lp = tv.convert(p, from: w)
             await AgentPointer.shared.move(to: p, in: w)
-            AgentPointer.shared.tap(at: p, in: w)
+            AgentPointer.shared.tap(at: p, in: w, on: tv)
             // the code editor: the margin sets breakpoints and folds, like a finger
             if let code = tv as? CodeTextView {
                 let r = code.agentTap(at: lp)
@@ -599,12 +680,16 @@ final class AgentUI {
                 if case .problem(let p) = find(t) { return AgentResult(text: p, isError: true) }
                 return AgentResult(text: "There is no control \(t).", isError: true)
             }
-            let info = it.info
-            if let set = info.setText {
-                guard info.enabled else { return AgentResult(text: "\(it.key) is disabled now.", isError: true) }
-                let p = CGPoint(x: it.frame.midX, y: it.frame.midY)
-                await AgentPointer.shared.move(to: p, in: w)
-                AgentPointer.shared.tap(at: p, in: w)
+            if it.info.setText != nil {
+                guard it.info.enabled else { return AgentResult(text: "\(it.key) is disabled now.", isError: true) }
+                let now: Item
+                switch await reach(it, in: w) {
+                case .problem(let p): return AgentResult(text: p, isError: true)
+                case .item(let i, _): now = i
+                }
+                let info = now.info
+                guard let set = info.setText else { return AgentResult(text: "\(it.key) isn't a field any more: look again.", isError: true) }
+                AgentPointer.shared.tap(at: CGPoint(x: now.frame.midX, y: now.frame.midY), in: w, on: now.view)
                 info.action?()                    // gives it the keyboard, like a tap
                 let old = info.getText?() ?? ""
                 set(replace ? text : old + text)
@@ -678,9 +763,10 @@ final class AgentUI {
                 return AgentResult(text: "There is no control \(t).", isError: true)
             }
             if key == "return", let s = it.info.submit {
-                let p = CGPoint(x: it.frame.midX, y: it.frame.midY)
-                await AgentPointer.shared.move(to: p, in: w)
-                s()
+                switch await reach(it, in: w) {
+                case .problem(let p): return AgentResult(text: p, isError: true)
+                case .item(let i, _): (i.info.submit ?? s)()
+                }
                 try? await Task.sleep(nanoseconds: 450_000_000)
                 return AgentResult(text: "Pressed Return in \(it.key)." + changes(since: before, in: w))
             }
@@ -732,7 +818,7 @@ final class AgentUI {
                 return AgentResult(text: "Give dx (left/right) or dy (up/down) in pixels of app_screenshot, or to.", isError: true)
             }
             await AgentPointer.shared.move(to: start, in: w)
-            AgentPointer.shared.tap(at: start, in: w)
+            AgentPointer.shared.tap(at: start, in: w, on: src.view)
             await AgentPointer.shared.move(to: end, in: w)
             resize(d)
             try? await Task.sleep(nanoseconds: 300_000_000)
@@ -755,13 +841,16 @@ final class AgentUI {
         }
         let end = CGPoint(x: dst.frame.midX, y: dst.frame.midY)
         await AgentPointer.shared.move(to: start, in: w)
-        AgentPointer.shared.tap(at: start, in: w)
+        AgentPointer.shared.tap(at: start, in: w, on: src.view)
         await AgentPointer.shared.move(to: end, in: w)
         if ClaudeActivity.shared.halted { return AgentResult(text: AgentTools.stoppedText, isError: true) }
+        guard same(src, in: w) != nil, same(dst, in: w) != nil else {
+            return AgentResult(text: "The screen changed while dragging: nothing was moved. Look again (get_ui_tree).", isError: true)
+        }
         guard drop(payload) else {
             return AgentResult(text: "\(src.key) can't go on \(dst.key) (it's already there, or it doesn't fit).", isError: true)
         }
-        AgentPointer.shared.tap(at: end, in: w)
+        AgentPointer.shared.tap(at: end, in: w, on: dst.view)
         try? await Task.sleep(nanoseconds: 450_000_000)
         return AgentResult(text: "Dragged \(src.key) onto \(dst.key)." + changes(since: before, in: w), detail: dst.info.label)
     }
@@ -951,7 +1040,7 @@ final class AgentUI {
         }
         lastShot = Shot(date: Date(), scale: s,
                         items: list.filter { $0.info.role != "window" }.map { (key: $0.key, frame: $0.frame) }, window: w)
-        marks = list.map(\.key)
+        remember(list)
         let size = "\(Int(w.bounds.width * s))×\(Int(w.bounds.height * s))"
         var text = "Screenshot of the Idle Pro window (\(size) pixels: tap_point and scroll use these pixels)."
         if withMarks {
@@ -1212,6 +1301,69 @@ final class AgentPointerView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 }
 
+// The ring of a tap. The tap itself can move the interface (a panel opens, the terminal scrolls) or close what was
+// tapped: the ring goes with its control, and leaves at once when the control isn't there any more
+final class AgentTapRing: UIView {
+    private weak var target: UIView?
+    private weak var window_: UIWindow?
+    private let tied: Bool
+    private var offset = CGPoint.zero        // from the corner of the control
+    private var link: CADisplayLink?
+    private var began: CFTimeInterval = 0
+    private var gone: CFTimeInterval?
+    private static let length: CFTimeInterval = 0.35
+
+    init(at p: CGPoint, on target: UIView?, color: UIColor, in w: UIWindow) {
+        self.target = target
+        self.window_ = w
+        self.tied = target != nil
+        super.init(frame: CGRect(x: 0, y: 0, width: 40, height: 40))
+        center = p
+        if let t = target {
+            let o = t.convert(CGPoint.zero, to: w)
+            offset = CGPoint(x: p.x - o.x, y: p.y - o.y)
+        }
+        isUserInteractionEnabled = false
+        layer.cornerRadius = 20
+        layer.borderWidth = 2
+        layer.borderColor = color.cgColor
+        backgroundColor = color.withAlphaComponent(0.2)
+        transform = CGAffineTransform(scaleX: 0.3, y: 0.3)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func start() {
+        began = CACurrentMediaTime()
+        let l = CADisplayLink(target: self, selector: #selector(step))
+        l.add(to: .main, forMode: .common)
+        link = l
+    }
+
+    @objc private func step() {
+        let now = CACurrentMediaTime()
+        let t = min(1, (now - began) / AgentTapRing.length)
+        var fade = 1 - t * t
+        if tied, gone == nil {
+            if let v = target, let w = window_, v.window === w, !v.isHidden {
+                let o = v.convert(CGPoint.zero, to: w)
+                center = CGPoint(x: o.x + offset.x, y: o.y + offset.y)
+            } else {
+                gone = now
+            }
+        }
+        if let g = gone { fade *= max(0, 1 - (now - g) / 0.1) }
+        let k = 0.3 + 0.9 * (1 - (1 - t) * (1 - t))
+        transform = CGAffineTransform(scaleX: k, y: k)
+        alpha = CGFloat(fade)
+        if t >= 1 || fade <= 0 || superview == nil {
+            link?.invalidate()               // the link keeps the ring alive until here
+            link = nil
+            removeFromSuperview()
+        }
+    }
+}
+
 @MainActor
 final class AgentPointer {
     static let shared = AgentPointer()
@@ -1244,43 +1396,13 @@ final class AgentPointer {
         scheduleHide()
     }
 
-    // the ripple of a tap
-    func tap(at p: CGPoint, in w: UIWindow) {
+    // the ring of a tap: short, and tied to what was tapped (on)
+    func tap(at p: CGPoint, in w: UIWindow, on target: UIView? = nil) {
         guard AICursor.current != .off else { return }
-        let r = UIView(frame: CGRect(x: 0, y: 0, width: 44, height: 44))
-        r.center = p
-        r.isUserInteractionEnabled = false
-        r.layer.cornerRadius = 22
-        r.layer.borderWidth = 2.5
-        r.layer.borderColor = AgentPointerView.orange.cgColor
-        r.backgroundColor = AgentPointerView.orange.withAlphaComponent(0.25)
-        r.transform = CGAffineTransform(scaleX: 0.3, y: 0.3)
+        let r = AgentTapRing(at: p, on: target, color: AgentPointerView.orange, in: w)
         if let v = view, v.superview === w { w.insertSubview(r, belowSubview: v) } else { w.addSubview(r) }
-        UIView.animate(withDuration: 0.5, delay: 0, options: [.curveEaseOut]) {
-            r.transform = CGAffineTransform(scaleX: 1.4, y: 1.4)
-            r.alpha = 0
-        } completion: { _ in r.removeFromSuperview() }
+        r.start()
         scheduleHide()
-    }
-
-    // full level: a frame of light around what the AI works on
-    func spotlight(_ r: CGRect, in w: UIWindow) {
-        guard AICursor.current == .full else { return }
-        let f = UIView(frame: r.insetBy(dx: -3, dy: -3))
-        f.isUserInteractionEnabled = false
-        f.layer.cornerRadius = 6
-        f.layer.borderWidth = 1.5
-        f.layer.borderColor = AgentPointerView.orange.withAlphaComponent(0.5).cgColor
-        f.backgroundColor = AgentPointerView.orange.withAlphaComponent(0.06)
-        f.layer.shadowColor = AgentPointerView.orange.cgColor
-        f.layer.shadowOpacity = 0.35
-        f.layer.shadowRadius = 8
-        f.layer.shadowOffset = .zero
-        f.alpha = 0
-        if let v = view, v.superview === w { w.insertSubview(f, belowSubview: v) } else { w.addSubview(f) }
-        UIView.animate(withDuration: 0.18) { f.alpha = 1 } completion: { _ in
-            UIView.animate(withDuration: 0.6, delay: 0.55, options: [.curveEaseIn]) { f.alpha = 0 } completion: { _ in f.removeFromSuperview() }
-        }
     }
 
     // full level: a line of light goes down the window (the AI looked at the screen)

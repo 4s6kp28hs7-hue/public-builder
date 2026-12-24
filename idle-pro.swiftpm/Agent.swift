@@ -189,7 +189,10 @@ final class AgentTools {
         // the pointer shows where it works (Settings › AI, "Full"): the action itself doesn't change
         await AgentShow.before(name, input, ws, editor)
         if activity.halted { return AgentResult(text: AgentTools.stoppedText, isError: true) }
+        // an extension written while this tool runs is stamped with the AI at work
+        ExtMakers.working = AIAgent.current
         let r = await perform(name, input)
+        ExtMakers.working = nil
         if !r.isError { AgentShow.after(name, AgentTools.cleanPath(input["path"] as? String ?? ""), ws, editor) }
         activity.end()
         return r
@@ -279,7 +282,7 @@ final class AgentTools {
             let before: String? = ws.names.contains(path) ? ws.readText(path) : nil
             let content = input["content"] as? String ?? ""
             ws.agentWrite(path, content)
-            showChange(path, before: before, after: content)
+            showChange(path, before: before, after: ws.readText(path))
             let lines = content.components(separatedBy: "\n").count
             return AgentResult(text: "Saved \(path).", detail: before == nil ? "new file, \(lines) lines" : "\(lines) lines",
                                undo: ChatUndo(path: path, before: before))
@@ -297,7 +300,7 @@ final class AgentTools {
             }
             let edited = text.replacingOccurrences(of: old, with: new)
             ws.agentWrite(path, edited)
-            showChange(path, before: text, after: edited)
+            showChange(path, before: text, after: ws.readText(path))
             return AgentResult(text: "Edited \(path).",
                                detail: "+\(new.components(separatedBy: "\n").count) −\(old.components(separatedBy: "\n").count)",
                                undo: ChatUndo(path: path, before: text))

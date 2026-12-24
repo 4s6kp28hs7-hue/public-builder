@@ -24,6 +24,12 @@ enum AIAgent: String, CaseIterable, Codable {
         }
     }
 
+    // from its name in a file ("Claude", "chatgpt")
+    static func named(_ text: String) -> AIAgent? {
+        let t = text.trimmingCharacters(in: .whitespaces).lowercased()
+        return allCases.first { $0.name.lowercased() == t || $0.rawValue.lowercased() == t }
+    }
+
     // Claude orange; local AI purple, Gemini blue-azure, ChatGPT light grey (chosen by Tommaso on 15 Dec)
     var color: UInt32 {
         switch self {

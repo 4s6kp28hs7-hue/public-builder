@@ -4,7 +4,7 @@ import UIKit
 // MARK: - How visible the AI is at work (23 Dec, asked by Tommaso)
 // Three levels of the pointer: off (never on screen), default (it moves when the AI taps, types or drags, as always),
 // full (also the tools that work without touching the interface are shown: the pointer goes to the file, the line, the
-// terminal, the view they act on, with a glow and a light frame around it). What the tools do and answer is the
+// terminal, the view they act on, with a glow). The ring of a tap is drawn only where the AI really taps. What the tools do and answer is the
 // same in the three levels: full only waits for the pointer to arrive (about half a second for each action).
 
 enum AICursor: String, CaseIterable, Identifiable {
@@ -48,7 +48,7 @@ enum AgentShow {
         // a change in the file on screen: straight to the lines
         if name == "edit_file", let ws = ws, ws.activeName == path, let old = input["old_text"] as? String,
            let n = line(of: old, in: ws.content(of: path)), let r = codeRect(n...n, editor, w) {
-            await go(to: CGPoint(x: r.minX + 8, y: r.midY), r, w)
+            await AgentPointer.shared.move(to: CGPoint(x: r.minX + 8, y: r.midY), in: w)
             return
         }
         let list = AgentUI.shared.items(in: w)
@@ -57,15 +57,10 @@ enum AgentShow {
             let f = it.frame
             // on a row or a field near its start, on a button in the middle
             let p = CGPoint(x: f.width > 120 ? f.minX + min(90, f.width / 2) : f.midX, y: f.height > 80 ? f.minY + 40 : f.midY)
-            await go(to: p, f.height > 200 ? nil : f, w)
+            // only moved there: no ring, because nothing is tapped
+            await AgentPointer.shared.move(to: p, in: w)
             return
         }
-    }
-
-    private static func go(to p: CGPoint, _ around: CGRect?, _ w: UIWindow) async {
-        await AgentPointer.shared.move(to: p, in: w)
-        if let r = around { AgentPointer.shared.spotlight(r, in: w) }
-        AgentPointer.shared.tap(at: p, in: w)
     }
 
     // MARK: After the action: what changed (it doesn't hold the answer)
@@ -81,7 +76,6 @@ enum AgentShow {
                 // the editor opens the file and scrolls to the change first
                 try? await Task.sleep(nanoseconds: 550_000_000)
                 guard mine == turn, ws?.activeName == path, let r = codeRect(lines, editor, w) else { return }
-                AgentPointer.shared.spotlight(r, in: w)
                 await AgentPointer.shared.move(to: CGPoint(x: r.minX + 8, y: r.minY + min(10, r.height / 2)), in: w)
                 guard mine == turn, r.height > 30 else { return }
                 await AgentPointer.shared.move(to: CGPoint(x: min(r.minX + 160, r.maxX - 20), y: r.maxY - 10), in: w)

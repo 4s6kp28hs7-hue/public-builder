@@ -697,8 +697,9 @@ final class Workspace: ObservableObject {
         guard !files.isEmpty else { return }
         flush(sync: true)
         var openChanged = false
-        for (path, text) in files {
+        for (path, given) in files {
             guard !path.hasPrefix(".."), !path.contains("/../") else { continue }
+            let text = ExtMakers.stamp(path, given, in: self)
             let u = url(path)
             if GitHash.isMarker(text) {
                 // a binary file from Git (an image, a zip…): written as it is, never shown in the editor
@@ -1057,6 +1058,7 @@ final class Workspace: ObservableObject {
     private func exists(_ path: String) -> Bool {
         let l = path.lowercased()
         return names.contains { $0.lowercased() == l } || folders.contains { $0.lowercased() == l }
+            || documents.contains { $0.lowercased() == l }
     }
     
     // A name without an extension becomes a .py file; .txt, .csv, .json… are kept
@@ -1084,7 +1086,7 @@ final class Workspace: ObservableObject {
     // A file written by Claude (Chat, Agent mode): the open editor shows it at once
     func agentWrite(_ path: String, _ text: String) {
         if contents[path] != nil {
-            setContent(path, text)
+            setContent(path, ExtMakers.stamp(path, text, in: self))
             flush()
             objectWillChange.send()          // the editor reads the new text
         } else {
@@ -1266,6 +1268,7 @@ final class Workspace: ObservableObject {
         if let b = breakpoints[bkey(old)] { breakpoints[bkey(new)] = b; breakpoints[bkey(old)] = nil }
         PDFTabs.shared.move(from: bkey(old), to: bkey(new))
         names = Workspace.sorted(Set(names.map { $0 == old ? new : $0 }))
+        if documents.contains(old) { setDocuments(Set(documents.map { $0 == old ? new : $0 })) }
         openNames = openNames.map { $0 == old ? new : $0 }
         if activeName == old { activeName = new }
     }
@@ -1275,7 +1278,8 @@ final class Workspace: ObservableObject {
         var n = Workspace.clean(raw)
         guard !n.isEmpty else { return }
         if Workspace.ext(n).isEmpty { n += "." + Workspace.ext(old) }
-        guard Workspace.isText(n) else { notice = "Only text files can be shown here (.py, .txt, .csv, .json, .md…)."; return }
+        let other = documents.contains(old)              // a PDF, a picture…: any name is fine
+        guard other || Workspace.isText(n) else { notice = "Only text files can be shown here (.py, .txt, .csv, .json, .md…)."; return }
         let new = Workspace.join(Workspace.parent(old), n)
         guard new != old else { return }
         guard new.lowercased() == old.lowercased() || !exists(new) else {
@@ -1285,13 +1289,18 @@ final class Workspace: ObservableObject {
         guard moveItem(old, new) else { notice = "Couldn't rename the file."; return }
         remoteOps?(.rename(old, new))
         remapFile(old, new)
+        if other && Workspace.isText(n) { refresh() }    // it became a text file: from one list to the other
     }
     
-    // Moves a file into another folder ("" = top level)
+    // Moves a file or a folder into another folder ("" = top level)
     func move(_ old: String, to folder: String) {
         let new = Workspace.join(folder, Workspace.displayName(old))
-        guard new != old else { return }
+        guard new != old, folder != old, !folder.hasPrefix(old + "/") else { return }
         guard !exists(new) else { notice = "\(Workspace.displayName(old)) already exists in that folder."; return }
+        if folders.contains(old) {
+            if relocateFolder(old, new) { reveal(new) } else { notice = "Couldn't move the folder." }
+            return
+        }
         flush(sync: true)
         guard moveItem(old, new) else { notice = "Couldn't move the file."; return }
         remoteOps?(.rename(old, new))
@@ -1307,8 +1316,13 @@ final class Workspace: ObservableObject {
         guard new.lowercased() == old.lowercased() || !exists(new) else {
             notice = "A folder with this name already exists."; return
         }
+        if !relocateFolder(old, new) { notice = "Couldn't rename the folder." }
+    }
+
+    // a folder with a new path (a new name or another place), and everything in it
+    private func relocateFolder(_ old: String, _ new: String) -> Bool {
         flush(sync: true)
-        guard moveItem(old, new) else { notice = "Couldn't rename the folder."; return }
+        guard moveItem(old, new) else { return false }
         remoteOps?(.rename(old, new))
         let prefix = old + "/"
         for f in names where f.hasPrefix(prefix) {
@@ -1325,6 +1339,7 @@ final class Workspace: ObservableObject {
         setDocuments(Set(documents.map(mapped)))
         folders = Workspace.sorted(Set(folders.map(mapped)))
         expanded = Set(expanded.map(mapped))
+        return true
     }
 }
 

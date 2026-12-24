@@ -208,13 +208,13 @@ extension AgentTools {
 
         case "rename_file":
             let to = AgentTools.cleanPath(input["new_path"] as? String ?? "")
-            guard ws.names.contains(path) else { return AgentResult(text: "There is no file \(path).", isError: true) }
-            guard !to.isEmpty, !ws.names.contains(to) else { return AgentResult(text: "\(to) already exists or is empty.", isError: true) }
+            guard ws.isListed(path) else { return AgentResult(text: "There is no file \(path).", isError: true) }
+            guard !to.isEmpty, !ws.isListed(to) else { return AgentResult(text: "\(to) already exists or is empty.", isError: true) }
             let folder = Workspace.parent(to)
             if folder != Workspace.parent(path) { ws.move(path, to: folder) }
             let moved = Workspace.join(folder, Workspace.displayName(path))
             if Workspace.displayName(to) != Workspace.displayName(path) { ws.rename(moved, to: Workspace.displayName(to)) }
-            let ok = ws.names.contains(to)
+            let ok = ws.isListed(to)
             return AgentResult(text: ok ? "Renamed \(path) to \(to)." : "Couldn't rename \(path) to \(to).", isError: !ok)
 
         case "create_folder":

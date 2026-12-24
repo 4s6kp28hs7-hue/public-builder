@@ -494,9 +494,9 @@ extension ContentView {
         list.append(.item("Symbol Bar (touch)", checked: showSymbols) { perform(.toggleSymbols) })
         list.append(.separator)
         // items of the extensions (they get the active file)
-        let extItems = extensions.menuEntries.filter { $0.location == "editor/more" }
+        let file = activeSpecial == nil ? ws.activeName ?? "" : ""
+        let extItems = extensions.menuEntries.filter { $0.location == "editor/more" && (file.isEmpty ? $0.files.isEmpty : $0.fits(file, folder: false)) }
         if !extItems.isEmpty {
-            let file = ws.activeName ?? ""
             for e in extItems { list.append(.item(e.title) { extensions.run(command: e.command, args: [file]) }) }
             list.append(.separator)
         }

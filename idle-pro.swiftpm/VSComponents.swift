@@ -133,6 +133,16 @@ struct VSMenuItem: Identifiable {
     var destructive: Bool = false
     var isSeparator = false
     var action: (() -> Void)? = nil
+    var children: [VSMenuItem]? = nil      // a submenu (›): opens next to its row
+    var agent: AIAgent? = nil              // the logo of an AI in the place of the check
+    var folder = false                     // a folder icon in the place of the check
+    var shown: String? = nil               // the text drawn, when it's shorter than the title (the title stays the id)
+    var indent = 0
+
+    // "Move to…  ›"
+    static func submenu(_ title: String, enabled: Bool = true, _ children: [VSMenuItem]) -> VSMenuItem {
+        VSMenuItem(title: title, enabled: enabled && !children.isEmpty, children: children)
+    }
 
     static func item(_ title: String, _ shortcut: String? = nil, enabled: Bool = true, checked: Bool = false,
                      destructive: Bool = false, _ action: @escaping () -> Void) -> VSMenuItem {
@@ -149,10 +159,16 @@ final class MenuCenter: ObservableObject {
     @Published private(set) var source: String?
     @Published private(set) var alignRight = false
     @Published private(set) var toSide = false     // opens to the right of the anchor, upwards (activity bar)
+    // the open submenu: the row it belongs to, its items, where the row is (in MenuLayer)
+    @Published private(set) var subID: UUID?
+    @Published private(set) var subItems: [VSMenuItem] = []
+    @Published private(set) var subRow: CGRect = .zero
+    private var subWork: DispatchWorkItem?
 
     var isOpen: Bool { source != nil }
 
     func show(_ items: [VSMenuItem], anchor: CGRect, source: String, alignRight: Bool = false, toSide: Bool = false) {
+        closeSub()
         self.toSide = toSide
         self.items = items
         self.anchor = anchor
@@ -166,7 +182,52 @@ final class MenuCenter: ObservableObject {
     }
 
     func close() {
+        closeSub()
         if source != nil { source = nil }
+    }
+
+    // MARK: The submenu (hover or tap on its row)
+
+    func openSub(_ item: VSMenuItem, row: CGRect, after delay: TimeInterval = 0) {
+        subWork?.cancel()
+        subWork = nil
+        guard subID != item.id, let list = item.children else { return }
+        let show: () -> Void = { [weak self] in
+            guard let self = self, self.isOpen else { return }
+            self.subItems = list
+            self.subRow = row
+            self.subID = item.id
+        }
+        guard delay > 0 else { show(); return }
+        let w = DispatchWorkItem(block: show)
+        subWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: w)
+    }
+
+    // the menu scrolled: the submenu goes with its row
+    func moveSub(_ id: UUID, row: CGRect) {
+        if subID == id, subRow != row { subRow = row }
+    }
+
+    // the pointer is on another row: a moment to reach the submenu, crossing the rows in between
+    func leaveSub() {
+        subWork?.cancel()
+        subWork = nil
+        guard subID != nil else { return }
+        let w = DispatchWorkItem { [weak self] in self?.closeSub() }
+        subWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: w)
+    }
+
+    func keepSub() {
+        subWork?.cancel()
+        subWork = nil
+    }
+
+    func closeSub() {
+        subWork?.cancel()
+        subWork = nil
+        if subID != nil { subID = nil }
     }
 }
 
@@ -266,6 +327,7 @@ struct MenuLayer: View {
                             if y + d.height > geo.size.height - 4 { y = max(4, center.anchor.minY - d.height) }
                             return -max(4, y)
                         }
+                    if center.subID != nil { submenu(geo.size) }
                     // Esc closes the menu (hardware keyboard)
                     Button("") { center.close() }
                         .keyboardShortcut(.cancelAction)
@@ -276,17 +338,38 @@ struct MenuLayer: View {
                 .agentLayer(AgentLayer.menu)
             }
         }
+        .coordinateSpace(.named("menus"))
         // computer use: Claude opens menus in this window through its menu center
         .background {
             AgentAnchor(info: AgentControlInfo(id: "__menucenter", label: "", menuCenter: center))
         }
         .background { ContextClickInstaller() }
     }
+
+    // next to its row: on the right, on the left when there is no room, over the menu in a narrow window
+    private func submenu(_ size: CGSize) -> some View {
+        let row = center.subRow
+        return MenuPanel(items: center.subItems, maxHeight: max(120, size.height - 12), isSub: true) { center.close() }
+            .fixedSize()
+            .alignmentGuide(.leading) { d in
+                var x = row.maxX + 2
+                if x + d.width > size.width - 4 { x = row.minX - 2 - d.width }
+                if x < 4 { x = max(4, size.width - d.width - 4) }
+                return -x
+            }
+            .alignmentGuide(.top) { d in
+                let beside = row.maxX + 2 + d.width <= size.width - 4 || row.minX - 2 - d.width >= 4
+                var y = beside ? row.minY - 5 : row.maxY + 2
+                if y + d.height > size.height - 4 { y = size.height - 4 - d.height }
+                return -max(4, y)
+            }
+    }
 }
 
 struct MenuPanel: View {
     let items: [VSMenuItem]
     var maxHeight: CGFloat = .infinity
+    var isSub = false
     let onDone: () -> Void
 
     // the rows are 26 pt, the separators 9
@@ -298,7 +381,7 @@ struct MenuPanel: View {
                 if it.isSeparator {
                     Rectangle().fill(VS.widgetBorder).frame(height: 1).padding(.vertical, 4).padding(.horizontal, 0)
                 } else {
-                    MenuRow(item: it, onDone: onDone)
+                    MenuRow(item: it, isSub: isSub, onDone: onDone)
                 }
             }
         }
@@ -323,18 +406,25 @@ struct MenuPanel: View {
 
 private struct MenuRow: View {
     let item: VSMenuItem
+    var isSub = false                      // a row of the submenu
     let onDone: () -> Void
+    @EnvironmentObject private var center: MenuCenter
     @State private var hover = false
+    @State private var frame: CGRect = .zero
+
+    @ViewBuilder private func mark(_ lit: Bool) -> some View {
+        if item.checked { Codicon(.check, size: 14, color: lit ? Color.white : VS.fg) }
+        else if let a = item.agent { AIAgentMark(agent: a, size: 14) }
+        else if item.folder { FolderIcon() }
+        else { Color.clear }
+    }
 
     var body: some View {
-        let lit = hover && item.enabled
+        let lit = (hover || center.subID == item.id) && item.enabled
         return HStack(spacing: 0) {
-            Group {
-                if item.checked { Codicon(.check, size: 14, color: lit ? Color.white : VS.fg) }
-                else { Color.clear }
-            }
-            .frame(width: 26)
-            Text(item.title)
+            mark(lit).frame(width: 26)
+                .padding(.leading, CGFloat(item.indent) * 12)
+            Text(item.shown ?? item.title)
                 .font(.system(size: 13))
                 .foregroundStyle(lit ? Color.white : (item.destructive ? VS.errorFg : VS.fg))
                 .lineLimit(1)
@@ -345,6 +435,10 @@ private struct MenuRow: View {
                     .foregroundStyle(lit ? Color.white : VS.fg.opacity(0.75))
                     .padding(.trailing, 4)
             }
+            if item.children != nil {
+                Codicon(.chevronRight, size: 14, color: lit ? Color.white : VS.fg)
+                    .padding(.trailing, -4)
+            }
         }
         .padding(.trailing, 12)
         .frame(height: 26)
@@ -352,10 +446,27 @@ private struct MenuRow: View {
         .padding(.horizontal, 4)
         .opacity(item.enabled ? 1 : 0.45)
         .contentShape(Rectangle())
-        .onHover { hover = $0 }
+        .onGeometryChange(for: CGRect.self, of: { proxy in proxy.frame(in: .named("menus")) }, action: { r in
+            frame = r
+            if item.children != nil { center.moveSub(item.id, row: r) }
+        })
+        .onHover { over($0) }
         .onTapGesture { choose() }
-        .agentControl("menuitem:" + item.title, item.title + (item.shortcut.map { " (\($0))" } ?? ""), role: "menuitem",
-                      enabled: item.enabled, selected: item.checked, sensitive: MenuRow.sensitive(item)) { choose() }
+        .agentControl("menuitem:" + item.title, agentText, role: "menuitem",
+                      enabled: item.enabled, selected: item.checked,
+                      sensitive: isSub ? item.destructive : MenuRow.sensitive(item)) { choose() }
+    }
+
+    private var agentText: String {
+        item.title + (item.shortcut.map { " (\($0))" } ?? "") + (item.children == nil ? "" : " (opens a submenu)")
+    }
+
+    private func over(_ inside: Bool) {
+        hover = inside
+        guard inside else { return }
+        if isSub { center.keepSub() }
+        else if item.children != nil, item.enabled { center.openSub(item, row: frame, after: 0.12) }
+        else { center.leaveSub() }
     }
 
     // what Claude may not choose without asking the user (can't be undone easily, or publishes)
@@ -366,6 +477,7 @@ private struct MenuRow: View {
 
     private func choose() {
         guard item.enabled else { return }
+        if item.children != nil { center.openSub(item, row: frame); return }
         onDone()
         // after the menu has closed: an action that opens the side bar or a field (New File…,
         // Find in Files) was undone by the tap that closed the menu

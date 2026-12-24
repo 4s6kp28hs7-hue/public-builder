@@ -38,6 +38,9 @@ struct ExtensionManifest: Identifiable, Hashable {
     var settings: [ExtSetting] = []
     // "network:api.github.com", "network:*", "files.write"… (// @permission lines)
     var permissions: [String] = []
+    // // @made-by Claude · // @edited-by ChatGPT, Gemini (written by Idle Pro: ExtMakers)
+    var madeBy: AIAgent? = nil
+    var editedBy: [AIAgent] = []
 
     // reads the header: // @name …, // @id …, // @description …, // @setting …
     static func parse(_ source: String, fallbackID: String) -> ExtensionManifest {
@@ -73,7 +76,9 @@ struct ExtensionManifest: Identifiable, Hashable {
                                  description: f["description"] ?? "", author: f["author"] ?? "You",
                                  version: f["version"] ?? "0.0.1", icon: f["icon"] ?? "puzzlepiece.extension",
                                  color: UInt32(f["color"].flatMap { Hex.parse($0) } ?? 0x0078D4), source: source,
-                                 settings: settings, permissions: permissions)
+                                 settings: settings, permissions: permissions,
+                                 madeBy: f["made-by"].flatMap(AIAgent.named),
+                                 editedBy: (f["edited-by"] ?? "").components(separatedBy: ",").compactMap(AIAgent.named))
     }
 }
 
@@ -435,6 +440,14 @@ final class ExtensionHost: ObservableObject {
         set {
             objectWillChange.send()
             UserDefaults.standard.set(newValue, forKey: ExtensionHost.autoReloadKey)
+        }
+    }
+
+    // the files of a menu item: "PDF", ".pdf" → "pdf"
+    static func fileKinds(_ list: [Any]?) -> [String] {
+        (list ?? []).prefix(60).compactMap { x in
+            guard let t = (x as? String)?.trimmingCharacters(in: .whitespaces).lowercased(), !t.isEmpty else { return nil }
+            return t.hasPrefix(".") ? String(t.dropFirst()) : t
         }
     }
 
@@ -871,7 +884,8 @@ final class ExtensionHost: ObservableObject {
                 addError(ext, "menus.addItem: the location must be \"editor/more\", \"explorer/context\" or \"view:<the id of one of your views>\".", line: 0)
                 return nil
             }
-            let e = ExtMenuEntry(id: ext + ":" + s(0), ext: ext, location: loc, title: String(s(2).prefix(80)), command: s(3))
+            let e = ExtMenuEntry(id: ext + ":" + s(0), ext: ext, location: loc, title: String(s(2).prefix(80)), command: s(3),
+                                 files: ExtensionHost.fileKinds(a.count > 4 ? a[4] as? [Any] : nil))
             menuEntries.removeAll { $0.id == e.id }
             menuEntries.append(e)
         case "removeMenuItem":
@@ -1657,7 +1671,7 @@ enum ExtensionGallery {
     //   window.addEventListener("message", e => e.data); colors of the theme: var(--idle-foreground), var(--idle-accent)…
     //   idle.window.createTreeView(id, {title, location, icon}) → setItems([{id, label, description, icon, command, children}]),
     //   onDidSelect(f); idle.window.addButton({id, location: "editor" | "view:<view id>", icon, tooltip, command, language});
-    //   idle.menus.addItem({id, location: "editor/more" | "explorer/context" | "view:<view id>", title, command});
+    //   idle.menus.addItem({id, location: "editor/more" | "explorer/context" | "view:<view id>", title, command, files: ["pdf"]});
     //   idle.window.createOutputChannel(name) → appendLine(t), clear(), show().
     // Editor: idle.languages.createDiagnosticCollection(name).set(file, [{line, col, message, severity, fixes: [{title, line, text}]}]);
     //   registerCompletionItemProvider("python", ctx => [{label, insertText, detail}]); registerHoverProvider(lang, ctx => "text");

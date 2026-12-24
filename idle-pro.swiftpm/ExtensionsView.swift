@@ -158,6 +158,7 @@ struct ExtensionsPanel: View {
                 Text(m.description).font(.system(size: 12)).foregroundStyle(VS.descFg).lineLimit(2)
                 HStack(spacing: 6) {
                     Text(m.author).font(.system(size: 12, weight: .semibold)).foregroundStyle(VS.descFg).lineLimit(1)
+                    ExtMakerStamp(m: m)
                     Spacer(minLength: 4)
                     if !installed {
                         SmallButton(title: "Install") { host.install(m) }
@@ -258,6 +259,7 @@ struct ExtensionDetailsOverlay: View {
                                 Text("v" + m.version).font(.system(size: 12)).foregroundStyle(VS.descFg)
                                 Text(m.id).font(.system(size: 12)).foregroundStyle(VS.descFg)
                             }
+                            ExtMakerLine(m: m)
                             Text(m.description).font(.system(size: 13)).foregroundStyle(VS.descFg)
                                 .fixedSize(horizontal: false, vertical: true)
                             HStack(spacing: 8) {
