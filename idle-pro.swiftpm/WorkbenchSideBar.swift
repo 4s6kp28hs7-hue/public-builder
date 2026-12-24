@@ -119,7 +119,7 @@ extension ContentView {
 
     private var explorerTree: some View {
         let gitMap = git.changeMap          // computed once for the whole tree
-        return ScrollView {
+        return ScrollViewReader { proxy in ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if let e = inlineEdit, e.kind != .rename, e.folder.isEmpty {
                     inlineRow(depth: 0, folder: e.kind == .newFolder)
@@ -152,8 +152,21 @@ extension ContentView {
             .padding(.bottom, 12)
         }
         .scrollIndicators(.automatic)
+        .onAppear { scrollToRow(proxy) }
+        .onChange(of: ws.revealRow) { _, _ in scrollToRow(proxy) }
         // another folder: a new list from the top (going from a long tree to a short one it stayed blank)
         .id(ws.folderTitle)
+        }
+    }
+
+    // the row the AI is about to work on (AgentShow): the folders above it are already open
+    private func scrollToRow(_ proxy: ScrollViewProxy) {
+        guard let r = ws.revealRow else { return }
+        DispatchQueue.main.async {
+            guard ws.revealRow == r else { return }
+            ws.revealRow = nil
+            if let row = ws.tree.first(where: { $0.path == r.path }) { proxy.scrollTo(row.id, anchor: .center) }
+        }
     }
 
     private func emptyMenu() -> [VSMenuItem] {

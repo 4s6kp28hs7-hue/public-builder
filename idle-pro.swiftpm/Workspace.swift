@@ -58,6 +58,7 @@ final class Workspace: ObservableObject {
     // Files are identified by their path inside the folder ("main.py", "lessons/loops.py")
     @Published var names: [String] = []
     @Published var folders: [String] = []
+    @Published var revealRow: RevealRow?
     @Published var expanded: Set<String> = [] {
         didSet { UserDefaults.standard.set(Array(expanded), forKey: expandedKey) }
     }
@@ -653,6 +654,14 @@ final class Workspace: ObservableObject {
     
     func collapseAll() { expanded = [] }
     
+    // Explorer scrolls to a row (the AI works on it); the id makes the same path count again
+    struct RevealRow: Equatable {
+        let path: String
+        let id = UUID()
+    }
+    // the window shows a view of the side bar: (view, only ask if it may) → false: it can't be shown now
+    var showSide: ((SideView, Bool) -> Bool)?
+
     // Opens every folder above a file, so it's visible in the Explorer
     func reveal(_ path: String) {
         var p = Workspace.parent(path)

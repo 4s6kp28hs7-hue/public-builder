@@ -4,7 +4,7 @@ import UIKit
 // MARK: - How visible the AI is at work (23 Dec, asked by Tommaso)
 // Three levels of the pointer: off (never on screen), default (it moves when the AI taps, types or drags, as always),
 // full (also the tools that work without touching the interface are shown: the pointer goes to the file, the line, the
-// terminal, the view they act on, with a glow). The ring of a tap is drawn only where the AI really taps. What the tools do and answer is the
+// terminal they act on, with a glow; a file that isn't in sight is shown in Explorer first). The ring of a tap is drawn only where the AI really taps. What the tools do and answer is the
 // same in the three levels: full only waits for the pointer to arrive (about half a second for each action).
 
 enum AICursor: String, CaseIterable, Identifiable {
@@ -23,7 +23,7 @@ enum AICursor: String, CaseIterable, Identifiable {
         switch self {
         case .off: return "The pointer of the AI is never shown."
         case .normal: return "The pointer appears when the AI taps, types or drags in the app."
-        case .full: return "Every action is shown when possible: the pointer goes to the file, the line, the terminal or the view the AI is working on. Each action takes about half a second more."
+        case .full: return "Every action is shown when possible: the pointer goes to the file, the line or the terminal the AI is working on, and Explorer opens to show the file. Each action takes about half a second more."
         }
     }
 
@@ -48,19 +48,84 @@ enum AgentShow {
         // a change in the file on screen: straight to the lines
         if name == "edit_file", let ws = ws, ws.activeName == path, let old = input["old_text"] as? String,
            let n = line(of: old, in: ws.content(of: path)), let r = codeRect(n...n, editor, w) {
-            await AgentPointer.shared.move(to: CGPoint(x: r.minX + 8, y: r.midY), in: w)
+            await AgentPointer.shared.move(to: CGPoint(x: r.minX + 8, y: r.midY), in: w, on: editor?.textView)
             return
         }
+        if let it = visible(places(name, input, path, ws), w) { await go(it, w); return }
+        // what the AI works on isn't in sight: it is shown first, then the pointer goes there (24 Dec, chosen by Tommaso).
+        // The pointer never stops on an icon that only stands for something: if nothing can be shown it stays where it is
+        if fileTools.contains(name), let ws = ws, let place = row(of: path, ws) {
+            await showFile(place, ws, w)
+        } else if name == "extensions", ["install", "uninstall", "enable", "disable"].contains(input["action"] as? String ?? "") {
+            let id = "extension:" + (input["id"] as? String ?? "")
+            guard ws?.showSide?(.extensions, true) == true, await open("activity.extensions", .extensions, ws, w) else { return }
+            if let it = await appears([id], w) { await go(it, w) }
+        }
+    }
+
+    private static let fileTools: Set<String> = ["read_file", "open_file", "write_file", "edit_file", "delete_file", "rename_file",
+                                                 "create_folder", "folder", "local_history", "pdf", "run_file",
+                                                 "notebook_read", "notebook_edit", "notebook_run"]
+
+    private static func visible(_ ids: [String], _ w: UIWindow) -> AgentUI.Item? {
+        guard !ids.isEmpty else { return nil }
         let list = AgentUI.shared.items(in: w)
-        for id in places(name, input, path, ws) {
-            guard let it = list.first(where: { $0.info.id == id }) else { continue }
-            let f = it.frame
-            // on a row or a field near its start, on a button in the middle
-            let p = CGPoint(x: f.width > 120 ? f.minX + min(90, f.width / 2) : f.midX, y: f.height > 80 ? f.minY + 40 : f.midY)
-            // only moved there: no ring, because nothing is tapped
-            await AgentPointer.shared.move(to: p, in: w)
-            return
+        for id in ids {
+            // the tab of a panel stands for its content only when it is the one shown
+            if let it = list.first(where: { $0.info.id == id && (!id.hasPrefix("panel.tab:") || $0.info.selected) }) { return it }
         }
+        return nil
+    }
+
+    // on a row or a field near its start, on a button in the middle; only moved there: no ring, because nothing is tapped
+    private static func go(_ it: AgentUI.Item, _ w: UIWindow) async {
+        let f = it.frame
+        let p = CGPoint(x: f.width > 120 ? f.minX + min(90, f.width / 2) : f.midX, y: f.height > 80 ? f.minY + 40 : f.midY)
+        await AgentPointer.shared.move(to: p, in: w, on: it.view)
+    }
+
+    // the row of Explorer for a path: itself, or the folder where it will be created
+    private static func row(of path: String, _ ws: Workspace) -> String? {
+        var p = path
+        while !p.isEmpty {
+            if ws.isListed(p) || ws.folders.contains(p) { return p }
+            p = Workspace.parent(p)
+        }
+        return nil
+    }
+
+    // Explorer opens its folders up to the file and scrolls to it. From another view the pointer really taps the icon
+    // of Explorer. A hidden side bar stays hidden, and so does Explorer while the debugger is in use.
+    private static func showFile(_ path: String, _ ws: Workspace, _ w: UIWindow) async {
+        guard ws.showSide?(.explorer, true) == true, await open("activity.explorer", .explorer, ws, w) else { return }
+        _ = ws.showSide?(.explorer, false)          // also opens its section, if it was closed
+        ws.reveal(path)
+        ws.revealRow = Workspace.RevealRow(path: path)
+        if let it = await appears(["explorer.file:" + path, "explorer.folder:" + path], w) { await go(it, w) }
+    }
+
+    // a view of the side bar: already there, or opened with a tap on its icon
+    private static func open(_ icon: String, _ v: SideView, _ ws: Workspace?, _ w: UIWindow) async -> Bool {
+        if AgentUI.shared.items(in: w).contains(where: { $0.info.id == icon && $0.info.selected }) { return true }
+        guard let it = visible([icon], w) else { return false }        // under a window or a menu: nothing moves
+        let p = CGPoint(x: it.frame.midX, y: it.frame.midY)
+        await AgentPointer.shared.move(to: p, in: w, on: it.view)
+        AgentPointer.shared.tap(at: p, in: w, on: it.view)
+        _ = ws?.showSide?(v, false)
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        return true
+    }
+
+    // a control that is about to be drawn: up to half a second, and until it stops moving
+    private static func appears(_ ids: [String], _ w: UIWindow) async -> AgentUI.Item? {
+        var last: CGRect?
+        for _ in 0..<8 {
+            try? await Task.sleep(nanoseconds: 70_000_000)
+            guard let it = visible(ids, w) else { last = nil; continue }
+            if let l = last, abs(l.midY - it.frame.midY) < 1, abs(l.midX - it.frame.midX) < 1 { return it }
+            last = it.frame
+        }
+        return last == nil ? nil : visible(ids, w)
     }
 
     // MARK: After the action: what changed (it doesn't hold the answer)
@@ -76,9 +141,9 @@ enum AgentShow {
                 // the editor opens the file and scrolls to the change first
                 try? await Task.sleep(nanoseconds: 550_000_000)
                 guard mine == turn, ws?.activeName == path, let r = codeRect(lines, editor, w) else { return }
-                await AgentPointer.shared.move(to: CGPoint(x: r.minX + 8, y: r.minY + min(10, r.height / 2)), in: w)
+                await AgentPointer.shared.move(to: CGPoint(x: r.minX + 8, y: r.minY + min(10, r.height / 2)), in: w, on: editor?.textView)
                 guard mine == turn, r.height > 30 else { return }
-                await AgentPointer.shared.move(to: CGPoint(x: min(r.minX + 160, r.maxX - 20), y: r.maxY - 10), in: w)
+                await AgentPointer.shared.move(to: CGPoint(x: min(r.minX + 160, r.maxX - 20), y: r.maxY - 10), in: w, on: editor?.textView)
             }
         case "run_file", "run_python", "terminal_run", "tests":
             Task { @MainActor in
@@ -86,7 +151,7 @@ enum AgentShow {
                     $0.info.id == (name == "tests" ? "panel.tab:testResults" : "terminal.input")
                 }) else { return }
                 guard mine == turn else { return }
-                await AgentPointer.shared.move(to: CGPoint(x: it.frame.minX + min(90, it.frame.width / 2), y: it.frame.midY), in: w)
+                await AgentPointer.shared.move(to: CGPoint(x: it.frame.minX + min(90, it.frame.width / 2), y: it.frame.midY), in: w, on: it.view)
             }
         case "app_screenshot":
             AgentPointer.shared.sweep(in: w)
@@ -97,66 +162,52 @@ enum AgentShow {
 
     // MARK: Where
 
-    // the controls that stand for an action, the best first (the first on screen is used)
+    // where an action happens, the best first (the first on screen is used). Only what the action really uses:
+    // a file, the code, the terminal, or the button that does the same thing
     private static func places(_ name: String, _ input: [String: Any], _ path: String, _ ws: Workspace?) -> [String] {
         let action = input["action"] as? String ?? ""
         let value = input["value"] as? String ?? ""
         switch name {
         case "read_file", "open_file", "write_file", "edit_file", "delete_file", "rename_file", "local_history", "pdf",
-             "notebook_read", "notebook_edit", "notebook_run":
-            return file(path, ws)
-        case "create_folder", "folder", "list_files":
-            return file(path, ws) + ["explorer.section", "activity.explorer"]
+             "notebook_read", "notebook_edit", "notebook_run", "create_folder", "folder":
+            return file(path)
+        case "list_files": return ["explorer.section"]
         case "get_open_file", "editor":
             return (ws?.activeName).map { ["editor.code:" + $0, "editor.tab:" + $0] } ?? []
         case "run_file":
-            return (path.isEmpty || ws?.activeName == path ? ["editor.run"] : []) + file(path, ws)
+            return (path.isEmpty || ws?.activeName == path ? ["editor.run"] : []) + file(path)
         case "visualize": return ["editor.run"]
-        case "run_python", "terminal_run", "get_terminal", "terminals": return ["terminal.input", "panel.tab:terminal", "title.togglePanel"]
-        case "get_output": return ["panel.tab:output", "title.togglePanel"]
-        case "get_problems": return ["panel.tab:problems", "status.problems"]
-        case "search_files": return ["search.query", "activity.search"]
-        case "git": return ["scm.commit", "activity.scm", "status.branch"]
-        case "extensions": return ["activity.extensions"]
-        case "tests": return ["testing.runAll", "activity.testing"]
-        case "debug": return [debugButton(action), "activity.debug"]
-        case "live_share": return ["activity.liveShare"]
-        case "remote": return ["status.remote"]
+        case "run_python", "terminal_run", "get_terminal", "terminals": return ["terminal.input", "panel.tab:terminal"]
+        case "get_output": return ["panel.tab:output"]
+        case "get_problems": return ["panel.tab:problems"]
+        case "search_files": return ["search.query"]
+        case "git": return ["scm.commit"]
+        case "extensions": return (input["id"] as? String).map { ["extension:" + $0] } ?? []
+        case "tests": return ["testing.runAll"]
+        case "debug": return debugButton(action).map { [$0] } ?? []
         case "live_preview": return ["editor.preview"]
-        case "python_env": return ["status.interpreter"]
-        case "profiles": return ["activity.accounts"]
-        case "notifications": return ["status.notifications"]
-        case "focus": return ["title.focus"]
         case "pet": return ["pet"]
-        case "get_settings", "update_settings", "keybindings", "theme": return ["activity.settings"]
-        case "run_command", "list_commands": return ["title.commandCenter"]
         case "layout":
             switch action {
             case "view": return ["activity." + value]
             case "hide_side_bar": return ["title.toggleSideBar"]
-            case "panel": return ["panel.tab:" + value, "title.togglePanel"]
-            case "hide_panel", "maximize_panel": return ["panel.hide", "title.togglePanel"]
+            case "panel": return ["panel.tab:" + value]
+            case "hide_panel": return ["panel.hide"]
+            case "maximize_panel": return ["panel.maximize"]
             case "right": return ["title.toggleSecondarySideBar"]
-            default: return ["title.customizeLayout"]
+            default: return []
             }
         default:
-            return name.hasPrefix("browser_") ? ["browser.address", "title.browser"] : []
+            return name.hasPrefix("browser_") ? ["browser.address"] : []
         }
     }
 
-    // a file: its row in Explorer, its tab, or the closed folder it is in
-    private static func file(_ path: String, _ ws: Workspace?) -> [String] {
-        guard !path.isEmpty else { return ["activity.explorer"] }
-        var out = ["explorer.file:" + path, "explorer.folder:" + path, "editor.tab:" + path]
-        var up = Workspace.parent(path)
-        while !up.isEmpty {
-            out.append("explorer.folder:" + up)
-            up = Workspace.parent(up)
-        }
-        return out + ["activity.explorer"]
+    // a file: its row in Explorer or its tab
+    private static func file(_ path: String) -> [String] {
+        path.isEmpty ? [] : ["explorer.file:" + path, "explorer.folder:" + path, "editor.tab:" + path]
     }
 
-    private static func debugButton(_ action: String) -> String {
+    private static func debugButton(_ action: String) -> String? {
         switch action {
         case "step_over": return "debug.stepOver"
         case "step_into": return "debug.stepInto"
@@ -164,7 +215,8 @@ enum AgentShow {
         case "step_back": return "debug.stepBack"
         case "continue": return "debug.continue"
         case "stop": return "debug.stop"
-        default: return "editor.run"
+        case "start": return "editor.run"
+        default: return nil
         }
     }
 

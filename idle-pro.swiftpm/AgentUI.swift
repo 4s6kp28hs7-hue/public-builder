@@ -368,7 +368,7 @@ final class AgentUI {
     }
 
     // The part of a view that can be seen: inside its window, not hidden, not clipped by a scroll view
-    private func visibleFrame(_ v: UIView, _ w: UIWindow) -> CGRect? {
+    func visibleFrame(_ v: UIView, _ w: UIWindow) -> CGRect? {
         guard v.bounds.width >= 2, v.bounds.height >= 2 else { return nil }
         var r = v.convert(v.bounds, to: w)
         var x: UIView? = v
@@ -518,7 +518,7 @@ final class AgentUI {
         var cur = it
         for _ in 0..<3 {
             let p = CGPoint(x: cur.frame.midX, y: cur.frame.midY)
-            await AgentPointer.shared.move(to: p, in: w)
+            await AgentPointer.shared.move(to: p, in: w, on: cur.view)
             if ClaudeActivity.shared.halted { return .problem(AgentTools.stoppedText) }
             guard let now = same(cur, in: w) else {
                 return .problem("\(it.key) (\"\(it.info.label)\") went away before the tap (the screen changed): nothing was tapped. " +
@@ -1365,13 +1365,22 @@ final class AgentTapRing: UIView {
 }
 
 @MainActor
-final class AgentPointer {
+final class AgentPointer: NSObject {
     static let shared = AgentPointer()
     private var view: AgentPointerView?
     private var hiding: DispatchWorkItem?
+    // what the pointer is on: if it moves the pointer goes with it, if it goes away the pointer leaves
+    // (it stayed there, and seemed to point to whatever came under it)
+    private weak var held: UIView?
+    private weak var heldWindow: UIWindow?
+    private var heldID = ""
+    private var heldOffset = CGPoint.zero
+    private var lost: CFTimeInterval?
+    private var link: CADisplayLink?
 
-    // moves the pointer (its tip) to a point of the window, and waits for the move
-    func move(to p: CGPoint, in w: UIWindow) async {
+    // moves the pointer (its tip) to a point of the window, and waits for the move; on: what is there
+    func move(to p: CGPoint, in w: UIWindow, on target: UIView? = nil) async {
+        letGo()
         guard AICursor.current != .off else { hide(); return }
         let v = view ?? AgentPointerView(frame: .zero)
         view = v
@@ -1393,6 +1402,7 @@ final class AgentPointer {
             v.frame.origin = CGPoint(x: p.x - AgentPointerView.tip.x, y: p.y - AgentPointerView.tip.y)
         }
         try? await Task.sleep(nanoseconds: appearing ? 320_000_000 : 470_000_000)
+        if let t = target { hold(t, at: p, in: w) }
         scheduleHide()
     }
 
@@ -1402,7 +1412,54 @@ final class AgentPointer {
         let r = AgentTapRing(at: p, on: target, color: AgentPointerView.orange, in: w)
         if let v = view, v.superview === w { w.insertSubview(r, belowSubview: v) } else { w.addSubview(r) }
         r.start()
+        if let t = target { hold(t, at: p, in: w) }
         scheduleHide()
+    }
+
+    private func hold(_ t: UIView, at p: CGPoint, in w: UIWindow) {
+        guard t.window === w else { return }
+        held = t
+        heldWindow = w
+        heldID = (t as? AgentAnchorView)?.info.id ?? ""
+        let o = t.convert(CGPoint.zero, to: w)
+        heldOffset = CGPoint(x: p.x - o.x, y: p.y - o.y)
+        lost = nil
+        if link == nil {
+            let l = CADisplayLink(target: self, selector: #selector(follow))
+            l.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 60, preferred: 30)
+            l.add(to: .main, forMode: .common)
+            link = l
+        }
+    }
+
+    private func letGo() {
+        link?.invalidate()
+        link = nil
+        held = nil
+        lost = nil
+    }
+
+    @objc private func follow() {
+        guard let v = view, v.alpha > 0, let w = heldWindow, v.superview === w else { letGo(); return }
+        if let t = held, t.window === w, AgentUI.shared.visibleFrame(t, w) != nil {
+            lost = nil
+            let o = t.convert(CGPoint.zero, to: w)
+            let to = CGPoint(x: o.x + heldOffset.x - AgentPointerView.tip.x, y: o.y + heldOffset.y - AgentPointerView.tip.y)
+            if hypot(to.x - v.frame.minX, to.y - v.frame.minY) > 0.5 { v.frame.origin = to }
+            return
+        }
+        // drawn again (the same id, only one): the pointer passes to the new one
+        let now = CACurrentMediaTime()
+        guard let since = lost else {
+            lost = now
+            if !heldID.isEmpty {
+                let twins = AgentUI.shared.items(in: w).filter { $0.info.id == heldID }
+                if twins.count == 1 { held = twins[0].view }
+            }
+            return
+        }
+        // gone: a moment to see the tap, then the pointer leaves too
+        if now - since > 0.35 { letGo(); hide() }
     }
 
     // full level: a line of light goes down the window (the AI looked at the screen)
@@ -1422,6 +1479,7 @@ final class AgentPointer {
 
     func hide() {
         hiding?.cancel()
+        letGo()
         guard let v = view else { return }
         UIView.animate(withDuration: 0.3) { v.alpha = 0 }
     }

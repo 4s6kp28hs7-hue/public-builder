@@ -39,10 +39,16 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "AppModule",
+            dependencies: ["llama"],
             path: ".",
             swiftSettings: [
                 .enableUpcomingFeature("BareSlashRegexLiterals")
             ]
+        ),
+        .binaryTarget(
+            name: "llama",
+            url: "https://github.com/ggml-org/llama.cpp/releases/download/b13640/llama-b13640-xcframework.zip",
+            checksum: "0000000000000000000000000000000000000000000000000000000000000000"
         )
     ]
 )

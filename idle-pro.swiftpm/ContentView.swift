@@ -198,13 +198,14 @@ struct TerminalOutputView: View {
     // on the command, like the lines it changes in the editor
     @ViewBuilder private func lineView(_ l: OutLine, _ st: CommandStatus?) -> some View {
         if l.claude {
-            lineContent(l, st)
+            // the name has its own place: over the text it covered the end of the long commands
+            HStack(alignment: .top, spacing: 8) {
+                lineContent(l, st)
+                if l.kind == .cmd { ClaudeTerminalTag(fontSize: fontSize) }
+            }
                 .background(Color(hex: ClaudeActivity.color).opacity(0.10))
                 .overlay(alignment: .leading) {
                     Color(hex: ClaudeActivity.color).frame(width: 2).offset(x: -4)
-                }
-                .overlay(alignment: .trailing) {
-                    if l.kind == .cmd { ClaudeTerminalTag(fontSize: fontSize) }
                 }
         } else {
             lineContent(l, st)
@@ -2355,6 +2356,16 @@ struct WorkbenchChanges: ViewModifier {
             v.terminalCommand(line)
         }
         view.chat.tools.windowState = { v.agentState() }
+        // the AI shows the file or the extension it works on (AgentShow)
+        w.showSide = { side, ask in
+            guard v.showSidebar, !v.narrow else { return false }
+            if side == .explorer, v.sideView != .explorer, v.sideView == .debug || v.sideView == .testing { return false }
+            if !ask {
+                if side == .explorer { v.explorerOpen = true }
+                if v.sideView != side { v.sideView = side }
+            }
+            return true
+        }
         view.chat.tools.windowTool = { name, input in await v.agentWindowTool(name, input) }
         // the Claude app (connector) works in this window
         LaunchGuard.mark("Claude connector")

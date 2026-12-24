@@ -156,7 +156,33 @@ final class ChatStore: ObservableObject {
 
     var canAsk: Bool { library.anyReady != nil }
 
+    // the last question with what was added to it: after an error it can be asked again as it was
+    struct Asked {
+        let chat: UUID
+        let text: String
+        let files: [String]
+        let extras: [ChatExtra]
+        let active: String?              // the open file that went with it
+    }
+    private var asked: Asked?
+
+    func canTryAgain(_ m: ChatMessage) -> Bool {
+        m.error != nil && !current.busy && m.id == current.messages.last?.id && asked?.chat == current.id
+    }
+
+    func tryAgain() {
+        guard let a = asked, a.chat == current.id, !current.busy else { return }
+        current.dropFailed()
+        extras = a.extras + extras
+        files = a.files + files.filter { !a.files.contains($0) }
+        if let n = a.active, n != ws?.activeName { addFile(n) }
+        send(a.text)
+    }
+
     func send(_ text: String) {
+        if !current.busy, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            asked = Asked(chat: current.id, text: text, files: files, extras: extras, active: includeFile ? ws?.activeName : nil)
+        }
         current.send(text, in: self)
         if !current.isNew { UserDefaults.standard.set(current.id.uuidString, forKey: "chat.current") }
     }
@@ -851,6 +877,11 @@ struct ChatView: View {
                 HStack(alignment: .top, spacing: 6) {
                     Codicon(.error, size: 14, color: Color(hex: 0xF14C4C))
                     Text(e).font(.system(size: 12)).foregroundStyle(Color(hex: 0xF48771)).fixedSize(horizontal: false, vertical: true)
+                }
+                // the same question, with the same attachments
+                if store.canTryAgain(m) {
+                    SettingsButton(title: "Try Again", id: "chat.tryAgain", label: "Ask the same question again, with its attachments",
+                                   secondary: true) { store.tryAgain() }
                 }
             }
         }

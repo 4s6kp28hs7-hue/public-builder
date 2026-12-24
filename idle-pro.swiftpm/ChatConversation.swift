@@ -389,6 +389,13 @@ final class ChatConversation: ObservableObject, Identifiable {
         }
     }
 
+    // before asking again: the question that got only an error leaves the chat (if something was already done it stays)
+    func dropFailed() {
+        guard !busy, messages.count >= 2, let last = messages.last, last.role == .assistant, last.error != nil, last.blocks.isEmpty,
+              messages[messages.count - 2].role == .user else { return }
+        messages.removeLast(2)
+    }
+
     // the most tool rounds of one answer (computer use needs more than editing code)
     static let maxSteps = 40
 

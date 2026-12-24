@@ -67,6 +67,22 @@ jobs:
           xcodebuild -version
           xcrun --show-sdk-version --sdk iphoneos
 
+      # llama.cpp (IA locali): lo zip della Release deve avere l'impronta dichiarata da GitHub; se in Package.swift
+      # c'è ancora quella di prova (tutti zeri), ci si scrive quella vera e la si stampa, per fissarla nel codice
+      - name: Motore delle IA locali (llama.cpp)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          URL=$(sed -n 's/.*url: "\(https:[^"]*xcframework.zip\)".*/\1/p' "$PROJ_DIR/Package.swift")
+          TAG=$(echo "$URL" | sed 's#.*/download/\([^/]*\)/.*#\1#')
+          curl -fsSL -o /tmp/llama.zip "$URL"
+          SUM=$(shasum -a 256 /tmp/llama.zip | cut -d' ' -f1)
+          DIGEST=$(gh api "repos/ggml-org/llama.cpp/releases/tags/$TAG" --jq '.assets[]|select(.name|endswith("xcframework.zip"))|.digest')
+          echo "llama.cpp $TAG: $SUM (GitHub: $DIGEST), $(stat -f %z /tmp/llama.zip) byte"
+          [ "sha256:$SUM" = "$DIGEST" ] || { echo "error: impronta diversa da quella di GitHub"; exit 1; }
+          sed -i '' "s/checksum: \"0\{64\}\"/checksum: \"$SUM\"/" "$PROJ_DIR/Package.swift"
+          grep checksum "$PROJ_DIR/Package.swift"
+
       - name: Compila
         working-directory: ${{ env.PROJ_DIR }}
         run: |
@@ -76,6 +92,23 @@ jobs:
           xcodebuild -scheme "$SCHEME" -configuration Release \
             -destination 'generic/platform=iOS' -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee build.log
+      # il framework di llama.cpp dev'essere dentro l'app, altrimenti non si apre
+      - name: llama.cpp nell'app
+        working-directory: ${{ env.PROJ_DIR }}
+        run: |
+          APP=$(find build/Build/Products -name "*.app" -maxdepth 3 | head -1)
+          if [ ! -d "$APP/Frameworks/llama.framework" ]; then
+            F=$(find build/SourcePackages/artifacts -path "*ios-arm64/llama.framework" -maxdepth 8 | head -1)
+            echo "Copiato a mano da $F"
+            mkdir -p "$APP/Frameworks" && cp -R "$F" "$APP/Frameworks/"
+          fi
+          ls -la "$APP/Frameworks" "$APP/Frameworks/llama.framework"
+          BIN="$APP/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")"
+          otool -L "$BIN" "$APP"/*.dylib 2>/dev/null | grep -i llama || true
+          otool -l "$BIN" | grep -A2 LC_RPATH | grep path
+          otool -l "$BIN" | grep -A2 LC_RPATH | grep -q "@executable_path/Frameworks" \
+            || install_name_tool -add_rpath "@executable_path/Frameworks" "$BIN"
+
       - name: Errori di compilazione
         if: failure()
         working-directory: ${{ env.PROJ_DIR }}

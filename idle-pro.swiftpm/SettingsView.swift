@@ -5,7 +5,7 @@ enum AppInfo {
     static let version = "2.0.0 Pro"
     // The version of GitHub: the IPA gets it from the build workflow (Info.plist "IdleBuild"); a Swift
     // Playgrounds zip shows the build it will become and the commit it starts from
-    static let playgroundsBuild = "build-119 · 14aa571 (non-store)"
+    static let playgroundsBuild = "build-120 · 009ef22 (non-store)"
     static var build: String { (Bundle.main.object(forInfoDictionaryKey: "IdleBuild") as? String) ?? playgroundsBuild }
     // what the connected AI reads (get_state, the instructions of the connector and of the chats)
     static var forAI: String { "Idle Pro \(version), \(build)" }
@@ -787,7 +787,10 @@ struct SettingsOverlay: View {
          SettingGroup(title: "Chats: API keys and models", items: ChatLibrary.agents.map { a in
             SettingItem(id: "ai.key." + a.rawValue, title: "", keywords: a.name + " api key model chat", wide: true) {
                 AnyView(ChatKeyRow(agent: a)) }
-         })]
+         }),
+         SettingGroup(title: "Local models", items: [
+            SettingItem(id: "ai.localModels", title: "", keywords: "local model hugging face llama qwen minicpm offline download memory",
+                        wide: true) { AnyView(LocalModelsSection()) }])]
     }
 
     // MARK: Languages
@@ -1160,7 +1163,7 @@ struct AboutOverlay: View {
                     Text("Icons: Codicons © Microsoft, CC BY 4.0 · Files: Material Icon Theme © Material Extensions and Devicon © konpa (MIT)")
                         .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         .padding(.top, 6)
-                    Text("DevTools: chii and chobitsu © liriliri (MIT), Chrome DevTools frontend © The Chromium Authors (BSD) · Markdown: marked © Christopher Jeffrey (MIT) · MarkItDown © Microsoft (MIT), with pdfminer.six and pdfplumber (MIT), mammoth (BSD 2-Clause), python-pptx, openpyxl, markdownify and Beautiful Soup (MIT), xlrd and olefile (BSD)")
+                    Text("DevTools: chii and chobitsu © liriliri (MIT), Chrome DevTools frontend © The Chromium Authors (BSD) · Markdown: marked © Christopher Jeffrey (MIT) · Local models: llama.cpp © The ggml authors (MIT) · MarkItDown © Microsoft (MIT), with pdfminer.six and pdfplumber (MIT), mammoth (BSD 2-Clause), python-pptx, openpyxl, markdownify and Beautiful Soup (MIT), xlrd and olefile (BSD)")
                         .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     Text("C/C++: clang and lld (LLVM, Apache 2.0 with LLVM exceptions) via YoWASP, wasi-libc and libc++ of wasi-sdk · TypeScript \(TSHost.version) © Microsoft (Apache 2.0) · Lua © Lua.org, PUC-Rio (MIT) · Ruby © Yukihiro Matsumoto and others (BSD 2-Clause), ruby.wasm (MIT) · Java: javac of OpenJDK (GPL 2 with the Classpath Exception) and TeaVM © Alexey Andreev (Apache 2.0), as packaged by LiveCodes · Go © The Go Authors (BSD 3-Clause), as packaged by WASM-OJ · C#: .NET and Roslyn © .NET Foundation and contributors (MIT), as packaged by LiveCodes · PHP: this product includes PHP software, freely available from http://www.php.net/software/ (PHP License 3.01), with SQLite (public domain), PCRE2 (BSD), timelib (MIT), Lexbor (Apache 2.0) and uriparser (BSD) · Perl © Larry Wall and others (Artistic License), built with parts of zeroperl © United States Writing Corporation (MIT) · R © The R Foundation and others (GPL 2 and 3), as packaged by webR © George Stagg and Posit (GPL 3; source at github.com/r-wasm/webr), with Noto fonts © Google (SIL OFL) · Zig © Zig contributors (MIT) with LLVM (Apache 2.0 with LLVM exceptions), as packaged by Homescoop")
                         .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
