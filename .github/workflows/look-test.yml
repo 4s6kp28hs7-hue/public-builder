@@ -1,0 +1,32 @@
+name: Look test
+# LlamaEngine.look (LocalModels.swift) rifatto in C su un filo con poco stack, come nell'app
+on:
+  workflow_dispatch:
+    inputs:
+      runner: { default: macos-15 }
+      stacks: { default: "8192 512" }
+jobs:
+  test:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          B=https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main
+          curl -sSfL -o m.gguf $B/Qwen3.5-2B-Q4_K_M.gguf & curl -sSfL -o v.gguf $B/mmproj-F16.gguf & wait
+          pip3 install --break-system-packages -q matplotlib pillow || pip3 install -q matplotlib pillow
+          python3 tools/vision_test/images.py 2>/dev/null
+          python3 -c "from PIL import Image; i=Image.open('codice.png').convert('RGB'); open('i.rgb','wb').write(i.tobytes()); print(*i.size)" > size
+          U=https://github.com/ggml-org/llama.cpp/releases/download/b13640
+          if [ "$(uname)" = Darwin ]; then
+            curl -sSfL -o x.zip $U/llama-b13640-xcframework.zip && unzip -q x.zip
+            D=$(dirname $(find . -path '*macos*' -name llama.framework | head -1))
+            clang -O1 -I $D/llama.framework/Headers tools/vision_test/look.c -F $D -framework llama -Wl,-rpath,$PWD/$D -o look
+          else
+            curl -sSfL -o l.tgz $U/llama-b13640-bin-ubuntu-x64.tar.gz && tar xzf l.tgz
+            curl -sSfL -o x.zip $U/llama-b13640-xcframework.zip && unzip -q x.zip
+            H=$(find . -path '*ios-arm64/*' -name Headers | head -1); D=$(dirname $(find . -name llama-mtmd-cli))
+            export LD_LIBRARY_PATH=$D
+            gcc -O1 -I $H tools/vision_test/look.c $(ls $D/libmtmd.so* $D/libllama.so* $D/libggml*.so* | sort -u) -lpthread -o look
+          fi
+          for s in ${{ inputs.stacks }}; do echo "=== stack $s KB"; ./look m.gguf v.gguf i.rgb $(cat size) $s 512 || echo "CRASHED $?"; done
