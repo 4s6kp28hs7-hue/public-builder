@@ -2337,6 +2337,7 @@ struct WorkbenchChanges: ViewModifier {
         // Claude: the folder, Python, the editor, and how to run a file for it
         view.chat.ws = w
         view.chat.py = view.py
+        view.chat.git = view.git
         view.chat.editor = view.editor
         let v = view
         view.chat.runFile = { path, done in v.runForChat(path, done) }

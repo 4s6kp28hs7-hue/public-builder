@@ -81,7 +81,7 @@ class Line:
 
 
 class Block:
-    """What a page is made of, from top to bottom: kind = line, table, image, scan."""
+    """What a page is made of, from top to bottom: kind = line, table, image, scan, figure (code with text beside it)."""
     __slots__ = ("kind", "top", "bottom", "x0", "x1", "line", "table", "image", "page", "column")
 
     def __init__(self, kind, page, x0, top, x1, bottom, line=None, table=None, image=None):
@@ -191,8 +191,9 @@ class Document:
             blocks.append(Block("table", i, *box, table=rows))
             words = [x for x in words if not (box[0] - 1 <= (x["x0"] + x["x1"]) / 2 <= box[2] + 1
                                               and box[1] - 1 <= (x["top"] + x["bottom"]) / 2 <= box[3] + 1)]
+        words, figures = _figures(words, i)
         self.column = 0
-        return self._layout(words, blocks + pictures, 0, w, i, 0)
+        return self._layout(words, blocks + pictures + figures, 0, w, i, 0)
 
     def _layout(self, words, others, lo, hi, i, depth):
         """The blocks of a part of the page in reading order: with two columns, the left one before the right one,
@@ -355,6 +356,55 @@ class Document:
         return render(self)
 
 
+def picture_text(lines):
+    """The text of a photo or of a screenshot, from the OCR: what is near stays together, a line for each line. A photo of
+    a document (long lines) gives None: it is read like a page."""
+    ls = [dict(l, text=l["text"].strip()) for l in lines if l.get("text", "").strip()]
+    if not ls:
+        return ""
+    long = sorted(len(l["text"]) for l in ls)
+    if long[len(long) // 2] >= 32:
+        return None
+    # rows with a price or a number on the right (a receipt, a list) are a table: read like a page too
+    pairs = numbers = 0
+    for a in ls:
+        right = [b for b in ls if b is not a and b["x"] > a["x"] + a["w"] and abs((b["y"] + b["h"] / 2) - (a["y"] + a["h"] / 2)) < min(a["h"], b["h"]) * 0.5]
+        if right:
+            pairs += 1
+            numbers += 1 if re.fullmatch(r"[€$£]?\s*-?\d{1,6}(?:[.,:]\d{1,3})*\s*[€$£%]?\s*[A-Z]?", min(right, key=lambda b: b["x"])["text"]) else 0
+    if numbers >= 3 and numbers >= pairs * 0.5:
+        return None
+    group = list(range(len(ls)))
+
+    def root(k):
+        while group[k] != k:
+            k = group[k]
+        return k
+
+    for i, a in enumerate(ls):
+        for j, b in enumerate(ls):
+            if b["y"] <= a["y"] or i == j:
+                continue
+            gap = b["y"] - (a["y"] + a["h"])
+            over = min(a["x"] + a["w"], b["x"] + b["w"]) - max(a["x"], b["x"])
+            small, big = sorted((a["h"], b["h"]))
+            if -small * 0.5 < gap < small * 0.9 and over > min(a["w"], b["w"]) * 0.4 and big < small * 1.9:
+                group[root(j)] = root(i)
+    blocks = defaultdict(list)
+    for k, l in enumerate(ls):
+        blocks[root(k)].append(l)
+    left = [sorted(b, key=lambda l: (l["y"], l["x"])) for b in blocks.values()]
+    out = []
+    while left:
+        first = min(left, key=lambda b: b[0]["y"])
+        # side by side: from the left
+        row = [b for b in left if b[0]["y"] < first[0]["y"] + first[0]["h"] * 1.2]
+        b = min(row, key=lambda b: min(l["x"] for l in b))
+        left.remove(b)
+        out.append("  \n".join(re.sub(r"^([#>+*-])(?=\s)", r"\\\1", l["text"]) for l in b))
+    return "\n\n".join(out)
+
+
 def _key(t):
     t = re.sub(r"^\s*(?:[\dA-Z]{1,3}\.?)+\s+", "", _accents(_clean(t)))
     return re.sub(r"[\W_]+", "", t).lower()
@@ -471,6 +521,45 @@ def _rows(words):
                 b["up"] = 1 if d > r["size"] * 0.15 else -1 if d < -r["size"] * 0.08 else 0
         out.append(ws)
     return out
+
+
+def _figures(words, page):
+    """Code (or a drawing made of characters) at the left of a text: read before the text, not mixed with its lines."""
+    figures = []
+    done = set()
+    for start in sorted((w for w in words if w["mono"]), key=lambda w: w["top"]):
+        if id(start) in done:
+            continue
+        # the rows under it that start at the same x
+        col = [start]
+        for w in sorted(words, key=lambda w: w["top"]):
+            if w["mono"] and w["top"] > col[-1]["top"] + w["size"] * 0.5 and abs(w["x0"] - start["x0"]) < 1.5:
+                if w["top"] - col[-1]["top"] > w["size"] * 1.9:
+                    break
+                col.append(w)
+        if len(col) < 4:
+            continue
+        top, bottom, size = col[0]["top"] - 1, col[-1]["bottom"] + 1, start["size"]
+        near = sorted((w for w in words if top <= (w["top"] + w["bottom"]) / 2 <= bottom), key=lambda w: w["x0"])
+        end, cut = None, None
+        for k, w in enumerate(near):
+            if end is not None and w["x0"] - end > size * 1.5:
+                cut = k
+                break
+            end = w["x1"] if end is None else max(end, w["x1"])
+        if cut is None or not all(w["mono"] for w in near[:cut]) or near[0]["x0"] < start["x0"] - 1.5:
+            continue
+        beside = near[cut:]
+        # a text on the right (and not the comments of the code)
+        if sum(1 for w in beside if not w["mono"]) < max(8, len(beside) * 0.5):
+            continue
+        mine = near[:cut]
+        done.update(id(w) for w in mine)
+        lines = [Line(r, page) for r in _rows(mine)]
+        b = Block("figure", page, start["x0"], min(top, min(w["top"] for w in beside)) - 0.5, end, bottom)
+        b.table = lines
+        figures.append(b)
+    return [w for w in words if id(w) not in done], figures
 
 
 def _segments(row):

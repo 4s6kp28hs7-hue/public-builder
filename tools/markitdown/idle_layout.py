@@ -37,6 +37,9 @@ def render(doc):
                 prev = None
             elif b.kind == "image":
                 out.picture(b.image)
+            elif b.kind == "figure":
+                out.figure(b.table)
+                prev = None
             elif b.kind == "scan":
                 pass
             else:
@@ -223,6 +226,8 @@ class Out:
             n = re.match(r"[a-zà-ÿ][^\W\d_]*", t)
             if not out:
                 out = t
+            elif re.search(r"[^`]`$", out) and re.match(r"`[^`]", t) and out.count("`") % 2 == 0:
+                out = out[:-1] + " " + t[1:]               # some code on two lines
             elif m and n:
                 a, b = m.group(1).lower(), n.group(0).lower()
                 w = self.words
@@ -262,6 +267,14 @@ class Out:
     @property
     def broken_table(self):
         return True
+
+    def figure(self, lines):
+        self.flush()
+        before = None
+        for l in lines:
+            self.code(l, 0 if before is None else l.top - before.bottom, before is None)
+            before = l
+        self.flush()
 
     def picture(self, name):
         if self.kind == "text" and self.para and not SENTENCE.search(_plain(self.para[-1])):
@@ -500,6 +513,9 @@ def _style(l, title):
             # the punctuation stays out: "**word**," and not "**word,**"
             q = re.match(r"^(.*?)([,;:.]*)$", core, re.S)
             core, tail = (q.group(1).rstrip(), q.group(2)) if q.group(1) else ("", core)
+            q = re.match(r"^([,;:.]+\s*)(?=\w)", core)
+            if q:
+                lead, core = lead + q.group(1), core[q.end():]
         if m and core and re.search(r"\w", core):
             core = m + core + m[::-1]
         if url and core:

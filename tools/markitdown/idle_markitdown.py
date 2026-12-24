@@ -283,6 +283,10 @@ class Job:
             self.doc.add_scan(page, lines, result.get("width", 600), result.get("height", 800))
         else:
             import idle_pdf
+            plain = idle_pdf.picture_text(lines)
+            if plain is not None:
+                self.extra = plain
+                return
             d = idle_pdf.Document.__new__(idle_pdf.Document)
             d.sizes, d.titles, d.pages, d.scans, d.pictures = idle_pdf.Counter(), {}, [[]], [0], {}
             d._used_on, d.count, d.pdf = {}, 1, None

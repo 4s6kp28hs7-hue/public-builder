@@ -70,6 +70,7 @@ enum MediaText {
         var lines: [[String: Any]] = []
         for r in request.results ?? [] {
             guard let t = r.topCandidates(1).first, t.confidence > 0.25 else { continue }
+            if t.string.count < 3 && t.confidence < 0.4 { continue }      // an icon read as a letter
             let b = r.boundingBox                                    // from 0 to 1, from the bottom left
             lines.append(["text": t.string, "x": Double(b.minX * size.width), "y": Double((1 - b.maxY) * size.height),
                           "w": Double(b.width * size.width), "h": Double(b.height * size.height)])

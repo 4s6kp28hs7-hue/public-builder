@@ -3,7 +3,7 @@ import UIKit
 import PDFKit
 import ImageIO
 
-// MARK: - The files attached to a question of the chats (+ next to the open file; 23 Dec, asked by Tommaso)
+// MARK: - The files attached to a question of the chats (+ in ChatAttach.swift; 23 Dec, asked by Tommaso)
 // Any file of the folder. The text files go in the question; pictures (also HEIC, TIFF… turned into JPEG or PNG) and
 // PDFs go as they are to the AIs that read them; Gemini also takes audio and video. The other files (archives, Office
 // documents, databases…) are given by name, size and path: in Agent mode the AI opens them with Python.
@@ -21,9 +21,11 @@ enum ChatFiles {
         let path: String
         let url: URL
         let text: String?        // the text in the editor, when it's in memory (it may not be saved yet)
+        var outside = false      // a copy of a file of the Files app or a screenshot: not in the folder
     }
 
     static let textLimit = 60_000
+    static let allTextLimit = 400_000        // many files (a folder of the Files app): the rest is given by name
 
     // what a provider takes in one request, in bytes before base64 (which adds a third)
     private static func limit(_ a: AIAgent) -> Int {
@@ -66,6 +68,10 @@ enum ChatFiles {
         for s in list {
             let kind = FileTypes.kind(s.path)
             let name = (s.path as NSString).lastPathComponent
+            if text.count > allTextLimit {
+                text += "\n\n<attached_file path=\"\(s.path)\">left out: too much text in this message</attached_file>"
+                continue
+            }
             func inText(_ t: String, _ what: String) {
                 let cut = t.count > most
                 text += "\n\n<attached_file path=\"\(s.path)\"\(what)>\n\(t.prefix(most))\n</attached_file>"
@@ -111,7 +117,8 @@ enum ChatFiles {
     private static func note(_ s: Source, _ size: Int?, _ canRun: Bool) -> String {
         let bytes = size.map { ", " + ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? ""
         return "\n\n<attached_file path=\"\(s.path)\">Its content is NOT in this message (type or size\(bytes)). "
-            + (canRun ? "Open it with run_python: open(\"\(s.path)\", \"rb\"), zipfile, sqlite3… (up to 50 MB)."
+            + (s.outside ? "It isn't in the open folder, so you can't open it: if you need it, ask the user to add it to the folder."
+               : canRun ? "Open it with run_python: open(\"\(s.path)\", \"rb\"), zipfile, sqlite3… (up to 50 MB)."
                       : "In Ask mode you can't open it: if you need it, say so and suggest the Agent mode.")
             + "</attached_file>"
     }
@@ -127,73 +134,6 @@ enum ChatFiles {
         let opaque: [CGImageAlphaInfo] = [.none, .noneSkipFirst, .noneSkipLast]
         if !opaque.contains(cg.alphaInfo), let png = img.pngData(), png.count < 3_500_000 { return (png, "image/png") }
         return img.jpegData(compressionQuality: 0.85).map { ($0, "image/jpeg") }
-    }
-}
-
-// MARK: - The list of the files (over the box of the chat): a search, and a tap to add or remove
-
-struct ChatFilePicker: View {
-    @ObservedObject var store: ChatStore
-    @ObservedObject var ws: Workspace
-    @State private var query = ""
-    @FocusState private var focused: Bool
-
-    private var all: [String] {
-        let list = (ws.names + ws.documents).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        return q.isEmpty ? list : list.filter { $0.lowercased().contains(q) }
-    }
-
-    var body: some View {
-        let list = all
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Codicon(.search, size: 13, color: VS.descFg)
-                TextField("", text: $query, prompt: Text("Search files to add").foregroundStyle(VS.descFg))
-                    .font(.system(size: 12)).foregroundStyle(VS.fg)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .focused($focused)
-                    .onSubmit { if let f = list.first { toggle(f) } }
-                    .agentField("chat.attachSearch", "Search the files to add to the question", text: $query,
-                                submit: { if let f = all.first { toggle(f) } }, focus: { focused = true })
-                ActionButton(icon: .close, help: "Close the list of the files", size: 20, iconSize: 13,
-                             agentID: "chat.attachClose") { store.pickingFiles = false }
-            }
-            if list.isEmpty {
-                Text("No matching files").font(.system(size: 12)).foregroundStyle(VS.descFg).padding(.vertical, 4)
-            } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(list, id: \.self) { p in row(p) }
-                    }
-                }
-                .frame(height: min(CGFloat(list.count) * 24, 216))
-            }
-            VS.border.frame(height: 1)
-        }
-    }
-
-    private func row(_ p: String) -> some View {
-        let on = store.files.contains(p)
-        let folder = Workspace.parent(p)
-        return HStack(spacing: 6) {
-            Group { if on { Codicon(.check, size: 13, color: VS.accent) } else { Color.clear } }.frame(width: 14, height: 14)
-            FileIcon(path: p, size: 13)
-            Text(Workspace.displayName(p)).font(.system(size: 12)).foregroundStyle(VS.fg).lineLimit(1)
-            Text(folder).font(.system(size: 11)).foregroundStyle(VS.descFg).lineLimit(1).truncationMode(.head)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 4)
-        .frame(height: 24)
-        .contentShape(Rectangle())
-        .listRow(selected: on)
-        .onTapGesture { toggle(p) }
-        .agentControl("chat.attachFile:" + p, (on ? "Remove from the question: " : "Add to the question: ") + p, role: "item",
-                      selected: on) { toggle(p) }
-    }
-
-    private func toggle(_ p: String) {
-        if store.files.contains(p) { store.removeFile(p) } else { store.addFile(p) }
     }
 }
 

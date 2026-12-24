@@ -162,8 +162,9 @@ final class BridgeClient: ObservableObject {
     (activity.explorer, editor.run, panel.tab:terminal, explorer.file:main.py, debug.stepOver…); tap_element taps one
     (the user sees an orange pointer); type_text and press_key type in fields (terminal.input, search.query…);
     scroll; app_screenshot with marks true numbers the controls; tap_point taps a pixel of the last screenshot.
-    In the chats inside the app chat.attach (+) opens the list of the files: chat.attachSearch, chat.attachFile:<path>
-    (tap again: removed), chat.removeFile:<path>; also "Add File to Chat" in the menu of a file.
+    In the chats inside the app chat.attach (+) opens the attachments: chat.attachItem:files / filesApp (only the user can choose
+    there) / screenshot / chats / issue / pull / problems / terminal, chat.attachBack, chat.attachSearch (also every file of the folder),
+    chat.attachFile:<path> (tap again: removed), chat.removeFile:<path>, chat.removeAttachment:<name>; also "Add File to Chat" in the menu of a file.
     Menus: tap menu:menubar.File (or menu:editor.more.0, menu:explorer.more…) then menuitem:<title>; long_press opens the
     right-click / long-press menu of a file, a tab, the code (editor.code:<file>), a commit, a variable or the gear. title.customizeLayout opens Customize Layout (customizeLayout.menuBar, .activityBar, .primarySideBar, .secondarySideBar, .panel, .statusBar, .zenMode toggles). title.commandCenter opens Quick Open: type in palette.input
     (">" for commands), then tap palette.item:<title>. Settings (activity.settings): settings.<name> switches,

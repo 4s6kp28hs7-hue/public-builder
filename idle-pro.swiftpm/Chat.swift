@@ -70,10 +70,16 @@ final class ChatStore: ObservableObject {
     @Published var includeFile: Bool {
         didSet { UserDefaults.standard.set(includeFile, forKey: "chat.includeFile") }
     }
-    @Published var attachment: ChatAttachment?       // something added to the next question (a browser page…)
+    @Published var extras: [ChatExtra] = []          // what isn't a file of the folder (ChatAttach.swift), for the next question
+    @Published var attachBusy = false
+    @Published var attachNote: String?               // a problem of what was chosen
+    @Published var choosingInFiles = false           // the Files app is open
 
     @Published var files: [String] = []              // other files of the folder for the next question (+, any type)
-    @Published var pickingFiles = false              // the list of the files, over the box
+    @Published var pickingFiles = false {            // the list of "+", over the box
+        didSet { if !pickingFiles, oldValue { attachNote = nil } }
+    }
+    weak var git: GitStore?                          // the repository of the folder (issues and pull requests)
 
     func addFile(_ path: String) {
         guard ws?.isListed(path) ?? false, !files.contains(path) else { return }
@@ -164,8 +170,7 @@ final class ChatStore: ObservableObject {
     }
 
     func attach(_ label: String, _ text: String) {
-        attachment = ChatAttachment(label: label, text: text)
-        screen = .chat
+        add(ChatExtra(label: label, icon: .globe, content: .text(text)))
     }
 
     // the files that go with the question (the open one too when it isn't text: a PDF, a picture); the list is emptied
@@ -180,8 +185,26 @@ final class ChatStore: ObservableObject {
         return out
     }
 
-    private static func names(_ ctx: String?, _ files: [String]) -> String? {
-        let all = (ctx.map { [$0] } ?? []) + files.map { Workspace.displayName($0) }
+    // the texts and the files added with + that aren't in the folder; the list is emptied
+    private func takeExtras(_ most: Int) -> (texts: [(String, String)], files: [ChatFiles.Source], names: [String]) {
+        var texts: [(String, String)] = []
+        var files: [ChatFiles.Source] = []
+        for e in extras {
+            switch e.content {
+            case .text(let t): texts.append((e.label, String(t.prefix(most))))
+            case .file(let u):
+                // a screenshot has a name without its type
+                let path = Workspace.ext(e.label) == Workspace.ext(u.lastPathComponent) ? e.label : u.lastPathComponent
+                files.append(ChatFiles.Source(path: path, url: u, text: nil, outside: true))
+            }
+        }
+        let names = ChatExtra.chips(extras).map(\.name)
+        extras = []
+        return (texts, files, names)
+    }
+
+    private static func names(_ ctx: String?, _ extras: [String], _ files: [String]) -> String? {
+        let all = (ctx.map { [$0] } ?? []) + extras + files.map { Workspace.displayName($0) }
         return all.isEmpty ? nil : all.joined(separator: " + ")
     }
 
@@ -192,7 +215,7 @@ final class ChatStore: ObservableObject {
     }
 
     // the question with what the user is looking at, the names of what was added, and the files to read
-    func question(_ text: String) -> (String, String?, [String]) {
+    func question(_ text: String) -> (String, String?, [ChatFiles.Source]) {
         var userText = text
         var ctx: String?
         let more = takeFiles()
@@ -205,19 +228,16 @@ final class ChatStore: ObservableObject {
             userText += extra
             ctx = Workspace.displayName(n)
         }
-        if let a = attachment {
-            userText += "\n\n<attachment name=\"\(a.label)\">\n\(a.text.prefix(60_000))\n</attachment>"
-            ctx = (ctx.map { $0 + " + " } ?? "") + a.label
-            attachment = nil
-        }
+        let added = takeExtras(60_000)
+        for (label, t) in added.texts { userText += "\n\n<attachment name=\"\(label)\">\n\(t)\n</attachment>" }
         if let py = py, let err = py.errorMessage, let f = py.errorFile {
             userText += "\n\n<last_error file=\"\(f)\" line=\"\(py.errorLine ?? 0)\">\(err)</last_error>"
         }
-        return (userText, ChatStore.names(ctx, more), more)
+        return (userText, ChatStore.names(ctx, added.names, more), sources(more) + added.files)
     }
 
     // the same for the local AI, in a few words: its memory is short, it opens the file with a tool
-    func localQuestion(_ text: String) -> (String, String?, [String]) {
+    func localQuestion(_ text: String) -> (String, String?, [ChatFiles.Source]) {
         var parts: [String] = []
         var ctx: String?
         let more = takeFiles()
@@ -226,16 +246,13 @@ final class ChatStore: ObservableObject {
             if let sel = selectedText(), !sel.isEmpty { parts.append("Selected text:\n" + String(sel.prefix(1500))) }
             ctx = Workspace.displayName(n)
         }
-        if let a = attachment {
-            parts.append("\(a.label):\n" + String(a.text.prefix(3000)))
-            ctx = (ctx.map { $0 + " + " } ?? "") + a.label
-            attachment = nil
-        }
+        let added = takeExtras(max(800, 3000 / max(1, extras.count)))
+        for (label, t) in added.texts { parts.append("\(label):\n" + t) }
         if let py = py, let e = py.errorMessage {
             parts.append("Last error: \(py.errorFile ?? "?"), line \(py.errorLine ?? 0): " + e)
         }
         return ((parts.isEmpty ? "" : "[Idle Pro: " + parts.joined(separator: ". ") + "]\n\n") + text,
-                ChatStore.names(ctx, more), more)
+                ChatStore.names(ctx, added.names, more), sources(more) + added.files)
     }
 
     private func selectedText() -> String? {
@@ -870,13 +887,20 @@ struct ChatView: View {
 
     private var inputBox: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if store.pickingFiles { ChatFilePicker(store: store, ws: ws) }
+            if store.pickingFiles { ChatAttachPicker(store: store, ws: ws) }
             ChipFlow {
                 if let n = ws.activeName { currentFileChip(n) }
-                if let a = store.attachment { attachmentChip(a) }
+                ForEach(ChatExtra.chips(store.extras)) { c in extraChip(c) }
                 ForEach(shownFiles, id: \.self) { p in fileChip(p) }
-                ActionButton(icon: .add, help: "Add files to your question", size: 20, iconSize: 14,
+                ActionButton(icon: .add, help: "Add context: files, screenshots, chats, issues…", size: 20, iconSize: 14,
                              active: store.pickingFiles, agentID: "chat.attach") { store.pickingFiles.toggle() }
+            }
+            // a problem of something added after the list was closed
+            if !store.pickingFiles, store.attachBusy {
+                Text("Reading the files…").font(.system(size: 11)).foregroundStyle(VS.descFg)
+            }
+            if !store.pickingFiles, let n = store.attachNote {
+                Text(n).font(.system(size: 11)).foregroundStyle(VS.descFg)
             }
             QuickPromptList(text: chat.draft) { p in
                 chat.draft = ""
@@ -918,6 +942,13 @@ struct ChatView: View {
         .background(VS.input, in: RoundedRectangle(cornerRadius: 6))
         .overlay(RoundedRectangle(cornerRadius: 6).stroke(inputFocused ? VS.accent : VS.inputBorder, lineWidth: 1))
         .padding(10)
+        .sheet(isPresented: $store.choosingInFiles) {
+            AnyFilePicker { urls in
+                store.choosingInFiles = false
+                store.pickingFiles = false
+                store.addChosen(urls)
+            }
+        }
     }
 
     // the files added with + (the open file has its own chip)
@@ -966,16 +997,24 @@ struct ChatView: View {
         .help(note)
     }
 
-    private func attachmentChip(_ a: ChatAttachment) -> some View {
-        HStack(spacing: 4) {
-            Codicon(.globe, size: 12, color: VS.descFg)
-            Text(a.label).font(.system(size: 11)).foregroundStyle(VS.fg)
-            Button { store.attachment = nil } label: { Codicon(.close, size: 11, color: VS.descFg) }.buttonStyle(.plain)
-                .agentControl("chat.removeAttachment", "Remove the attachment “\(a.label)”") { store.attachment = nil }
+    private func extraChip(_ c: ChatExtra.Chip) -> some View {
+        let unseen = c.paths.filter { !ChatFiles.canSee($0, chat.agent) }.count
+        let note = unseen == 0 ? "" : (c.paths.count == 1 ? "by name" : "\(unseen) by name")
+        let help = c.name + (unseen == 0 ? "" : " — \(chat.agent.name) can't read \(c.paths.count == 1 ? "this type" : "some types") in a message, it gets only the name")
+        return HStack(spacing: 4) {
+            if let f = c.file { FileIcon(path: f, size: 12) } else { Codicon(c.icon, size: 12, color: VS.descFg) }
+            Text(c.name).font(.system(size: 11)).foregroundStyle(VS.fg).lineLimit(1)
+            if !note.isEmpty { Text(note).font(.system(size: 10)).foregroundStyle(VS.descFg) }
+            Button { removeExtra(c) } label: { Codicon(.close, size: 11, color: VS.descFg).contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .agentControl("chat.removeAttachment:" + c.name, "Remove " + help) { removeExtra(c) }
         }
         .padding(.horizontal, 6).frame(height: 20)
         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
+        .help(help)
     }
+
+    private func removeExtra(_ c: ChatExtra.Chip) { store.extras.removeAll { c.ids.contains($0.id) } }
 
     // the model of this chat; the other AIs start a new chat
     private var modelMenu: some View {
@@ -1090,9 +1129,4 @@ final class ObserverBox {
         if let t = token { NotificationCenter.default.removeObserver(t) }
         token = nil
     }
-}
-
-struct ChatAttachment {
-    let label: String
-    let text: String
 }

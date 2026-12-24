@@ -361,7 +361,7 @@ final class ChatConversation: ObservableObject, Identifiable {
         ClaudeActivity.shared.resume()
         ClaudeActivity.shared.setAgent(agent)
         watchStop()
-        let (question, context, paths) = agent == .localAI ? host.localQuestion(text) : host.question(text)
+        let (question, context, sources) = agent == .localAI ? host.localQuestion(text) : host.question(text)
         if messages.isEmpty, title == "New Chat" {
             let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? text
             title = line.count > 48 ? String(line.prefix(48)).trimmingCharacters(in: .whitespaces) + "…" : line
@@ -374,7 +374,6 @@ final class ChatConversation: ObservableObject, Identifiable {
         ChatLibrary.shared.began()
         Perf.phase = "\(agent.name) is answering"
         let mine = agent
-        let sources = host.sources(paths)
         let canRun = host.mode == .agent
         task = Task { [weak self] in
             // the files are read here: iCloud may have to download them
