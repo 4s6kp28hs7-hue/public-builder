@@ -687,7 +687,7 @@ struct PaletteHost: ViewModifier {
                 view.askAI(p.prompt)
             })
         }
-        out.append(PaletteItem(id: "localAI", title: "Local AI: Open Chat (Apple Intelligence)", shortcut: nil) {
+        out.append(PaletteItem(id: "localAI", title: "Local AI: Open Chat", shortcut: nil) {
             view.chat.choose(.localAI)
             view.openChat()
         })

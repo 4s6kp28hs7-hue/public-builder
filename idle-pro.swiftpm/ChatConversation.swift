@@ -59,7 +59,10 @@ final class ChatLibrary: ObservableObject {
 
     // MARK: The providers
 
-    func isReady(_ a: AIAgent) -> Bool { a == .localAI ? local == .available : keyed.contains(a) }
+    func isReady(_ a: AIAgent) -> Bool { a == .localAI ? local == .available || !localModels.isEmpty : keyed.contains(a) }
+
+    // the models of Hugging Face that are on this iPad (LocalModels.swift)
+    @Published private(set) var localModels: [LocalModel] = LocalModel.all.filter(\.isHere)
 
     var anyReady: AIAgent? {
         if let a = AIHub.shared.apiAgent, isReady(a) { return a }
@@ -72,19 +75,18 @@ final class ChatLibrary: ObservableObject {
     func refreshLocal() {
         let now = LocalAIAvailability.current
         if now != local { local = now }
+        let here = LocalModel.all.filter(\.isHere)
+        if here != localModels {
+            localModels = here
+            // the empty chats and the ones whose model is gone take one that is here
+            let list = models(.localAI)
+            for c in chats where c.agent == .localAI && !list.contains(where: { $0.id == c.model }) { c.model = defaultModel(.localAI) }
+        }
     }
 
     // a few words about an AI in the lists
     func state(_ a: AIAgent) -> String {
-        if a == .localAI {
-            switch local {
-            case .available: return "On this iPad, offline"
-            case .notSupported: return "Not supported on this iPad"
-            case .turnedOff: return "Apple Intelligence is off"
-            case .downloading: return "The model is downloading"
-            case .unknown: return "Not available now"
-            }
-        }
+        if a == .localAI { return isReady(a) ? modelName(defaultModel(a), a) : "Choose a model" }
         return isReady(a) ? modelName(defaultModel(a), a) : "Set up"
     }
 
@@ -100,7 +102,11 @@ final class ChatLibrary: ObservableObject {
 
     // MARK: The models
 
-    func models(_ a: AIAgent) -> [ChatModel] { lists[a] ?? ChatModel.saved(a) }
+    func models(_ a: AIAgent) -> [ChatModel] {
+        guard a == .localAI else { return lists[a] ?? ChatModel.saved(a) }
+        return (local == .available ? ChatModel.defaults(a) : [])
+            + localModels.map { ChatModel(id: $0.id, name: $0.name, detail: "On this iPad: offline and private") }
+    }
 
     func modelName(_ id: String, _ a: AIAgent) -> String { models(a).first { $0.id == id }?.name ?? id }
 
@@ -361,7 +367,9 @@ final class ChatConversation: ObservableObject, Identifiable {
         ClaudeActivity.shared.resume()
         ClaudeActivity.shared.setAgent(agent)
         watchStop()
-        let (question, context, sources) = agent == .localAI ? host.localQuestion(text) : host.question(text)
+        // Apple's model opens the files with its tools; the ones of Hugging Face get the text, as much as they can remember
+        let small = localModel
+        let (question, context, sources) = agent == .localAI && small == nil ? host.localQuestion(text) : host.question(text, most: small == nil ? 60_000 : 6000)
         if messages.isEmpty, title == "New Chat" {
             let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? text
             title = line.count > 48 ? String(line.prefix(48)).trimmingCharacters(in: .whitespaces) + "…" : line
@@ -374,13 +382,15 @@ final class ChatConversation: ObservableObject, Identifiable {
         ChatLibrary.shared.began()
         Perf.phase = "\(agent.name) is answering"
         let mine = agent
-        let canRun = host.mode == .agent
+        let canRun = host.mode == .agent && small == nil
         task = Task { [weak self] in
             // the files are read here: iCloud may have to download them
             let files = await ChatFiles.load(sources, for: mine, canRun: canRun)
             if Task.isCancelled { return }
             let asked = question + files.text
-            if mine == .localAI {
+            if let m = small {
+                await self?.smallAnswer(m, asked)
+            } else if mine == .localAI {
                 await self?.localLoop(asked, host)
             } else {
                 await self?.loop(key: key, question: asked, files: files.parts, host)
@@ -443,6 +453,28 @@ final class ChatConversation: ObservableObject, Identifiable {
         }
         // the limit of steps: the AI stops, and the user can say to go on
         appendText("\n\n_Stopped after \(ChatConversation.maxSteps) steps: write “continue” to go on._")
+    }
+
+    // MARK: The local models of Hugging Face (they only answer, for now)
+
+    var localModel: LocalModel? { agent == .localAI ? LocalModel.find(model) : nil }
+
+    private func smallAnswer(_ m: LocalModel, _ question: String) async {
+        messages.append(ChatMessage(role: .assistant, agent: .localAI))
+        // what was said before, from the end, as much as fits in its memory
+        var turns = [LocalModel.Turn(user: true, text: question)]
+        var room = max(0, 7000 - question.count)
+        for x in messages.dropLast(2).reversed() {
+            let t = x.blocks.compactMap(\.text).joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !t.isEmpty else { continue }
+            guard t.count <= room else { break }
+            room -= t.count
+            turns.insert(LocalModel.Turn(user: x.role == .user, text: t), at: 0)
+        }
+        // it has to start with a question
+        while let f = turns.first, !f.user { turns.removeFirst() }
+        let e = await LocalModels.shared.reply(m, turns) { [weak self] s in self?.appendText(s) }
+        if let e = e, !Task.isCancelled { setError(e) }
     }
 
     // MARK: The local AI (Foundation Models runs the tools by itself, during the answer)

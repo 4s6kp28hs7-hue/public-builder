@@ -4,30 +4,69 @@ import UIKit
 import llama
 #endif
 
-// MARK: - Local models from Hugging Face (24 Dec, phase 4: PROTOTYPE)
-// Open models that run on the iPad with llama.cpp and Metal: a short list chosen by us, downloaded when the user asks.
-// This page only measures: does the model open, how fast it writes, how much memory it takes next to Python and the rest.
-// The chat, the tools, the suggestions while typing and the images come after the numbers are known.
+// MARK: - Local models from Hugging Face (24 Dec, phase 4)
+// Open models that run on the iPad with llama.cpp and Metal: a list chosen by us, in families, with what each one is
+// good at and the memory it wants (the idea of the list comes from Locally AI). The downloaded ones answer in the chats
+// (Local AI). They only answer for now: the tools, the suggestions while typing and the images come later.
 
-struct LocalModel: Identifiable, Equatable {
+struct LocalModel: Identifiable, Equatable, Sendable {
+    // what a model can do by itself (in Idle Pro they get only text for now)
+    enum Badge: String, CaseIterable, Sendable {
+        case new = "New", fast = "Fast", code = "Code", tools = "Tools", thinking = "Thinking", vision = "Vision", languages = "Multilingual"
+
+        var color: UInt32 {
+            switch self {
+            case .new: return 0x3794FF
+            case .fast: return 0x89D185
+            case .code: return 0xE5C07B
+            case .tools: return 0x4EC9B0
+            case .thinking: return 0xC586C0
+            case .vision: return 0xE07A5F
+            case .languages: return 0x9CDCFE
+            }
+        }
+    }
+
+    // how the model wants the conversation written
+    enum Format: Sendable { case chatML, chatMLNoThink, gemma, mistral }
+
+    // the memory of this iPad is enough, only just enough, or too little
+    enum Fit: Sendable { case good, tight, no }
+
     let id: String
     let name: String
     let about: String
     let repo: String
     let file: String
     let size: Int64                      // about, for the free space and the progress
+    let least: Int                       // GB of memory of the iPad: under this it can't be downloaded
+    let good: Int                        // GB of memory it is recommended for
+    let badges: [Badge]
+    let format: Format
+    var heat: Float = 0.7
 
     var url: URL { URL(string: "https://huggingface.co/\(repo)/resolve/main/\(file)")! }
-    var page: String { "huggingface.co/" + repo }
 
-    static let all: [LocalModel] = [
-        LocalModel(id: "qwen3.5-0.8b", name: "Qwen3.5 0.8B", about: "The lightest. Many languages, simple questions.",
-                   repo: "unsloth/Qwen3.5-0.8B-GGUF", file: "Qwen3.5-0.8B-Q4_K_M.gguf", size: 533_000_000),
-        LocalModel(id: "qwen3.5-2b", name: "Qwen3.5 2B", about: "Better answers, many languages.",
-                   repo: "unsloth/Qwen3.5-2B-GGUF", file: "Qwen3.5-2B-Q4_K_M.gguf", size: 1_280_000_000),
-        LocalModel(id: "minicpm5-2b", name: "MiniCPM5 2B", about: "The strongest in code. Made for English and Chinese.",
-                   repo: "openbmb/MiniCPM5-2B-GGUF", file: "MiniCPM5-2B-Q4_K_M.gguf", size: 1_560_000_000),
-    ]
+    // GB of memory of this iPad (iPadOS reports a little less than what is written on the box)
+    static let deviceMemory = Int((Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824).rounded(.up))
+
+    var fit: Fit { LocalModel.deviceMemory >= good ? .good : (LocalModel.deviceMemory >= least ? .tight : .no) }
+
+    var advice: String {
+        switch fit {
+        case .good: return "Recommended for iPads with \(good) GB of memory or more, like this one."
+        case .tight: return "Recommended for iPads with \(good) GB of memory or more. This one has \(LocalModel.deviceMemory) GB: it can be slow, or close."
+        case .no: return "Needs an iPad with at least \(least) GB of memory."
+        }
+    }
+
+    static var best: LocalModel {
+        let id = deviceMemory >= 16 ? "qwen3.5-9b" : (deviceMemory >= 8 ? "qwen3.5-4b" : (deviceMemory >= 4 ? "qwen3.5-2b" : "qwen3.5-0.8b"))
+        return find(id) ?? all[0]
+    }
+
+    static func find(_ id: String) -> LocalModel? { all.first { $0.id == id } }
+    static let all: [LocalModel] = LocalFamily.all.flatMap(\.models)
 
     static let folder: URL = {
         var u = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -43,6 +82,109 @@ struct LocalModel: Identifiable, Equatable {
     var local: URL { LocalModel.folder.appendingPathComponent(file) }
     var resume: URL { LocalModel.folder.appendingPathComponent(file + ".resume") }
     var isHere: Bool { FileManager.default.fileExists(atPath: local.path) }
+
+    // MARK: The conversation as the model reads it
+
+    struct Turn: Sendable {
+        let user: Bool
+        let text: String
+    }
+
+    func prompt(_ system: String, _ turns: [Turn]) -> String {
+        // a file that contains the marks of the conversation must not end it
+        func clean(_ t: String) -> String {
+            t.replacingOccurrences(of: "<|", with: "<\u{200B}|").replacingOccurrences(of: "<turn|>", with: "<turn\u{200B}|>")
+        }
+        var s = ""
+        switch format {
+        case .chatML, .chatMLNoThink:
+            s = "<|im_start|>system\n" + system + "<|im_end|>\n"
+            for t in turns { s += "<|im_start|>" + (t.user ? "user" : "assistant") + "\n" + clean(t.text) + "<|im_end|>\n" }
+            s += "<|im_start|>assistant\n"
+            // an empty thought: it answers at once
+            if format == .chatMLNoThink { s += "<think>\n\n</think>\n\n" }
+        case .gemma:
+            s = "<|turn>system\n" + system + "<turn|>\n"
+            for t in turns { s += "<|turn>" + (t.user ? "user" : "model") + "\n" + clean(t.text) + "<turn|>\n" }
+            s += "<|turn>model\n<|channel>thought\n<channel|>"
+        case .mistral:
+            s = "[SYSTEM_PROMPT]" + system + "[/SYSTEM_PROMPT]"
+            for t in turns { s += t.user ? "[INST]" + clean(t.text) + "[/INST]" : clean(t.text) + "</s>" }
+        }
+        return s
+    }
+}
+
+struct LocalFamily: Identifiable, Sendable {
+    let id: String
+    let name: String
+    let maker: String
+    let about: String
+    let color: UInt32
+    let models: [LocalModel]
+
+    // what at least one of its models can do
+    var badges: [LocalModel.Badge] { LocalModel.Badge.allCases.filter { b in models.contains { $0.badges.contains(b) } } }
+
+    // one by one: a single long list is too slow for the compiler
+    static let all: [LocalFamily] = [qwen, minicpm, gemma, ministral, lfm, coder]
+
+    private static let qwen = LocalFamily(id: "qwen3.5", name: "Qwen3.5", maker: "Alibaba", about: "All-round models that know many languages, Italian too. The first to try.",
+                color: 0x7C3AED, models: [
+        LocalModel(id: "qwen3.5-0.8b", name: "Qwen3.5 0.8B", about: "The lightest one: quick answers to simple questions. It is often wrong about code.",
+                   repo: "unsloth/Qwen3.5-0.8B-GGUF", file: "Qwen3.5-0.8B-Q4_K_M.gguf", size: 533_000_000, least: 3, good: 4,
+                   badges: [.fast, .tools, .thinking, .vision, .languages], format: .chatMLNoThink),
+        LocalModel(id: "qwen3.5-2b", name: "Qwen3.5 2B", about: "Clearer answers while still small: explanations, errors, short functions.",
+                   repo: "unsloth/Qwen3.5-2B-GGUF", file: "Qwen3.5-2B-Q4_K_M.gguf", size: 1_280_000_000, least: 4, good: 6,
+                   badges: [.tools, .thinking, .vision, .languages], format: .chatMLNoThink),
+        LocalModel(id: "qwen3.5-4b", name: "Qwen3.5 4B", about: "A good balance for iPads with an M chip: code, explanations, longer texts.",
+                   repo: "unsloth/Qwen3.5-4B-GGUF", file: "Qwen3.5-4B-Q4_K_M.gguf", size: 2_740_000_000, least: 6, good: 8,
+                   badges: [.tools, .thinking, .vision, .languages], format: .chatMLNoThink),
+        LocalModel(id: "qwen3.5-9b", name: "Qwen3.5 9B", about: "The most capable of this list, for the iPads with the most memory.",
+                   repo: "unsloth/Qwen3.5-9B-GGUF", file: "Qwen3.5-9B-Q4_K_M.gguf", size: 5_680_000_000, least: 12, good: 16,
+                   badges: [.code, .tools, .thinking, .vision, .languages], format: .chatMLNoThink),
+    ])
+
+    private static let minicpm = LocalFamily(id: "minicpm5", name: "MiniCPM5", maker: "OpenBMB", about: "Small models made for coding and for using tools. Best in English.",
+                color: 0x2F80ED, models: [
+        LocalModel(id: "minicpm5-1b", name: "MiniCPM5 1B", about: "Light, for short pieces of code in English.",
+                   repo: "openbmb/MiniCPM5-1B-GGUF", file: "MiniCPM5-1B-Q4_K_M.gguf", size: 688_000_000, least: 3, good: 4,
+                   badges: [.fast, .code, .tools, .thinking], format: .chatMLNoThink),
+        LocalModel(id: "minicpm5-2b", name: "MiniCPM5 2B", about: "The strongest in code among the small ones. Ask in English.",
+                   repo: "openbmb/MiniCPM5-2B-GGUF", file: "MiniCPM5-2B-Q4_K_M.gguf", size: 1_560_000_000, least: 4, good: 6,
+                   badges: [.new, .code, .tools, .thinking], format: .chatMLNoThink),
+    ])
+
+    private static let gemma = LocalFamily(id: "gemma4", name: "Gemma 4", maker: "Google", about: "Conversation and reasoning, with care for how the answer is written.",
+                color: 0x4A9DFF, models: [
+        LocalModel(id: "gemma4-e2b", name: "Gemma 4 E2B", about: "Clear explanations and good writing.",
+                   repo: "unsloth/gemma-4-E2B-it-GGUF", file: "gemma-4-E2B-it-Q4_K_M.gguf", size: 3_110_000_000, least: 6, good: 8,
+                   badges: [.thinking, .vision, .languages], format: .gemma, heat: 1.0),
+        LocalModel(id: "gemma4-e4b", name: "Gemma 4 E4B", about: "The bigger one: deeper answers, slower.",
+                   repo: "unsloth/gemma-4-E4B-it-GGUF", file: "gemma-4-E4B-it-Q4_K_M.gguf", size: 4_980_000_000, least: 8, good: 12,
+                   badges: [.thinking, .vision, .languages], format: .gemma, heat: 1.0),
+    ])
+
+    private static let ministral = LocalFamily(id: "ministral3", name: "Ministral 3", maker: "Mistral AI", about: "A European model, at ease with European languages.",
+                color: 0xF28C28, models: [
+        LocalModel(id: "ministral3-3b", name: "Ministral 3 3B", about: "Direct answers, good in Italian, French, Spanish and German.",
+                   repo: "unsloth/Ministral-3-3B-Instruct-2512-GGUF", file: "Ministral-3-3B-Instruct-2512-Q4_K_M.gguf", size: 2_150_000_000,
+                   least: 6, good: 8, badges: [.tools, .vision, .languages], format: .mistral, heat: 0.2),
+    ])
+
+    private static let lfm = LocalFamily(id: "lfm2.5", name: "LFM2.5", maker: "Liquid AI", about: "Made for phones and tablets: very quick, little memory.",
+                color: 0x6FCF97, models: [
+        LocalModel(id: "lfm2.5-1.2b", name: "LFM2.5 1.2B", about: "Quick everyday questions and summaries. Not made for code.",
+                   repo: "LiquidAI/LFM2.5-1.2B-Instruct-GGUF", file: "LFM2.5-1.2B-Instruct-Q4_K_M.gguf", size: 731_000_000, least: 3, good: 4,
+                   badges: [.fast, .tools, .languages], format: .chatML, heat: 0.3),
+    ])
+
+    private static let coder = LocalFamily(id: "qwen2.5-coder", name: "Qwen2.5 Coder", maker: "Alibaba", about: "An older model that only thinks about code.",
+                color: 0xE5C07B, models: [
+        LocalModel(id: "qwen2.5-coder-1.5b", name: "Qwen2.5 Coder 1.5B", about: "Writes and fixes short functions in many programming languages.",
+                   repo: "Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF", file: "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf", size: 1_120_000_000,
+                   least: 4, good: 4, badges: [.fast, .code], format: .chatML, heat: 0.4),
+    ])
 }
 
 // MARK: The memory of the app
@@ -80,7 +222,7 @@ struct LlamaRun: Sendable {
 }
 
 final class LlamaEngine: @unchecked Sendable {
-    static let context: UInt32 = 2048
+    static let context: UInt32 = 4096
 
     private let queue = DispatchQueue(label: "idle.llama", qos: .userInitiated)
     private let lock = NSLock()
@@ -147,7 +289,7 @@ final class LlamaEngine: @unchecked Sendable {
         _ = llama_batch_ext_set_output_logits(batch, i, last)
     }
 
-    func ask(_ prompt: String, most: Int, text: @escaping @Sendable (String) -> Void, done: @escaping @Sendable (LlamaRun) -> Void) {
+    func ask(_ prompt: String, most: Int, heat: Float, text: @escaping @Sendable (String) -> Void, done: @escaping @Sendable (LlamaRun) -> Void) {
         start()
         queue.async { [self] in
             var run = LlamaRun()
@@ -161,7 +303,7 @@ final class LlamaEngine: @unchecked Sendable {
             var ids = [llama_token](repeating: 0, count: prompt.utf8.count + 16)
             let n = Int(llama_tokenize(vocab, prompt, Int32(prompt.utf8.count), &ids, Int32(ids.count), true, true))
             guard n > 0, n + 16 < Int(LlamaEngine.context) else {
-                run.problem = "The question is too long for this test."
+                run.problem = "The question is too long for a local model: attach less, or start a new chat."
                 done(run)
                 return
             }
@@ -189,7 +331,7 @@ final class LlamaEngine: @unchecked Sendable {
             defer { llama_sampler_free(chain) }
             llama_sampler_chain_add(chain, llama_sampler_init_top_k(20))
             llama_sampler_chain_add(chain, llama_sampler_init_top_p(0.8, 1))
-            llama_sampler_chain_add(chain, llama_sampler_init_temp(0.7))
+            llama_sampler_chain_add(chain, llama_sampler_init_temp(heat))
             llama_sampler_chain_add(chain, llama_sampler_init_dist(UInt32.random(in: 1..<UInt32.max)))
 
             t = CACurrentMediaTime()
@@ -226,7 +368,7 @@ final class LlamaEngine: @unchecked Sendable {
     static let included = false
     func open(_ url: URL, done: @escaping @Sendable (String?) -> Void) { done("llama.cpp isn't in this build.") }
     func close(done: @escaping @Sendable () -> Void) { done() }
-    func ask(_ prompt: String, most: Int, text: @escaping @Sendable (String) -> Void, done: @escaping @Sendable (LlamaRun) -> Void) {
+    func ask(_ prompt: String, most: Int, heat: Float, text: @escaping @Sendable (String) -> Void, done: @escaping @Sendable (LlamaRun) -> Void) {
         done(LlamaRun(problem: "llama.cpp isn't in this build."))
     }
     #endif
@@ -350,6 +492,7 @@ final class LocalModels: ObservableObject {
     @Published private(set) var phase = Phase.closed
     @Published private(set) var answer = ""
     @Published private(set) var results: [String]
+    @Published private(set) var speeds: [String: Double]          // tokens per second, measured here
     @Published var question = LocalModels.examples[0]
 
     static let examples = [
@@ -365,11 +508,17 @@ final class LocalModels: ObservableObject {
     private var least: Int64 = 0
     private var warnings = 0
     private var sampler: Timer?
+    private var idle: Timer?
+    private var lastUse = Date()
+    private var opening: CheckedContinuation<String?, Never>?
+    private var running: CheckedContinuation<LlamaRun, Never>?
+    private var onText: (@MainActor (String) -> Void)?
     private static let markKey = "localModels.using"        // set while a model is in memory: still there at the launch = iPadOS closed the app
 
     private init() {
         let d = UserDefaults.standard
         results = d.stringArray(forKey: "localModels.results") ?? []
+        speeds = d.dictionary(forKey: "localModels.speeds") as? [String: Double] ?? [:]
         if let was = d.string(forKey: LocalModels.markKey) {
             d.removeObject(forKey: LocalModels.markKey)
             note("Idle Pro was closed while it was " + was + " (probably too little memory).")
@@ -392,7 +541,11 @@ final class LocalModels: ObservableObject {
         }
     }
 
-    func refresh() { here = Set(LocalModel.all.filter(\.isHere).map(\.id)) }
+    func refresh() {
+        here = Set(LocalModel.all.filter(\.isHere).map(\.id))
+        // the chats offer the ones that are here
+        DispatchQueue.main.async { ChatLibrary.shared.refreshLocal() }
+    }
 
     private func mark(_ s: String) { UserDefaults.standard.set(s, forKey: LocalModels.markKey) }
     private func unmark() { UserDefaults.standard.removeObject(forKey: LocalModels.markKey) }
@@ -483,10 +636,22 @@ final class LocalModels: ObservableObject {
             openID = nil
             phase = .closed
             unmark()
-            return
+        } else {
+            openTime = time
+            phase = .ready
+            used()
         }
-        openTime = time
-        phase = .ready
+        opening?.resume(returning: e)
+        opening = nil
+    }
+
+    // a model nobody uses leaves the memory after five minutes
+    private func used() {
+        lastUse = Date()
+        idle?.invalidate()
+        idle = Timer.scheduledTimer(withTimeInterval: 300, repeats: false) { _ in
+            MainActor.assumeIsolated { if LocalModels.shared.phase == .ready { LocalModels.shared.close() } }
+        }
     }
 
     func close(then: (@MainActor @Sendable () -> Void)? = nil) {
@@ -503,31 +668,60 @@ final class LocalModels: ObservableObject {
 
     func stop() { engine.stop() }
 
+    static let system = "You are the assistant of Idle Pro, a code editor for iPad. Answer briefly, in the language of the question. Put code in markdown code blocks."
+
+    // the test of the page
     func ask() {
         let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard phase == .ready, !q.isEmpty, let m = LocalModel.all.first(where: { $0.id == openID }) else { return }
-        problem = nil
+        guard phase == .ready, !q.isEmpty, let m = openID.flatMap(LocalModel.find) else { return }
         answer = ""
+        Task {
+            let r = await run(m, m.prompt(LocalModels.system, [LocalModel.Turn(user: true, text: q)]), most: 400) { [weak self] s in self?.answer += s }
+            problem = r.problem
+        }
+    }
+
+    // a chat: the model opens by itself; what comes back is a problem to show, or nil
+    func reply(_ m: LocalModel, _ turns: [LocalModel.Turn], text: @escaping @MainActor (String) -> Void) async -> String? {
+        guard m.isHere else { return "\(m.name) isn't on this iPad any more: download it again, or choose another model." }
+        guard phase == .closed || phase == .ready else { return "Another chat is using the local model: wait for its answer." }
+        if openID != m.id {
+            let e: String? = await withCheckedContinuation { c in
+                opening = c
+                open(m)
+            }
+            if let e = e { return e }
+            if Task.isCancelled { return nil }
+        }
+        let r = await withTaskCancellationHandler {
+            await run(m, m.prompt(LocalModels.system + " You can't open or change files, nor run code: show the code to write.", turns), most: 900, text: text)
+        } onCancel: { [engine] in
+            engine.stop()
+        }
+        return r.problem
+    }
+
+    private func run(_ m: LocalModel, _ prompt: String, most: Int, text: @escaping @MainActor (String) -> Void) async -> LlamaRun {
+        guard phase == .ready else { return LlamaRun(problem: "The model isn't ready.") }
+        problem = nil
         phase = .answering
         mark("answering with \(m.name)")
+        idle?.invalidate()
         warnings = 0
         peak = AppMemory.used
         least = AppMemory.left
+        onText = text
         sampler = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
             MainActor.assumeIsolated { LocalModels.shared.sample() }
         }
-        // both families use this format; the empty "think" asks for the answer at once
-        let prompt = [
-            "<|im_start|>system",
-            "You are the assistant of Idle Pro, a code editor for iPad. Answer briefly, in the language of the question.<|im_end|>",
-            "<|im_start|>user", q + "<|im_end|>",
-            "<|im_start|>assistant", "<think>", "", "</think>", "", ""
-        ].joined(separator: "\n")
-        engine.ask(prompt, most: 400, text: { s in
-            Task { @MainActor in LocalModels.shared.answer += s }
-        }, done: { r in
-            Task { @MainActor in LocalModels.shared.answered(m, r) }
-        })
+        return await withCheckedContinuation { c in
+            running = c
+            engine.ask(prompt, most: most, heat: m.heat, text: { s in
+                Task { @MainActor in LocalModels.shared.onText?(s) }
+            }, done: { r in
+                Task { @MainActor in LocalModels.shared.answered(m, r) }
+            })
+        }
     }
 
     private func sample() {
@@ -540,7 +734,8 @@ final class LocalModels: ObservableObject {
         sampler?.invalidate()
         sampler = nil
         phase = .ready
-        problem = r.problem
+        onText = nil
+        used()
         let speed = r.writeTime > 0 ? Double(r.tokens) / r.writeTime : 0
         var parts: [String] = []
         parts.append(m.name + ": opened in " + String(format: "%.1f s", openTime))
@@ -550,53 +745,153 @@ final class LocalModels: ObservableObject {
         if warnings > 0 { parts.append("\(warnings) memory warnings") }
         if r.stopped { parts.append("stopped") }
         note(parts.joined(separator: " · "))
+        if r.tokens >= 20 {
+            speeds[m.id] = speed
+            UserDefaults.standard.set(speeds, forKey: "localModels.speeds")
+        }
+        running?.resume(returning: r)
+        running = nil
     }
 
+    // iPadOS warns every app when the iPad is short of memory, also right after a model of 1 GB is opened. The model is
+    // read from its file, so iPadOS can take that memory back by itself: it is closed only if nobody is using it, or if
+    // the app is really near its own limit
     private func memoryWarning() {
         warnings += 1
-        // nobody is using it: its memory goes to the rest of the app
-        if phase == .ready {
-            problem = "iPadOS asked for memory: the model was closed."
+        let left = AppMemory.left
+        if phase == .answering, left < 200_000_000 {
+            stop()
+            problem = "The answer was stopped: there was almost no memory left."
+        } else if phase == .ready, left < 300_000_000 || Date().timeIntervalSince(lastUse) > 60 {
+            problem = "iPadOS asked for memory: the model was closed. It opens again when you use it."
             close()
         }
     }
 }
 
-// MARK: Settings › AI › Local models
+// MARK: The list: in Settings › AI, and on the page of Local AI in the panel of the chats
+
+struct ModelBadge: View {
+    let text: String
+    let color: UInt32
+    var strong = false
+
+    var body: some View {
+        Text(text).font(.system(size: 10, weight: .semibold)).lineLimit(1).fixedSize()
+            .foregroundStyle(strong ? Color.white : Color(hex: color))
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(Color(hex: color).opacity(strong ? 0.9 : 0.16), in: Capsule())
+    }
+}
 
 struct LocalModelsSection: View {
     @ObservedObject private var models = LocalModels.shared
+    @State private var unfolded: Set<String> = []
     @FocusState private var focused: Bool
 
+    private var mine: [LocalModel] { LocalModel.all.filter { models.here.contains($0.id) } }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             Text(LlamaEngine.included
-                 ? "Prototype: open models that run on this iPad, offline. This page measures how fast they are and how much memory they take."
+                 ? "AI models that run on this iPad: they work offline, and nothing you write leaves the device. This iPad has \(LocalModel.deviceMemory) GB of memory."
                  : "The engine of the local models isn't in this build.")
                 .font(.system(size: 12)).foregroundStyle(VS.descFg).fixedSize(horizontal: false, vertical: true)
-            ForEach(LocalModel.all) { m in row(m) }
             if let p = models.problem {
                 Text(p).font(.system(size: 12)).foregroundStyle(Color(hex: 0xF48771)).fixedSize(horizontal: false, vertical: true)
                     .agentControl("localModels.problem", p, role: "text", action: nil)
             }
+            if !mine.isEmpty {
+                heading("ON THIS IPAD")
+                ForEach(mine) { m in card(m) }
+            }
+            if !models.here.contains(LocalModel.best.id) {
+                heading("RECOMMENDED")
+                card(LocalModel.best)
+            }
+            heading("ALL THE MODELS")
+            VStack(spacing: 8) { ForEach(LocalFamily.all) { f in family(f) } }
+            Text("The labels say what a model is made for. In Idle Pro the local models answer questions for now: they don't change files or look at pictures yet. Models from Hugging Face, each with its own license.")
+                .font(.system(size: 11)).foregroundStyle(VS.descFg).fixedSize(horizontal: false, vertical: true)
             if models.phase == .ready || models.phase == .answering { test }
             if !models.results.isEmpty { measured }
         }
     }
 
-    private func row(_ m: LocalModel) -> some View {
-        HStack(alignment: .center, spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(m.name).font(.system(size: 13)).foregroundStyle(VS.fg)
-                Text(m.about + " " + AppMemory.text(m.size) + ".").font(.system(size: 11)).foregroundStyle(VS.descFg)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let n = models.progress[m.id] {
-                    ProgressView(value: min(1, Double(n) / Double(m.size))).tint(VS.accent).frame(maxWidth: 220)
+    private func heading(_ t: String) -> some View {
+        Text(t).font(.system(size: 11, weight: .semibold)).foregroundStyle(VS.descFg)
+    }
+
+    // MARK: A family: closed it says what it is, open it shows its models
+
+    private func family(_ f: LocalFamily) -> some View {
+        let open = unfolded.contains(f.id)
+        return VStack(alignment: .leading, spacing: 10) {
+            Button { toggle(f) } label: { familyRow(f, open) }
+                .buttonStyle(.plain)
+                .agentControl("localModels.family:" + f.id, f.name + " by " + f.maker + ": " + f.about, role: "section",
+                              value: open ? "expanded" : "collapsed") { toggle(f) }
+            if open { ForEach(f.models) { m in card(m) } }
+        }
+        .padding(10)
+        .background(Color.white.opacity(0.03), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private func toggle(_ f: LocalFamily) {
+        if unfolded.contains(f.id) { unfolded.remove(f.id) } else { unfolded.insert(f.id) }
+    }
+
+    private func familyRow(_ f: LocalFamily, _ open: Bool) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text(String(f.name.prefix(1))).font(.system(size: 15, weight: .bold)).foregroundStyle(Color.white)
+                .frame(width: 30, height: 30)
+                .background(Color(hex: f.color), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(f.name).font(.system(size: 14, weight: .semibold)).foregroundStyle(VS.fg)
+                    Text(f.maker).font(.system(size: 11)).foregroundStyle(VS.descFg)
+                }
+                Text(f.about).font(.system(size: 12)).foregroundStyle(VS.descFg)
+                    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                ChipFlow {
+                    Text(f.models.count == 1 ? "1 model" : "\(f.models.count) models").font(.system(size: 11)).foregroundStyle(VS.descFg)
+                    ForEach(f.badges, id: \.self) { b in ModelBadge(text: b.rawValue, color: b.color) }
                 }
             }
-            Spacer(minLength: 8)
-            buttons(m)
+            Spacer(minLength: 4)
+            Codicon(open ? .chevronDown : .chevronRight, size: 14, color: VS.descFg)
         }
+        .contentShape(Rectangle())
+    }
+
+    // MARK: A model
+
+    private func card(_ m: LocalModel) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(m.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(VS.fg)
+                Text(AppMemory.text(m.size)).font(.system(size: 11)).foregroundStyle(VS.descFg)
+                Spacer(minLength: 4)
+            }
+            Text(m.about).font(.system(size: 12)).foregroundStyle(VS.fg.opacity(0.85)).fixedSize(horizontal: false, vertical: true)
+            Text(m.advice).font(.system(size: 11)).foregroundStyle(m.fit == .good ? VS.descFg : Color(hex: 0xE2C08D))
+                .fixedSize(horizontal: false, vertical: true)
+            if let v = models.speeds[m.id] {
+                Text("Measured here: \(Int(v.rounded())) tokens per second.").font(.system(size: 11)).foregroundStyle(VS.descFg)
+            }
+            ChipFlow {
+                if m == LocalModel.best { ModelBadge(text: "Best for this iPad", color: 0x6F5DE5, strong: true) }
+                ForEach(m.badges, id: \.self) { b in ModelBadge(text: b.rawValue, color: b.color) }
+            }
+            if let n = models.progress[m.id] {
+                ProgressView(value: min(1, Double(n) / Double(m.size))).tint(VS.accent)
+            }
+            HStack(spacing: 8) { buttons(m) }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(m == LocalModel.best ? VS.accent.opacity(0.6) : VS.border, lineWidth: 1))
     }
 
     @ViewBuilder private func buttons(_ m: LocalModel) -> some View {
@@ -607,7 +902,7 @@ struct LocalModelsSection: View {
         } else if !models.here.contains(m.id) {
             SettingsButton(title: models.canResume(m) ? "Resume" : "Download", id: id + "/download",
                            label: "Download " + m.name + " (" + AppMemory.text(m.size) + ")",
-                           enabled: LlamaEngine.included) { models.download(m) }
+                           enabled: LlamaEngine.included && m.fit != .no) { models.download(m) }
         } else if models.openID == m.id {
             if models.phase == .opening {
                 ProgressView().controlSize(.small)
@@ -615,7 +910,7 @@ struct LocalModelsSection: View {
                 SettingsButton(title: "Close", id: id + "/close", label: "Take " + m.name + " out of the memory", secondary: true) { models.close() }
             }
         } else {
-            SettingsButton(title: "Open", id: id + "/open", label: "Open " + m.name + " in the memory",
+            SettingsButton(title: "Try", id: id + "/open", label: "Open " + m.name + " in the memory, to try it here", secondary: true,
                            enabled: models.phase == .closed || models.phase == .ready) { models.open(m) }
             SettingsButton(title: "Remove", id: id + "/remove", label: "Delete the file of " + m.name, secondary: true,
                            sensitive: true) { models.remove(m) }

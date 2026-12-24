@@ -241,20 +241,20 @@ final class ChatStore: ObservableObject {
     }
 
     // the question with what the user is looking at, the names of what was added, and the files to read
-    func question(_ text: String) -> (String, String?, [ChatFiles.Source]) {
+    func question(_ text: String, most: Int = 60_000) -> (String, String?, [ChatFiles.Source]) {
         var userText = text
         var ctx: String?
         let more = takeFiles()
         if includeFile, let ws = ws, let n = ws.activeName, Workspace.isText(n) {
-            let content = String(ws.content(of: n).prefix(60_000))
+            let content = String(ws.content(of: n).prefix(most))
             var extra = "\n\n<current_file path=\"\(n)\">\n\(content)\n</current_file>"
             if let sel = selectedText(), !sel.isEmpty {
-                extra += "\n<selection>\n\(sel.prefix(8000))\n</selection>"
+                extra += "\n<selection>\n\(sel.prefix(min(8000, most / 3)))\n</selection>"
             }
             userText += extra
             ctx = Workspace.displayName(n)
         }
-        let added = takeExtras(60_000)
+        let added = takeExtras(most == 60_000 ? most : most / max(2, extras.count + 1))
         for (label, t) in added.texts { userText += "\n\n<attachment name=\"\(label)\">\n\(t)\n</attachment>" }
         if let py = py, let err = py.errorMessage, let f = py.errorFile {
             userText += "\n\n<last_error file=\"\(f)\" line=\"\(py.errorLine ?? 0)\">\(err)</last_error>"
@@ -604,14 +604,21 @@ struct ChatSetupView: View {
             } trailing: { EmptyView() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    if agent == .localAI && !ready {
-                        LocalAIUnavailable()
+                    if agent == .localAI {
+                        intro
+                        if ready { VSButton(title: "Start Chatting") { store.newChat(agent) } }
+                        if ready { modelSection }
+                        LocalModelsSection()
+                        // Apple's own model: only when it can be turned on
+                        switch library.local {
+                        case .turnedOff, .downloading: LocalAIUnavailable()
+                        case .available: modeSection
+                        default: EmptyView()
+                        }
                     } else {
                         intro
-                        if agent != .localAI {
-                            keySection
-                            modelSection
-                        }
+                        keySection
+                        modelSection
                         modeSection
                         if ready { VSButton(title: "Start Chatting") { store.newChat(agent) } }
                     }
@@ -628,7 +635,7 @@ struct ChatSetupView: View {
                 Text(agent.name).font(.system(size: 20, weight: .semibold)).foregroundStyle(VS.fg)
             }
             Text(agent == .localAI
-                 ? "Apple's model, on this iPad: it works offline and nothing leaves the device. It can read your files, explain errors, change your code and run it."
+                 ? "An AI on this iPad: it works offline, and nothing leaves the device."
                  : agent.chatIntro)
                 .font(.system(size: 13)).foregroundStyle(VS.descFg).fixedSize(horizontal: false, vertical: true)
         }
@@ -672,7 +679,7 @@ struct ChatSetupView: View {
                 Spacer()
                 if library.loadingModels.contains(agent) {
                     ProgressView().controlSize(.mini)
-                } else if ready {
+                } else if ready && agent != .localAI {
                     ActionButton(icon: .refresh, help: "Refresh the list of models", size: 22, iconSize: 13,
                                  agentID: "chat.refreshModels") { library.refreshModels(agent) }
                 }
@@ -754,9 +761,9 @@ struct ChatView: View {
     // a chat whose AI has no key any more (or a new one with nothing set up)
     private var notReady: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(chat.agent == .localAI ? "The local AI can't be used now." : "\(chat.agent.name) needs an API key to answer.")
+            Text(chat.agent == .localAI ? "Download a model to use the local AI." : "\(chat.agent.name) needs an API key to answer.")
                 .font(.system(size: 12)).foregroundStyle(VS.descFg)
-            VSButton(title: chat.agent == .localAI ? "Why?" : "Set Up \(chat.agent.name)", wide: true) { store.screen = .setup(chat.agent) }
+            VSButton(title: chat.agent == .localAI ? "Choose a Model" : "Set Up \(chat.agent.name)", wide: true) { store.screen = .setup(chat.agent) }
         }
         .padding(12)
     }
@@ -782,12 +789,25 @@ struct ChatView: View {
         }
     }
 
+    private var whatItDoes: String {
+        if chat.localModel != nil {
+            return library.modelName(chat.model, chat.agent) + " answers on this iPad, offline. It doesn't change your files yet."
+        }
+        let n = chat.agent.name
+        return store.mode == .agent ? "Agent mode: \(n) can edit your files and run them." : "Ask mode: \(n) reads your files and answers."
+    }
+
+    private var boxHint: String {
+        let n = chat.agent.name
+        return store.mode == .agent && chat.localModel == nil ? "Ask \(n) to change your code… (/ for quick prompts)" : "Ask \(n)… (/ for quick prompts)"
+    }
+
     // a new chat: which AI, and a few ideas
     private var welcome: some View {
         VStack(alignment: .leading, spacing: 10) {
             AIAgentMark(agent: chat.agent, size: 30)
             Text("Ask \(chat.agent.name)").font(.system(size: 18, weight: .semibold)).foregroundStyle(VS.fg)
-            Text(store.mode == .agent ? "Agent mode: \(chat.agent.name) can edit your files and run them." : "Ask mode: \(chat.agent.name) reads your files and answers.")
+            Text(whatItDoes)
                 .font(.system(size: 12)).foregroundStyle(VS.descFg)
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                 ForEach(ChatLibrary.agents, id: \.self) { a in agentCard(a) }
@@ -937,7 +957,7 @@ struct ChatView: View {
                 chat.draft = ""
                 store.send(p.prompt)
             }
-            TextField("", text: $chat.draft, prompt: Text(store.mode == .agent ? "Ask \(chat.agent.name) to change your code… (/ for quick prompts)" : "Ask \(chat.agent.name)… (/ for quick prompts)")
+            TextField("", text: $chat.draft, prompt: Text(boxHint)
                 .foregroundStyle(Color(hex: 0x989898)), axis: .vertical)
                 .font(.system(size: 13)).foregroundStyle(VS.fg)
                 .lineLimit(1...10)
