@@ -745,7 +745,10 @@ struct ContentView: View {
         .background(webHost)
         .coordinateSpace(.workbench)
         .modifier(ShakeOnTick(tick: extensions.shake))
-        .overlay { settingsOverlay }
+        .overlay {
+            PlotWindow(py: py)          // over the editor, under Settings and the other windows
+            settingsOverlay
+        }
         .overlay { interpreterOverlay }
         .overlay { accountOverlay }
         .overlay { compareOverlay }
@@ -887,7 +890,8 @@ struct ContentView: View {
                     .background { ClaudeEdge(base: Color.clear).ignoresSafeArea(edges: .bottom) }
             }
         }
-        .frame(width: size.width, height: size.height)
+        // .top: if something doesn't fit (keyboard on screen), the title bar and the tabs stay in sight
+        .frame(width: size.width, height: size.height, alignment: .top)
         .onAppear {
             narrow = isNarrow
             if isNarrow { showSidebar = false }
@@ -1677,7 +1681,6 @@ struct ContentView: View {
             gitOverlay
             remoteOverlay
             extensionOverlay
-            PlotWindow(py: py)
             NotificationsLayer(store: notifications)
             focusOverlay
             layoutMenuOverlay
@@ -1979,10 +1982,33 @@ struct ContentView: View {
             if let k = rest.firstIndex(where: { !$0.onlyIfOK }) { runShellChain(Array(rest[k...]), extra: extra) }
             return
         }
+        let runner = extra == nil ? py : extra?.runner
+        let stops = runner?.stops ?? 0
+        let runs = runner?.runsDone ?? 0
         runShellOne(first.cmd, extra: extra) { ok in
-            if !rest.isEmpty { self.runShellChain(rest, extra: extra, lastOK: ok) }
+            guard !rest.isEmpty else { return }
+            // a program (or a language to download) goes on after its command: the next one waits for its end, like in zsh
+            guard ok, !ContentView.quickCommands.contains(ContentView.shellWords(first.cmd).first ?? "") else {
+                self.runShellChain(rest, extra: extra, lastOK: ok)
+                return
+            }
+            Task { @MainActor in
+                let r = extra == nil ? self.py : extra?.runner
+                var quiet = 0
+                while quiet < 3 {
+                    try? await Task.sleep(nanoseconds: 60_000_000)
+                    if r?.terminalBusy == true { quiet = 0 } else { quiet += 1 }
+                }
+                guard let r = r else { self.runShellChain(rest, extra: extra, lastOK: ok); return }
+                if r.stops != stops { return }        // stopped: the rest doesn't start
+                self.runShellChain(rest, extra: extra, lastOK: r.runsDone == runs || r.lastRunOK)
+            }
         }
     }
+
+    // the commands that are over when they return (gcc / g++ say themselves when clang has finished)
+    static let quickCommands: Set<String> = ["clear", "cls", "pwd", "cd", "ls", "echo", "cat", "whoami", "date", "history", "help", "exit",
+                                             "gcc", "g++", "clang", "clang++", "cc", "c++"]
 
     // the words of a command: quotes and \\ keep the spaces inside
     static func shellWords(_ line: String) -> [String] {

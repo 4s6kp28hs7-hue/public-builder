@@ -701,6 +701,10 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
     // Step-by-step visualizer: the recorded run, shown by VisualizerOverlay
     @Published var viz: VizTrace?
     @Published var vizLoading = false
+    private(set) var lastRunOK = true            // how the last program ended (a && b in the terminal)
+    private(set) var runsDone = 0
+    private var badExit = false
+    private(set) var stops = 0                   // Stop pressed: the rest of a line like a ; b doesn't start
     private var runErrored = false                // an error was printed during this run (for the extensions)
     private var runStarted: Date?                 // for the [perf] line in OUTPUT             // Visualize pressed: the window shows "Recording…" until the steps arrive
     private var vizParsing = false
@@ -2113,6 +2117,11 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
         log("Python is still loading: \(Workspace.displayName(name)) will start by itself as soon as it's ready.", .info)
     }
     
+    // a command of the terminal is still at work: it runs, waits for Python, reads the files or downloads its language
+    @MainActor var terminalBusy: Bool {
+        running || replActive || waitingToRun || installing || Workspace.readingForRun > 0 || LangStore.shared.busy || CBuild.shellBusy > 0
+    }
+
     func cancelPendingRun() {
         guard pendingRun != nil else { return }
         pendingRun = nil
@@ -2471,6 +2480,7 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
     // A paused debugger stops cleanly; otherwise the engine is restarted
     // (Python runs inside a web view, so a running script can only be interrupted by restarting it)
     func stop() {
+        stops += 1
         if pendingRun != nil { cancelPendingRun(); return }
         if pendingReply != nil { debugCommand("stop"); return }
         if cellBusy != nil {
@@ -2621,7 +2631,9 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
                 PythonStore.shared.objectWillChange.send()
             }
         case "out": log(text, .out)
-        case "info": log(text, .info)
+        case "info":
+            if text.hasPrefix("The program exited with code") || text.hasPrefix("The program stopped") { badExit = true }
+            log(text, .info)
         case "cell":
             // {id, r}: r is the JSON of the result of the cell
             guard let o = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
@@ -2754,6 +2766,9 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
                     "file": runName ?? "", "success": !runErrored,
                     "error": errorMessage ?? (runErrored ? "Error" : ""), "line": errorLine ?? 0])
             }
+            // what a program writes on stderr isn't an error: only an error with its line, or the exit code
+            if running { lastRunOK = errorMessage == nil && !badExit; runsDone += 1 }
+            badExit = false
             runErrored = false
             running = false
             debug = nil

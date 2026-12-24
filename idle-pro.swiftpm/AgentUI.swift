@@ -1817,6 +1817,8 @@ extension AgentTools {
             case "program_finished":
                 return py?.running == false && py?.debug == nil ? "The program finished." : nil
             case "terminal_text":
+                // the question of a program that waits for input isn't a line yet
+                if let q = py?.term.inputPrompt, q.localizedCaseInsensitiveContains(text) { return "The program asks: " + q }
                 return newLines().first { $0.localizedCaseInsensitiveContains(text) }.map { "The terminal printed: " + $0 }
             case "element", "element_gone":
                 guard let w = AgentUI.targetWindow() else { return nil }

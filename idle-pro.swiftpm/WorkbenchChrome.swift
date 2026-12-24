@@ -452,35 +452,40 @@ extension ContentView {
         LaunchGuard.mark("drawing: activity bar")
         let activeBorder: Color = settings.backgroundID == "darkplus" ? Color.white : VS.accent
         return VStack(spacing: 0) {
-            ActivityItem(icon: .files, help: "Explorer (⇧⌘E)", active: showSidebar && sideView == .explorer,
-                         indicator: activeBorder, agentID: "activity.explorer") { showView(.explorer) }
-            ActivityItem(icon: .search, help: "Search (⇧⌘F)", active: showSidebar && sideView == .search,
-                         indicator: activeBorder, agentID: "activity.search") { showView(.search) }
-            ActivityItem(icon: .sourceControl, help: "Source Control (⌃⇧G)", active: showSidebar && sideView == .scm,
-                         indicator: activeBorder,
-                         badge: git.changes.isEmpty ? nil : "\(git.changes.count)", agentID: "activity.scm") { showView(.scm) }
-            ActivityItem(icon: .debugAlt, help: "Run and Debug (⇧⌘D)", active: showSidebar && sideView == .debug,
-                         indicator: activeBorder, badge: py.debug != nil ? "1" : nil, agentID: "activity.debug") { showView(.debug) }
-            ActivityItem(icon: .extensions, help: "Extensions (⇧⌘X)", active: showSidebar && sideView == .extensions,
-                         indicator: activeBorder, agentID: "activity.extensions") { showView(.extensions) }
-            ActivityItem(icon: .beaker, help: "Testing", active: showSidebar && sideView == .testing,
-                         indicator: activeBorder, badge: tests.failedCount > 0 ? "\(tests.failedCount)" : nil,
-                         agentID: "activity.testing") { showView(.testing) }
-            ActivityItem(icon: .liveShare, help: "Aula live (Live Share)", active: showSidebar && sideView == .liveShare,
-                         indicator: activeBorder, badge: live.isActive ? "\(live.participants.count)" : nil, agentID: "activity.liveShare") {
-                bindLive()
-                showView(.liveShare)
+            // it scrolls when the window is low (keyboard on screen): otherwise the icons push the title bar out of sight
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 0) {
+                    ActivityItem(icon: .files, help: "Explorer (⇧⌘E)", active: showSidebar && sideView == .explorer,
+                                 indicator: activeBorder, agentID: "activity.explorer") { showView(.explorer) }
+                    ActivityItem(icon: .search, help: "Search (⇧⌘F)", active: showSidebar && sideView == .search,
+                                 indicator: activeBorder, agentID: "activity.search") { showView(.search) }
+                    ActivityItem(icon: .sourceControl, help: "Source Control (⌃⇧G)", active: showSidebar && sideView == .scm,
+                                 indicator: activeBorder,
+                                 badge: git.changes.isEmpty ? nil : "\(git.changes.count)", agentID: "activity.scm") { showView(.scm) }
+                    ActivityItem(icon: .debugAlt, help: "Run and Debug (⇧⌘D)", active: showSidebar && sideView == .debug,
+                                 indicator: activeBorder, badge: py.debug != nil ? "1" : nil, agentID: "activity.debug") { showView(.debug) }
+                    ActivityItem(icon: .extensions, help: "Extensions (⇧⌘X)", active: showSidebar && sideView == .extensions,
+                                 indicator: activeBorder, agentID: "activity.extensions") { showView(.extensions) }
+                    ActivityItem(icon: .beaker, help: "Testing", active: showSidebar && sideView == .testing,
+                                 indicator: activeBorder, badge: tests.failedCount > 0 ? "\(tests.failedCount)" : nil,
+                                 agentID: "activity.testing") { showView(.testing) }
+                    ActivityItem(icon: .liveShare, help: "Aula live (Live Share)", active: showSidebar && sideView == .liveShare,
+                                 indicator: activeBorder, badge: live.isActive ? "\(live.participants.count)" : nil, agentID: "activity.liveShare") {
+                        bindLive()
+                        showView(.liveShare)
+                    }
+                    // the views of the extensions in the side bar (one icon each)
+                    ForEach(extensions.views.filter { $0.location == "sidebar" }) { v in
+                        ExtActivityItem(view: v, active: showSidebar && sideView == .ext && extensions.activeSide == v.id,
+                                        indicator: activeBorder) { showExtView(v.id) }
+                    }
+                    if settings.cheatEnabled {
+                        ActivityItem(icon: .book, help: "Python Cheat Sheet (⌥⌘C)", active: activeSpecial == .cheatSheet,
+                                     indicator: Color.clear, agentID: "activity.cheatSheet") { openSpecial(.cheatSheet) }
+                    }
+                }
             }
-            // the views of the extensions in the side bar (one icon each)
-            ForEach(extensions.views.filter { $0.location == "sidebar" }) { v in
-                ExtActivityItem(view: v, active: showSidebar && sideView == .ext && extensions.activeSide == v.id,
-                                indicator: activeBorder) { showExtView(v.id) }
-            }
-            if settings.cheatEnabled {
-                ActivityItem(icon: .book, help: "Python Cheat Sheet (⌥⌘C)", active: activeSpecial == .cheatSheet,
-                             indicator: Color.clear, agentID: "activity.cheatSheet") { openSpecial(.cheatSheet) }
-            }
-            Spacer(minLength: 0)
+            .scrollBounceBehavior(.basedOnSize)
             // the photo (or initials) of the profile; opens Accounts: profiles, sync, statistics
             AccountActivityIcon(lit: showAccount) { openAccount() }
                 .agentControl("activity.accounts", "Accounts (profiles, sync, statistics)", selected: showAccount) { openAccount() }

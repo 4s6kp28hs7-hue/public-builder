@@ -480,7 +480,7 @@ extension AgentTools {
         for _ in 0..<240 {
             try? await Task.sleep(nanoseconds: 250_000_000)
             let n = py.term.lines.count
-            if n == lastCount && !py.running && CBuild.shellBusy == 0 && !ssh.running { still += 1 } else { still = 0 }
+            if n == lastCount && (!py.terminalBusy || (py.replActive && !py.running)) && !ssh.running { still += 1 } else { still = 0 }
             lastCount = n
             if still >= 3 { break }
             if py.debug != nil { break }
@@ -505,7 +505,7 @@ extension AgentTools {
                               : "\n\(q)\n(the program is waiting for input: send the answer with terminal_run)"
         } else if let q = py.term.inputPrompt { text += (q.isEmpty ? "" : "\n" + q) + "\n(the program is waiting for input: send the answer with terminal_run)" }
         if let d = py.debug { text += "\n(the debugger stopped at line \(d.line): go on with the tool debug)" }
-        else if (py.running || CBuild.shellBusy > 0) && py.term.inputPrompt == nil { text += "\n(still running after 60 seconds)" }
+        else if py.terminalBusy && !py.replActive && py.term.inputPrompt == nil { text += "\n(still running after 60 seconds)" }
         return AgentResult(text: String(text.suffix(12_000)).isEmpty ? "(no output)" : String(text.suffix(12_000)))
     }
 

@@ -4129,7 +4129,9 @@ async function runR(files, dir, o, base) {
   const back = function () {
     const F = M.FS, now = new Set();
     walk(F, '/ws', function (p, st) {
-      const q = WS + p.slice(3); now.add(q);
+      const q = WS + p.slice(3);
+      if (/\/default\.profraw$/.test(p) && !before.has(q)) return;         // written by this build of R when it ends, not by the program
+      now.add(q);
       if (!st) { try { PF.mkdirTree(q); } catch (e) {} return; }
       const b = F.readFile(p); if (!same(before.get(q), b)) PF.writeFile(q, b);
     });

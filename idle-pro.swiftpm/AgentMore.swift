@@ -12,7 +12,7 @@ extension AgentTools {
              description: "Folders of the project: rename (path, new_name), delete (path; ask the user first: it can't be undone), use_local (go back to the Local folder).",
              schema: schema(["action": choice(["rename", "delete", "use_local"]), "path": str(), "new_name": str()], ["action"])),
         Spec(name: "editor",
-             description: "Act in the code editor like the user: select (path, line, column, end_line, end_column) to show code, cursor (path, line, column), undo, redo, comment, indent, outdent, move_up, move_down, duplicate (on the selected lines, or line..end_line), format (Format Document of a Python file).",
+             description: "Act in the code editor like the user: select (path, line, column, end_line, end_column) to show code, cursor (path, line, column), undo, redo, comment, indent, outdent, move_up, move_down, duplicate (on the selected lines, or line..end_line), format (Format Document of a Python, Go or Zig file).",
              schema: schema(["action": choice(["select", "cursor", "undo", "redo", "comment", "indent", "outdent", "move_up", "move_down", "duplicate", "format"]),
                              "path": str("The file (default: the active one)"), "line": int(), "column": int(),
                              "end_line": int(), "end_column": int()], ["action"])),
@@ -201,7 +201,16 @@ extension AgentTools {
         case "format":
             guard let py = py, let all = tv.textRange(from: tv.beginningOfDocument, to: tv.endOfDocument) else { return AgentTools.fail("Python isn't ready.") }
             let text = tv.text ?? ""
-            let r: (String?, String) = await withCheckedContinuation { c in LintStore.shared.format(text, py) { c.resume(returning: ($0, $1)) } }
+            let name = ws.activeName ?? ""
+            let ext = Workspace.ext(name)
+            guard Workspace.isPython(name) || ext == "go" || ext == "zig" else { return AgentTools.fail("Format works on Python, Go and Zig files.") }
+            let r: (String?, String) = await withCheckedContinuation { c in
+                if ext == "go" || ext == "zig" {
+                    py.formatCode(text, zig: ext == "zig") { c.resume(returning: ($0, $1)) }
+                } else {
+                    LintStore.shared.format(text, py) { c.resume(returning: ($0, $1)) }
+                }
+            }
             guard let t = r.0 else { return AgentTools.fail(r.1) }
             if t != text { tv.replace(all, withText: t) }
             return AgentTools.ok(r.1.isEmpty ? "Formatted." : r.1)

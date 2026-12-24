@@ -693,6 +693,8 @@ final class CodeTextView: UITextView, NSTextStorageDelegate {
     var findCurrent = -1 { didSet { if findCurrent != oldValue { guides.setNeedsDisplay() } } }
     // true while a change from outside the editor is applied (it mustn't go back to the file as typing)
     var applyingExternal = false
+    var holdChange = false           // replace(_:withText:) is at work: the delegate hears of it at the end
+    var changeHeld = false
     // while the completion popup is open, the arrows and Esc go to it
     var completionVisible = false
     var completionHandler: ((CompletionKey) -> Bool)?
@@ -888,9 +890,14 @@ final class CodeTextView: UITextView, NSTextStorageDelegate {
     // iPadOS can still turn " and ' into curly quotes here even with smartQuotesType = .no (seen on
     // build-60: lines written by Claude showed “ ” in the editor while the file had " "), and the
     // curly ones would end up in the file at the next save and break the code
+    // (the delegate waits until the text is right: with Format Document the file got the curly ones)
     override func replace(_ range: UITextRange, withText text: String) {
         let loc = offset(from: beginningOfDocument, to: range.start)
+        holdChange = true
+        changeHeld = false
         super.replace(range, withText: text)
+        holdChange = false
+        defer { if changeHeld { changeHeld = false; delegate?.textViewDidChange?(self) } }
         let len = (text as NSString).length
         let ns = textStorage.string as NSString
         guard len > 0, loc >= 0, loc + len <= ns.length else { return }
@@ -1903,6 +1910,8 @@ struct CodeEditor: UIViewRepresentable {
         func textViewDidChange(_ tv: UITextView) {
             // a change from outside (Aula live, Git, extensions): the binding already has it
             if let ctv = tv as? CodeTextView, ctv.applyingExternal { return }
+            // the app is putting a text in: heard when it's exactly that text (CodeTextView.replace)
+            if let ctv = tv as? CodeTextView, ctv.holdChange { ctv.changeHeld = true; return }
             let t = tv.text ?? ""
             synced = t
             parent.text = t

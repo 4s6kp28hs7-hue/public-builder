@@ -556,24 +556,27 @@ extension ContentView {
                 }
             }
         } else {
-            VStack(alignment: .leading, spacing: 12) {
-                VSButton(title: "Run and Debug", wide: true, enabled: canDebugActive) { debugTapped() }
-                Text("Click in the margin next to the line numbers to set a breakpoint (red dot), then press Run and Debug (F5). The program stops there and you can look at its variables.")
-                    .font(.system(size: 13)).foregroundStyle(VS.fg)
-                    .fixedSize(horizontal: false, vertical: true)
-                VSButton(title: runTitle(ws.activeName), wide: true, secondary: true, enabled: canRunActive) { runTapped() }
-                if settings.vizEnabled {
-                    VSButton(title: "Visualize Step by Step", wide: true, secondary: true, enabled: canVisualizeActive) {
-                        visualizeTapped()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        VSButton(title: "Run and Debug", wide: true, enabled: canDebugActive) { debugTapped() }
+                        Text("Click in the margin next to the line numbers to set a breakpoint (red dot), then press Run and Debug (F5). The program stops there and you can look at its variables.")
+                            .font(.system(size: 13)).foregroundStyle(VS.fg)
+                            .fixedSize(horizontal: false, vertical: true)
+                        VSButton(title: runTitle(ws.activeName), wide: true, secondary: true, enabled: canRunActive) { runTapped() }
+                        if settings.vizEnabled {
+                            VSButton(title: "Visualize Step by Step", wide: true, secondary: true, enabled: canVisualizeActive) {
+                                visualizeTapped()
+                            }
+                        }
                     }
+                    .padding(.horizontal, 20).padding(.top, 4)
+                    SectionHeader(title: "WATCH", open: $watchOpen, border: true) { EmptyView() }
+                        .padding(.top, 16)
+                    if watchOpen { WatchSection(py: py, values: []) }
+                    breakpointsSection
                 }
             }
-            .padding(.horizontal, 20).padding(.top, 4)
-            SectionHeader(title: "WATCH", open: $watchOpen, border: true) { EmptyView() }
-                .padding(.top, 16)
-            if watchOpen { WatchSection(py: py, values: []) }
-            breakpointsSection
-            Spacer(minLength: 0)
         }
     }
 

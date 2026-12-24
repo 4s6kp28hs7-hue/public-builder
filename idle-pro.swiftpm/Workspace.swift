@@ -755,7 +755,10 @@ final class Workspace: ObservableObject {
     // workspace are passed: that's what open("dati.txt") and import can reach, and a big iCloud folder
     // with every exercise took more than 30 seconds to read at every Run.
     // A file not changed since the last time isn't read again (its date is checked, which is instant).
+    static var readingForRun = 0        // on the main thread: how many runs are waiting for their files
+
     func loadTextFiles(forFile: String? = nil, _ done: @escaping ([String: String]) -> Void) {
+        Workspace.readingForRun += 1
         let scope = forFile.map(Workspace.parent) ?? ""
         let list = Array(names.filter { n in
             scope.isEmpty || n.hasPrefix(scope + "/") || !n.contains("/")
@@ -785,6 +788,7 @@ final class Workspace: ObservableObject {
                 let ms = Int(Date().timeIntervalSince(t0) * 1000)
                 DispatchQueue.main.async {
                     if ms > 150 { Perf.note("Reading the files of the folder for Python: \(ms) ms") }
+                    Workspace.readingForRun -= 1
                     done(files)
                 }
             }
