@@ -898,7 +898,7 @@ enum WordCompleter {
         while start > 0, let c = AutoPair.char(ns, start - 1), AutoPair.isWord(c) { start -= 1 }
         // a name of R can have dots: read.csv
         let dots = language == "r"
-        while dots, start > 0, let c = AutoPair.char(ns, start - 1), c == 46 || AutoPair.isWord(c) { start -= 1 }
+        while dots, start > 0, let c = AutoPair.char(ns, start - 1), c == "." || AutoPair.isWord(c) { start -= 1 }
         let range = NSRange(location: start, length: cursor - start)
         let prefix = ns.substring(with: range)
         if let f = prefix.first, f.isNumber || f == "." { return nil }

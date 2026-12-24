@@ -3498,18 +3498,19 @@ async function zigStart(base) {
     }
     r.p = end;
   }
-  const module = await WebAssembly.compile(wasm);
-  wasm = null;
   const b = await goStream(base + 'zig.bin'), index = JSON.parse(GO_TEXT.decode(await b.take(goNumber(await b.take(4), 0))));
   for (const e of index) fs.put(e[0], await b.take(e[1]), 1);
   b.close();
   ['/cache', '/tmp', '/o', '/w'].forEach(function (d) { fs.dir(d); });
-  zigKit = { module: module, min: min, max: max, fs: fs };
+  zigKit = { bytes: wasm, min: min, max: max, fs: fs };
   return zigKit;
 }
 
-// Runs zig with files in memory: {code, text, out}
-async function zigTool(kit, argv, cwd, input) {
+// Runs zig with files in memory: {code, text, out}. ready: the compiled module, if it was asked for before.
+// Every time a new module: WebKit goes on optimizing the functions of a module that is used again, and with one as big as LLVM
+// that stops everything (on an iPad Air 2020 the second program took 20 seconds, the third 40; like this always about 3)
+async function zigTool(kit, argv, cwd, input, ready) {
+  const module = await (ready || WebAssembly.compile(kit.bytes));
   const fs = kit.fs, enc = GO_BYTES, out = [], err = [], mem = new WebAssembly.Memory({ initial: kit.min, maximum: kit.max });
   const env = ['ZIG_LIB_DIR=/lib', 'ZIG_GLOBAL_CACHE_DIR=/cache', 'ZIG_LOCAL_CACHE_DIR=/cache', 'HOME=/tmp', 'NO_COLOR=1'].map(function (s) { return enc.encode(s + '\0'); });
   const args = ['zig'].concat(argv).map(function (s) { return enc.encode(s + '\0'); });
@@ -3600,7 +3601,7 @@ async function zigTool(kit, argv, cwd, input) {
     proc_exit: function (c) { throw { idleExit: c }; }
   };
   const more = function (t) { return new Proxy(t, { get: function (x, k) { return x[k] || function () { return 52; }; } }); };
-  const inst = await WebAssembly.instantiate(kit.module, { wasi_snapshot_preview1: more(w), wasix_32v1: more({}), wasi: { 'thread-spawn': function () { return -1; } }, env: { memory: mem } });
+  const inst = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: more(w), wasix_32v1: more({}), wasi: { 'thread-spawn': function () { return -1; } }, env: { memory: mem } });
   let code = 0;
   try { inst.exports._start(); } catch (e) { if (e && e.idleExit !== undefined) code = e.idleExit; else { code = 134; err.push(enc.encode('zig stopped: ' + ((e && e.message) || e) + '\n')); } }
   const text = function (l) { const all = new Uint8Array(l.reduce(function (n, b) { return n + b.length; }, 0)); let p = 0; for (const b of l) { all.set(b, p); p += b.length; } return GO_TEXT.decode(all); };
@@ -3954,6 +3955,7 @@ async function runZig(files, dir, o, base) {
       for (const f of Object.keys(src)) fs.put('/w/' + f, src[f]);
       const opt = flags.some(function (f) { return /^-O/.test(f); }) ? [] : ['-ODebug'];
       const cwd = '/w' + (dir ? '/' + dir : '');
+      const linker = o.check ? null : WebAssembly.compile(kit.bytes);
       const r = await zigTool(kit, (test ? ['test-obj', '--test-no-exec'] : ['build-obj']).concat(['/w/' + full, '-target', 'wasm32-wasi', '-fllvm', '-fsingle-threaded', '-ferror-tracing'], opt, flags, ['-femit-bin=/o/a.o']), cwd);
       if (r.code) {
         let first = true;
@@ -3968,7 +3970,7 @@ async function runZig(files, dir, o, base) {
         stop();
       }
       if (o.check) { post('done', ''); return; }
-      const k = await zigTool(kit, ['wasm-ld', '-o', '/o/a.wasm', '/o/a.o', '/crt.a', '/dbg.o', '--threads=1', '--stack-first', '-z', 'stack-size=16777216', '--import-undefined'], cwd);
+      const k = await zigTool(kit, ['wasm-ld', '-o', '/o/a.wasm', '/o/a.o', '/crt.a', '/dbg.o', '--threads=1', '--stack-first', '-z', 'stack-size=16777216', '--import-undefined'], cwd, '', linker);
       if (k.code) { post('err', (k.text || k.out).trim().replace(/^wasm-ld: /, '')); stop(); }
       made = fs.read('/o/a.wasm').slice();
       fs.remove('/o'); fs.dir('/o');
