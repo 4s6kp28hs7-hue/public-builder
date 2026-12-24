@@ -114,11 +114,11 @@ struct LocalModel: Identifiable, Equatable, Sendable {
     }
 
     // how many times iPadOS closed the app while this model looked at a picture
-    var lookFails: Int { (UserDefaults.standard.dictionary(forKey: "localModels.lookFails") as? [String: Int])?[id] ?? 0 }
+    var lookFails: Int { (UserDefaults.standard.dictionary(forKey: "localModels.lookFails.2") as? [String: Int])?[id] ?? 0 }
     func setLookFails(_ n: Int) {
-        var d = UserDefaults.standard.dictionary(forKey: "localModels.lookFails") as? [String: Int] ?? [:]
+        var d = UserDefaults.standard.dictionary(forKey: "localModels.lookFails.2") as? [String: Int] ?? [:]
         d[id] = n == 0 ? nil : n
-        UserDefaults.standard.set(d, forKey: "localModels.lookFails")
+        UserDefaults.standard.set(d, forKey: "localModels.lookFails.2")
     }
 
     // MARK: The conversation as the model reads it
@@ -265,6 +265,7 @@ struct LlamaRun: Sendable {
     var text = ""                        // only of the suggestions while typing
     var pictures = 0
     var eyesTime = 0.0                   // opening the part that looks at pictures
+    var closed = false                   // the model couldn't be opened again after looking
     var blind = false                    // the pictures couldn't be read: the problem is there, not in the model
 }
 
@@ -288,31 +289,31 @@ final class LlamaEngine: @unchecked Sendable {
 
     // nil = opened
     func open(_ url: URL, done: @escaping @Sendable (String?) -> Void) {
-        queue.async { [self] in
-            LlamaLog.begin()
-            free()
-            var mp = llama_model_default_params()
-            mp.n_gpu_layers = 99
-            guard let m = llama_model_load_from_file(url.path, mp) else {
-                done("The model couldn't be opened. " + LlamaLog.last)
-                return
-            }
-            var cp = llama_context_default_params()
-            cp.n_ctx = LlamaEngine.context
-            cp.n_batch = 512
-            cp.n_ubatch = 512
-            let threads = Int32(max(2, min(4, ProcessInfo.processInfo.activeProcessorCount - 2)))
-            cp.n_threads = threads
-            cp.n_threads_batch = threads
-            guard let c = llama_init_from_model(m, cp) else {
-                llama_model_free(m)
-                done("There isn't enough memory for this model. " + LlamaLog.last)
-                return
-            }
-            model = m
-            ctx = c
-            done(nil)
+        queue.async { [self] in done(load(url)) }
+    }
+
+    private func load(_ url: URL) -> String? {
+        LlamaLog.begin()
+        free()
+        var mp = llama_model_default_params()
+        mp.n_gpu_layers = 99
+        guard let m = llama_model_load_from_file(url.path, mp) else {
+            return "The model couldn't be opened. " + LlamaLog.last
         }
+        var cp = llama_context_default_params()
+        cp.n_ctx = LlamaEngine.context
+        cp.n_batch = 512
+        cp.n_ubatch = 512
+        let threads = Int32(max(2, min(4, ProcessInfo.processInfo.activeProcessorCount - 2)))
+        cp.n_threads = threads
+        cp.n_threads_batch = threads
+        guard let c = llama_init_from_model(m, cp) else {
+            llama_model_free(m)
+            return "There isn't enough memory for this model. " + LlamaLog.last
+        }
+        model = m
+        ctx = c
+        return nil
     }
 
     func close(done: @escaping @Sendable () -> Void) {
@@ -479,20 +480,36 @@ final class LlamaEngine: @unchecked Sendable {
         return (w, h, rgb)
     }
 
-    // Reads a question with pictures; the part that looks at them is in memory only meanwhile. Gives the tokens read and
-    // the position after them (a picture takes fewer positions than tokens); nil: stopped, or run says the problem
-    private func look(_ prompt: String, _ images: [Data], _ eyes: URL, _ detail: Int32, _ me: Int, _ run: inout LlamaRun) -> (tokens: Int, next: Int)? {
-        guard let ctx = ctx, let model = model else { return nil }
+    // A question with pictures, in pieces ready for the model: the words, and the numbers that stand for a picture
+    private enum Piece {
+        case words([llama_token])
+        case picture(numbers: [Float], tokens: Int, places: [llama_pos], perToken: Int, length: llama_pos, together: Bool)
+    }
+
+    // Looks at the pictures with the model CLOSED: on an iPad with 4 GB the two together take all the memory that can't be
+    // moved (3.1 GB, 24 Dec) and iPadOS closes the app. Of the model only the words and the sizes are read, not its weights
+    private func look(_ prompt: String, _ images: [Data], _ url: URL, _ eyes: URL, _ detail: Int32, _ me: Int, _ run: inout LlamaRun) -> [Piece]? {
+        LlamaLog.begin()
+        free()
         run.blind = true                 // until everything is read
         LlamaEngine.stage("opening the part for pictures")
+        let t = CACurrentMediaTime()
+        var mp = llama_model_default_params()
+        mp.n_gpu_layers = 0
+        mp.no_alloc = true
+        guard let words = llama_model_load_from_file(url.path, mp) else {
+            run.problem = "The model couldn't be opened. " + LlamaLog.last
+            return nil
+        }
+        defer { llama_model_free(words) }
+        let size = Int(llama_model_n_embd_inp(words))
         var p = mtmd_context_params_default()
         p.use_gpu = true
         p.print_timings = false
         p.warmup = true                  // no picture is read: it only chooses the way that takes less memory
         p.n_threads = Int32(max(2, min(4, ProcessInfo.processInfo.activeProcessorCount - 2)))
         p.image_max_tokens = detail
-        let t = CACurrentMediaTime()
-        guard let see = mtmd_init_from_file(eyes.path, model, p) else {
+        guard let see = mtmd_init_from_file(eyes.path, words, p) else {
             run.problem = "The part that looks at pictures couldn't be opened. " + LlamaLog.last
             return nil
         }
@@ -521,41 +538,125 @@ final class LlamaEngine: @unchecked Sendable {
             run.problem = "The pictures couldn't be read (\(r)). " + LlamaLog.last
             return nil
         }
-        let n = Int(mtmd_helper_get_n_tokens(chunks))
-        guard n + 64 < Int(LlamaEngine.context) else {
+        run.promptTokens = Int(mtmd_helper_get_n_tokens(chunks))
+        guard run.promptTokens + 64 < Int(LlamaEngine.context) else {
             run.blind = false
             run.problem = "The question is too long for a local model: attach less, or start a new chat."
             return nil
         }
         run.pictures = images.count
-        let count = Int(mtmd_input_chunks_size(chunks))
+        let perToken = mtmd_decode_use_mrope(see) ? 4 : 1
+        var out: [Piece] = []
         var at: llama_pos = 0
-        for i in 0..<count {
+        for i in 0..<Int(mtmd_input_chunks_size(chunks)) {
             if stopping(me) { run.stopped = true; run.blind = false; return nil }
             guard let c = mtmd_input_chunks_get(chunks, i) else { continue }
+            if mtmd_input_chunk_get_type(c) == MTMD_INPUT_CHUNK_TYPE_TEXT {
+                var n = 0
+                guard let ids = mtmd_input_chunk_get_tokens_text(c, &n), n > 0 else { continue }
+                out.append(.words(Array(UnsafeBufferPointer(start: ids, count: n))))
+                at += llama_pos(n)
+                continue
+            }
+            let n = Int(mtmd_input_chunk_get_n_tokens(c))
+            let together = mtmd_decode_use_non_causal(see, c)
             // read all at once, it has to fit in one step: llama.cpp would close the app
-            if mtmd_input_chunk_get_type(c) == MTMD_INPUT_CHUNK_TYPE_IMAGE, mtmd_decode_use_non_causal(see, c), mtmd_input_chunk_get_n_tokens(c) > 512 {
+            guard !together || n <= 512 else {
                 run.problem = "This picture is too large for the model."
                 return nil
             }
-            if mtmd_input_chunk_get_type(c) == MTMD_INPUT_CHUNK_TYPE_IMAGE { LlamaEngine.stage("looking, \(mtmd_input_chunk_get_n_tokens(c)) tokens") }
-            var next = at
-            let e = mtmd_helper_eval_chunk_single(see, ctx, c, at, 0, 512, i == count - 1, &next)
-            guard e == 0 else {
-                run.problem = "The model stopped while looking at the picture (\(e)). " + LlamaLog.last
+            LlamaEngine.stage("looking, \(n) tokens")
+            let e = mtmd_encode_chunk(see, c)
+            guard e == 0, let f = mtmd_get_output_embd(see), let shape = mtmd_input_chunk_get_tokens_image(c) else {
+                run.problem = "The picture couldn't be looked at (\(e)). " + LlamaLog.last
                 return nil
             }
-            at = next
+            // where every token is: in the time of the conversation, and in the picture
+            var places: [llama_pos] = []
+            for k in 0..<n {
+                if perToken == 1 { places.append(at + llama_pos(k)); continue }
+                let q = mtmd_image_tokens_get_decoder_pos(shape, at, k)
+                places += [llama_pos(q.t), llama_pos(q.y), llama_pos(q.x), llama_pos(q.z)]
+            }
+            let length = mtmd_input_chunk_get_n_pos(c)
+            out.append(.picture(numbers: Array(UnsafeBufferPointer(start: f, count: n * size)), tokens: n, places: places,
+                                perToken: perToken, length: length, together: together))
+            at += length
         }
-        llama_synchronize(ctx)
         run.blind = false
-        return (n, Int(at))
+        return out
     }
 
-    func ask(_ prompt: String, images: [Data], eyes: URL, detail: Int32, most: Int, heat: Float, text: @escaping @Sendable (String) -> Void, done: @escaping @Sendable (LlamaRun) -> Void) {
+    // the pieces go into the model, open again; the position after them (a picture takes fewer positions than tokens)
+    private func read(_ pieces: [Piece], _ me: Int, _ run: inout LlamaRun) -> Int? {
+        guard let ctx = ctx, let batch = llama_batch_ext_init(ctx) else { return nil }
+        defer { llama_batch_ext_free(batch) }
+        LlamaEngine.stage("giving the picture to the model")
+        var at = 0
+        for (i, piece) in pieces.enumerated() {
+            let count: Int
+            switch piece {
+            case .words(let ids): count = ids.count
+            case .picture(_, let n, _, _, _, _): count = n
+            }
+            var from = 0
+            while from < count {
+                if stopping(me) { run.stopped = true; return nil }
+                let end = min(count, from + 512)
+                llama_batch_ext_clear(batch)
+                var r: Int32 = 0
+                switch piece {
+                case .words(let ids):
+                    for k in from..<end { add(batch, ids[k], at + k, i == pieces.count - 1 && k == count - 1) }
+                    r = llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch)
+                case .picture(let numbers, let n, let places, let perToken, _, let together):
+                    let size = numbers.count / n
+                    numbers.withUnsafeBufferPointer { b in
+                        places.withUnsafeBufferPointer { q in
+                            for k in from..<end {
+                                let x = llama_batch_ext_add_embd(batch, 0, llama_embd(data: b.baseAddress! + k * size, n_rows: 1, n_embd: size))
+                                if x >= 0 { _ = llama_batch_ext_set_pos(batch, x, q.baseAddress! + k * perToken) }
+                            }
+                            if together { llama_set_causal_attn(ctx, false) }
+                            r = llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch)
+                            if together { llama_set_causal_attn(ctx, true) }
+                        }
+                    }
+                }
+                guard r == 0 else {
+                    run.problem = "The model stopped while reading the picture (\(r)). " + LlamaLog.last
+                    return nil
+                }
+                from = end
+            }
+            switch piece {
+            case .words(let ids): at += ids.count
+            case .picture(_, _, _, _, let length, _): at += Int(length)
+            }
+        }
+        llama_synchronize(ctx)
+        return at
+    }
+
+    // model: with pictures it is closed and opened again here
+    func ask(_ prompt: String, images: [Data], model url: URL, eyes: URL, detail: Int32, most: Int, heat: Float, text: @escaping @Sendable (String) -> Void, done: @escaping @Sendable (LlamaRun) -> Void) {
         let me = number()
         queue.async { [self] in
             var run = LlamaRun()
+            var t = CACurrentMediaTime()
+            var pieces: [Piece] = []
+            if !images.isEmpty {
+                // the memory of one part is really free before the other opens
+                let r = autoreleasepool { look(prompt, images, url, eyes, detail, me, &run) }
+                let e = autoreleasepool { load(url) }
+                run.closed = e != nil
+                guard let got = r, e == nil else {
+                    run.problem = run.problem ?? e
+                    done(run)
+                    return
+                }
+                pieces = got
+            }
             guard let ctx = ctx, let model = model, let vocab = llama_model_get_vocab(model),
                   let batch = llama_batch_ext_init(ctx) else {
                 run.problem = "No model is open."
@@ -563,15 +664,13 @@ final class LlamaEngine: @unchecked Sendable {
                 return
             }
             defer { llama_batch_ext_free(batch) }
-            var t = CACurrentMediaTime()
             var start = 0                        // the position of the first token of the answer
             var n = 0
             if !images.isEmpty {
-                llama_memory_clear(llama_get_memory(ctx), true)
-                guard let r = look(prompt, images, eyes, detail, me, &run) else { done(run); return }
-                n = r.tokens
-                start = r.next
-                run.promptTokens = n
+                guard let next = read(pieces, me, &run) else { done(run); return }
+                n = run.promptTokens
+                start = next
+                pieces = []
             }
             var ids = [llama_token](repeating: 0, count: images.isEmpty ? prompt.utf8.count + 16 : 0)
             if images.isEmpty { n = Int(llama_tokenize(vocab, prompt, Int32(prompt.utf8.count), &ids, Int32(ids.count), true, true)) }
@@ -643,7 +742,7 @@ final class LlamaEngine: @unchecked Sendable {
     static let included = false
     func open(_ url: URL, done: @escaping @Sendable (String?) -> Void) { done("llama.cpp isn't in this build.") }
     func close(done: @escaping @Sendable () -> Void) { done() }
-    func ask(_ prompt: String, images: [Data], eyes: URL, detail: Int32, most: Int, heat: Float, text: @escaping @Sendable (String) -> Void, done: @escaping @Sendable (LlamaRun) -> Void) {
+    func ask(_ prompt: String, images: [Data], model url: URL, eyes: URL, detail: Int32, most: Int, heat: Float, text: @escaping @Sendable (String) -> Void, done: @escaping @Sendable (LlamaRun) -> Void) {
         done(LlamaRun(problem: "llama.cpp isn't in this build."))
     }
     func complete(_ head: String, _ tail: String, most: Int, step: @escaping @Sendable (String) -> Bool, done: @escaping @Sendable (LlamaRun) -> Void) {
@@ -1082,6 +1181,17 @@ final class LocalModels: ObservableObject {
         // the suggestions while typing may be opening it now
         while phase == .opening, !Task.isCancelled { try? await Task.sleep(nanoseconds: 100_000_000) }
         guard phase == .closed || phase == .ready else { return "Another chat is using the local model: wait for its answer." }
+        let images = turns.flatMap(\.images)
+        if !images.isEmpty, AppMemory.left < m.lookMemory(images.count) {
+            blind.insert(m.id)
+            return LocalModels.cantSee
+        }
+        if !images.isEmpty, openID != m.id {
+            // the engine opens it by itself, after looking at the pictures
+            openID = m.id
+            openTime = 0
+            phase = .ready
+        }
         if openID != m.id {
             let e: String? = await withCheckedContinuation { c in
                 opening = c
@@ -1089,11 +1199,6 @@ final class LocalModels: ObservableObject {
             }
             if let e = e { return e }
             if Task.isCancelled { return nil }
-        }
-        let images = turns.flatMap(\.images)
-        if !images.isEmpty, AppMemory.left < m.lookMemory(images.count) {
-            blind.insert(m.id)
-            return LocalModels.cantSee
         }
         let system = LocalModels.system + LocalModels.editing + (images.isEmpty ? "" : LocalModels.looking)
         if !images.isEmpty { UserDefaults.standard.set(m.id, forKey: "localModels.looking") }
@@ -1103,6 +1208,7 @@ final class LocalModels: ObservableObject {
         } onCancel: { [engine] in
             engine.stop()
         }
+        if r.closed { close() }
         if r.blind {
             blind.insert(m.id)
             return LocalModels.cantSee + (r.problem.map { " (" + $0 + ")" } ?? "")
@@ -1129,7 +1235,7 @@ final class LocalModels: ObservableObject {
         }
         return await withCheckedContinuation { c in
             running = c
-            engine.ask(prompt, images: images, eyes: m.eyesLocal, detail: m.detail(images.count), most: most, heat: m.heat, text: { s in
+            engine.ask(prompt, images: images, model: m.local, eyes: m.eyesLocal, detail: m.detail(images.count), most: most, heat: m.heat, text: { s in
                 Task { @MainActor in LocalModels.shared.onText?(s) }
             }, done: { r in
                 Task { @MainActor in LocalModels.shared.answered(m, r) }
@@ -1151,7 +1257,7 @@ final class LocalModels: ObservableObject {
         used()
         let speed = r.writeTime > 0 ? Double(r.tokens) / r.writeTime : 0
         var parts: [String] = []
-        parts.append(m.name + ": opened in " + String(format: "%.1f s", openTime))
+        parts.append(m.name + (openTime > 0 ? ": opened in " + String(format: "%.1f s", openTime) : ""))
         parts.append(String(format: "question %d tokens in %.1f s", r.promptTokens, r.promptTime))
         if r.pictures > 0 { parts.append(String(format: r.pictures == 1 ? "%d picture (opened in %.1f s)" : "%d pictures (opened in %.1f s)", r.pictures, r.eyesTime)) }
         parts.append(String(format: "answer %d tokens, %.1f per second", r.tokens, speed))

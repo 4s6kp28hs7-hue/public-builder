@@ -88,11 +88,17 @@ enum LaunchGuard {
     private static var mainThread: pthread_t?
     private static var lastPong = CFAbsoluteTimeGetCurrent()
 
+    private static let stack = (at: UnsafeMutablePointer<UnsafeMutableRawPointer?>.allocate(capacity: 64),
+                                count: UnsafeMutablePointer<Int32>.allocate(capacity: 1))
+
     private static func startHangWatch() {
         mainThread = pthread_self()
+        // The main thread is stopped anywhere, also inside the system with a lock taken: here only the addresses are written
+        // down, in memory made before. Asking for their names here closed the app (24 Dec): the other thread does it
+        _ = stack
         signal(SIGUSR2) { _ in
-            let s = Thread.callStackSymbols.prefix(60).joined(separator: "\n")
-            LaunchGuard.crash("HANG: Idle Pro froze; the main thread was here:\n" + s)
+            let b = LaunchGuard.stack
+            b.count.pointee = backtrace(b.at, 60)
         }
         let t = Thread {
             var reported = false
@@ -112,7 +118,15 @@ enum LaunchGuard {
                 }
                 if !reported, CFAbsoluteTimeGetCurrent() - pong > 4, let m = mainThread {
                     reported = true
+                    stack.count.pointee = 0
                     pthread_kill(m, SIGUSR2)
+                    usleep(200_000)
+                    let n = stack.count.pointee
+                    if n > 0, let names = backtrace_symbols(stack.at, n) {
+                        let s = (0..<Int(n)).compactMap { names[$0].map { String(cString: $0) } }.joined(separator: "\n")
+                        free(names)
+                        LaunchGuard.crash("HANG: Idle Pro froze; the main thread was here:\n" + s)
+                    }
                 }
             }
         }
@@ -225,6 +239,7 @@ enum LaunchGuard {
         for sig in [SIGTRAP, SIGILL, SIGABRT, SIGSEGV, SIGBUS, SIGFPE] {
             var sa = sigaction()
             sa.__sigaction_u.__sa_handler = { s in
+                LaunchGuard.crash("signal \(s)")            // in case the names can't be asked for here
                 LaunchGuard.crash("signal \(s)\n" + Thread.callStackSymbols.prefix(60).joined(separator: "\n"))
                 signal(s, SIG_DFL)
                 raise(s)

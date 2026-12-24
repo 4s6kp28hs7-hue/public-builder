@@ -21,11 +21,11 @@ jobs:
           python3 tools/vision_test/images.py 2>/dev/null
           python3 tools/vision_test/engine.py > main.swift
           swiftc -g -swift-version 5 -F "$F" -framework llama -Xlinker -rpath -Xlinker "$F" main.swift -o t
-          run() { ./t m.gguf v.gguf ${{ inputs.detail }} codice.png "Che errore c'è in questo codice e come lo correggo?" grafico.png "Quali sono i valori di ogni mese?" disegno.png "Scrivi l'HTML di questa pagina."; }
+          run() { /usr/bin/time -l ./t m.gguf v.gguf ${{ inputs.detail }} codice.png "Che errore c'è in questo codice e come lo correggo?" grafico.png "Quali sono i valori di ogni mese?" disegno.png "Scrivi l'HTML di questa pagina."; }
           run > out.txt 2> err.txt && echo FINE || {
             echo "CLOSED $?"; tail -30 err.txt
             lldb --batch -o run -o "thread info" -o "bt 40" -o "register read sp" -- ./t m.gguf v.gguf ${{ inputs.detail }} codice.png "Che errore?" 2>&1 | tail -70
           }
-          cat out.txt
+          cat out.txt; grep -E "resident|footprint" err.txt || true
           defaults read t test.mark || true
           ls -t ~/Library/Logs/DiagnosticReports | head -3

@@ -534,11 +534,11 @@ final class AgentUI {
         return mid
     }
 
-    private func reach(_ it: Item, in w: UIWindow) async -> Found {
+    private func reach(_ it: Item, in w: UIWindow, menu: Bool = false) async -> Found {
         var cur = it
         for _ in 0..<3 {
             let p = spot(cur, in: w)
-            await AgentPointer.shared.move(to: p, in: w, on: cur.view)
+            await AgentPointer.shared.move(to: p, in: w, on: cur.view, left: menu)
             if ClaudeActivity.shared.halted { return .problem(AgentTools.stoppedText) }
             guard let now = same(cur, in: w) else {
                 return .problem("\(it.key) (\"\(it.info.label)\") went away before the tap (the screen changed): nothing was tapped. " +
@@ -571,7 +571,7 @@ final class AgentUI {
         }
         let before = Set(items(in: w).map(\.key))
         let now: Item
-        switch await reach(it, in: w) {
+        switch await reach(it, in: w, menu: press || it.info.isPressMenu) {
         case .problem(let p): return AgentResult(text: p, isError: true)
         case .item(let i, _): now = i
         }
@@ -1414,14 +1414,15 @@ final class AgentPointer: NSObject {
     private var lost: CFTimeInterval?
     private var link: CADisplayLink?
 
-    // moves the pointer (its tip) to a point of the window, and waits for the move; on: what is there
-    func move(to p: CGPoint, in w: UIWindow, on target: UIView? = nil) async {
+    // moves the pointer (its tip) to a point of the window, and waits for the move; on: what is there; left: a menu opens
+    // there, the name of the AI must not cover it
+    func move(to p: CGPoint, in w: UIWindow, on target: UIView? = nil, left: Bool = false) async {
         letGo()
         guard AICursor.current != .off else { hide(); return }
         let v = view ?? AgentPointerView(frame: .zero)
         view = v
         v.apply(AIAgent.current)
-        v.placeLabel(left: p.x + v.frame.width + 6 > w.bounds.width)
+        v.placeLabel(left: left || p.x + v.frame.width + 6 > w.bounds.width)
         hiding?.cancel()
         if v.superview !== w {
             v.removeFromSuperview()
