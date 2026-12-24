@@ -1,0 +1,34 @@
+name: Vision test
+# I modelli locali che guardano le immagini: memoria usata e risposte, con lo stesso llama.cpp dell'app
+on:
+  workflow_dispatch:
+    inputs:
+      runner: { default: ubuntu-latest }
+      tokens: { default: "1024 512 256" }
+jobs:
+  test:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          case "$(uname)" in Darwin) A=macos-arm64;; *) A=ubuntu-x64;; esac
+          curl -sSfL -o l.tgz https://github.com/ggml-org/llama.cpp/releases/download/b13640/llama-b13640-bin-$A.tar.gz
+          mkdir -p bin && tar xzf l.tgz -C bin
+          B=https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main
+          curl -sSfL -o m.gguf $B/Qwen3.5-2B-Q4_K_M.gguf & curl -sSfL -o v.gguf $B/mmproj-F16.gguf & wait
+          pip3 install --break-system-packages -q matplotlib || pip3 install -q matplotlib
+          python3 tools/vision_test/images.py
+          C=$(find bin -name llama-mtmd-cli); chmod +x $C
+          export LD_LIBRARY_PATH=$(dirname $C)
+          ask() { # tokens image question
+            echo "=== $1 $2"
+            $C -m m.gguf --mmproj v.gguf -c 4096 -b 512 -ub 512 -n 220 --temp 0 --jinja --reasoning-budget 0 --image-max-tokens $1 --image $2 -p "$3" -v > out.txt 2> err.txt || echo "FAILED $?"
+            grep -iE "buffer size|flash|image_tokens|encoded in|n_tokens_batch|warmup|image size|slice|prompt eval|abort|assert" err.txt | sort -u | head -40
+            echo "--- answer"; cat out.txt | tail -40
+          }
+          for t in ${{ inputs.tokens }}; do
+            ask $t codice.png "Che errore c'è in questo codice e come lo correggo?"
+            ask $t grafico.png "Quali sono i valori di ogni mese?"
+            ask $t disegno.png "Scrivi l'HTML di questa pagina."
+          done
