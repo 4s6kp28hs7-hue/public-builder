@@ -23,7 +23,7 @@ jobs:
           export LD_LIBRARY_PATH=$(dirname $C)
           ask() { # tokens image question
             echo "=== $1 $2"
-            $C -m m.gguf --mmproj v.gguf -c 4096 -b 512 -ub 512 -n 220 --temp 0 --jinja --reasoning-budget 0 --image-max-tokens $1 --image $2 -p "$3" -v > out.txt 2> err.txt || echo "FAILED $?"
+            $C -m m.gguf --mmproj v.gguf -c 4096 -b 512 -ub 512 -n 220 --temp 0 --jinja --image-max-tokens $1 --image $2 -p "$3" -v > out.txt 2> err.txt || echo "FAILED $?"
             grep -iE "buffer size|flash|image_tokens|encoded in|n_tokens_batch|warmup|image size|slice|prompt eval|abort|assert" err.txt | sort -u | head -40
             echo "--- answer"; cat out.txt | tail -40
           }
