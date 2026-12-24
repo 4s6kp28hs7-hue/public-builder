@@ -12,7 +12,7 @@ window.runWasm = function (b64, files, dir, name, args, opts) {
       await syncFiles(files, dir);
       const FS = pyodide.FS;
       const module = opts.module ? opts.module : opts.url ? await langModule(opts.url) : await WebAssembly.compile(opts.bytes || unbase64(b64));
-      let mem = null;
+      let mem = null, inst = null;
       const decs = [null, new TextDecoder(), new TextDecoder()];
       const pend = ['', '', ''];
       const enc = new TextEncoder();
@@ -158,7 +158,7 @@ window.runWasm = function (b64, files, dir, name, args, opts) {
           try {
             for (let i = 0; i < n; i++) {
               const p = dv().getUint32(iovs + i * 8, true), l = dv().getUint32(iovs + i * 8 + 4, true);
-              const std = stdOf(fd);
+              const std = opts.mixed && stdOf(fd) === 2 ? 1 : stdOf(fd);
               if (std === 1 || std === 2) {
                 emit(std, decs[std].decode(u8().slice(p, p + l), { stream: true }));
                 w += l;
@@ -179,6 +179,8 @@ window.runWasm = function (b64, files, dir, name, args, opts) {
             for (let i = 0; i < n; i++) {
               const p = dv().getUint32(iovs + i * 8, true), l = dv().getUint32(iovs + i * 8 + 4, true);
               if (stdOf(fd) === 0) {
+                // printf("Number: ") and then scanf: a terminal shows the question before the answer (CRuntime.swift exports fflush)
+                if (inst && !inBuf.length && !stdinEOF && inst.exports.fflush) inst.exports.fflush(0);
                 const c = readStdin(l);
                 u8().set(c, p);
                 r += c.length;
@@ -196,6 +198,7 @@ window.runWasm = function (b64, files, dir, name, args, opts) {
           return 0;
         },
         fd_pread: function (fd, iovs, n, off, nr) {
+          if (stdOf(fd) >= 0) return 70;
           const f = fds.get(fd);
           if (!f || f.kind !== 'file') return 8;
           let r = 0, pos = Number(off);
@@ -211,6 +214,7 @@ window.runWasm = function (b64, files, dir, name, args, opts) {
           return 0;
         },
         fd_pwrite: function (fd, iovs, n, off, nw) {
+          if (stdOf(fd) >= 0) return 70;
           const f = fds.get(fd);
           if (!f || f.kind !== 'file') return 8;
           let w = 0, pos = Number(off);
@@ -420,7 +424,7 @@ window.runWasm = function (b64, files, dir, name, args, opts) {
       };
       const imports = { wasi_snapshot_preview1: new Proxy(wasi, { get: function (t, k) { return (k in t) ? t[k] : function () { return 52; }; } }), idle: { dup: dup } };
       if (opts.imports) opts.imports(imports, function () { return mem; }, function () { flushOut(); });
-      const inst = await WebAssembly.instantiate(module, imports);
+      inst = await WebAssembly.instantiate(module, imports);
       mem = inst.exports.memory;
       try {
         if (opts.start) opts.start(inst); else inst.exports._start();
@@ -432,6 +436,7 @@ window.runWasm = function (b64, files, dir, name, args, opts) {
       if (code === 134 && uncaught) post('info', 'The program stopped: an exception was thrown and no catch handled it (exit code 134)');
       else if (code !== 0 && !told) post('info', 'The program exited with code ' + code);
     } catch (e) {
+      if (opts.trap && opts.trap(e, tell)) { fds.forEach(function (f) { try { if (f.kind === 'file') pyodide.FS.close(f.stream); } catch (x) {} }); collectFiles(); post('done', ''); return; }
       const m = String((e && e.message) || e).replace(/ [(]evaluating '[^']*'[)]/, '');
       let why = '';
       if (m.indexOf('nreachable') >= 0) why = ' (abort() was called, an assert failed or an exception was not caught)';

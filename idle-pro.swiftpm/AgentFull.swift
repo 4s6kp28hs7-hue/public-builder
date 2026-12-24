@@ -163,7 +163,7 @@ extension AgentTools {
              description: "Type a line in the terminal of Idle Pro and press Return, like the user: python3 file.py, pip install x, ls, cd, clear, or a line for python3 interactive mode. Paths start from the folder where the terminal is (the open folder, until cd). Returns what it printed.",
              schema: schema(["command": str()], ["command"])),
         Spec(name: "debug",
-             description: "Use the debugger of Idle Pro (Python, JavaScript, TypeScript, C, C++, Java, C#, Go, PHP, Perl, Lua, Ruby). action start (path, breakpoints: line numbers) runs the file and stops at the first breakpoint; continue, step_over, step_into, step_out, step_back, reverse_continue move; stop ends it; state tells the line, the variables and the call stack; eval (expression) evaluates an expression of the language while paused; console reads the Debug Console.",
+             description: "Use the debugger of Idle Pro (Python, JavaScript, TypeScript, C, C++, Java, C#, Go, PHP, Perl, R, Zig, Lua, Ruby). action start (path, breakpoints: line numbers) runs the file and stops at the first breakpoint; continue, step_over, step_into, step_out, step_back, reverse_continue move; stop ends it; state tells the line, the variables and the call stack; eval (expression) evaluates an expression of the language while paused; console reads the Debug Console.",
              schema: schema(["action": choice(["start", "continue", "step_over", "step_into", "step_out", "step_back", "reverse_continue", "stop", "state", "eval", "console"]),
                              "path": str("The file to debug (start)"), "expression": str("Python to evaluate (eval)"),
                              "breakpoints": ints("Lines where to stop (start)")],
@@ -503,7 +503,7 @@ extension AgentTools {
             let q = py.term.inputPrompt ?? ""
             text += q.isEmpty ? "\n(still running after 60 seconds: remote interrupt stops it)"
                               : "\n\(q)\n(the program is waiting for input: send the answer with terminal_run)"
-        } else if py.term.inputPrompt != nil { text += "\n(the program is waiting for input: send the answer with terminal_run)" }
+        } else if let q = py.term.inputPrompt { text += (q.isEmpty ? "" : "\n" + q) + "\n(the program is waiting for input: send the answer with terminal_run)" }
         if let d = py.debug { text += "\n(the debugger stopped at line \(d.line): go on with the tool debug)" }
         else if (py.running || CBuild.shellBusy > 0) && py.term.inputPrompt == nil { text += "\n(still running after 60 seconds)" }
         return AgentResult(text: String(text.suffix(12_000)).isEmpty ? "(no output)" : String(text.suffix(12_000)))
@@ -574,7 +574,7 @@ extension AgentTools {
             if py.running { ran = true }
             if py.debug == nil && py.term.inputPrompt != nil && py.running { return }
             // a program just asked for takes a moment to start (from is nil)
-            if py.debug == nil && !py.running && (ran || i > 30) { return }
+            if py.debug == nil && !py.running && (ran || i > 30) && ClangHost.shared.state == .idle && !LangStore.shared.busy { return }
         }
     }
 
@@ -592,7 +592,7 @@ extension AgentTools {
             return lines.indices.contains(d.line - 1) ? lines[d.line - 1].trimmingCharacters(in: .whitespaces) : nil
         }) { out += ":  " + src }
         func vars(_ v: [DebugVar]) -> String {
-            v.prefix(60).map { "  \($0.name) (\($0.type)) = " + String($0.value.prefix(300)) }.joined(separator: "\n")
+            v.prefix(60).map { "  \($0.name)\($0.type.isEmpty ? "" : " (\($0.type))") = " + String($0.value.prefix(300)) }.joined(separator: "\n")
         }
         if !d.locals.isEmpty { out += "\nLocals:\n" + vars(d.locals) }
         if !d.globals.isEmpty { out += "\nGlobals:\n" + vars(d.globals) }

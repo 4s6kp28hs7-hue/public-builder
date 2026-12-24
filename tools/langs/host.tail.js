@@ -58,7 +58,7 @@ function runPHP(files, dir, o, base) {
 
 const kits = new Map();
 async function kitText(f) {
-  if (!kits.has(f)) kits.set(f, new TextDecoder().decode(await bytesOf('pyapp://localhost/lang/' + f)));
+  if (!kits.has(f)) kits.set(f, new TextDecoder().decode(await bytesOf((window.IDLE_LANG_BASE || 'pyapp://localhost/lang/') + f)));
   return kits.get(f);
 }
 
@@ -89,6 +89,10 @@ window.runLang = async function (files, dir, o) {
       runPHP(files, dir, o, base);
     } else if (o.lang === 'perl') {
       await runPerl(files, dir, o, base);
+    } else if (o.lang === 'r') {
+      await runR(files, dir, o, base);
+    } else if (o.lang === 'zig') {
+      await runZig(files, dir, o, base);
     } else if (o.lang === 'csharp') {
       await runCSharp(files, dir, o, base);
     } else throw new Error('unknown language ' + o.lang);

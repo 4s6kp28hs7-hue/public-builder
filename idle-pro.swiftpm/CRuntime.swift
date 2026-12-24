@@ -183,6 +183,8 @@ enum CBuild {
         args += sources
         if debug { args.append(hook) }
         if eh { args += ehLinkFlags }
+        // printf without a newline is shown before scanf waits: the page calls fflush(NULL) (tools/langs/wasi.part.js)
+        args.append("-Wl,--export=fflush")
         args += ["-o", "__idle_program.wasm"]
         var t = tree(files, sources: sources)
         if everything { t["__idle_inc"] = ["bits": ["stdc++.h": everyHeader]] as [String: Any] }

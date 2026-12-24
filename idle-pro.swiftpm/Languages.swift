@@ -223,6 +223,17 @@ enum LanguageCatalog {
                         builtins: ["print", "pairs", "ipairs", "type", "tostring", "tonumber", "require", "table",
                                    "string", "math", "io", "os", "error", "pcall", "setmetatable"],
                         comments: [#"--\[(=*)\[[\s\S]*?\]\1\]"#, dashC], strings: [#"\[(=*)\[[\s\S]*?\]\1\]"#, dq, sq])
+        d["zig"] = LangSpec(name: "Zig",
+                        keywords: ["addrspace", "align", "allowzero", "and", "asm", "break", "callconv", "catch", "comptime", "const", "continue",
+                                   "defer", "else", "enum", "errdefer", "error", "export", "extern", "fn", "for", "if", "inline",
+                                   "noalias", "noinline", "nosuspend", "opaque", "or", "orelse", "packed", "pub", "resume", "return",
+                                   "linksection", "struct", "suspend", "switch", "test", "threadlocal", "try", "union", "unreachable",
+                                   "var", "volatile", "while"],
+                        types: ["bool", "void", "noreturn", "type", "anyerror", "anyopaque", "anytype", "comptime_int", "comptime_float",
+                                "isize", "usize", "u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64", "u128", "i128", "f16", "f32", "f64", "f80", "f128"],
+                        constants: ["true", "false", "null", "undefined"],
+                        comments: [slashC], strings: [#"(?m)\\\\.*$"#, dq, sq],
+                        extra: [(#"@[A-Za-z_]\w*"#, \.keyword)])
         d["perl"] = LangSpec(name: "Perl",
                          keywords: ["my", "our", "local", "sub", "if", "elsif", "else", "unless", "while", "until", "for",
                                     "foreach", "last", "next", "redo", "return", "use", "no", "package", "require", "do",

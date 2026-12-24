@@ -17,7 +17,7 @@ window.syncFiles = async function (files, dir) { const FS = pyodide.FS; pyodide.
   for (const [f, t] of Object.entries(JSON.parse(files))) { FS.mkdirTree(('/home/pyodide/ws/' + f).replace(/[^/]*$/, '')); FS.writeFile('/home/pyodide/ws/' + f, t); } FS.mkdirTree('/home/pyodide/ws/' + dir); FS.chdir('/home/pyodide/ws/' + dir); };
 window.tree = function () { return JSON.parse(pyodide.runPython('import json,os\\njson.dumps({os.path.relpath(os.path.join(d,f),"/home/pyodide/ws"):open(os.path.join(d,f),"rb").read().decode("utf-8","replace")[:2000] for d,_,l in os.walk("/home/pyodide/ws") for f in l})')); };
 window.test = async function (o, files, dir, a, c) { out = []; answers = a; cmds = c; pauses = []; const t = performance.now(), done = new Promise(function (r) { finish = r; });
-  if (o.wasm) debugC(o.wasm, JSON.stringify(files), dir, o.file, o.args || [], o.debug); else runLang(JSON.stringify(files), dir, o); await done; return { out: out, pauses: pauses, ms: Math.round(performance.now() - t), files: tree() }; };
+  if (o.wasm && !o.debug) runWasm(o.wasm, JSON.stringify(files), dir, o.file, o.args || []); else if (o.wasm) debugC(o.wasm, JSON.stringify(files), dir, o.file, o.args || [], o.debug); else runLang(JSON.stringify(files), dir, o); await done; return { out: out, pauses: pauses, ms: Math.round(performance.now() - t), files: tree() }; };
 loadPyodide({ indexURL: '/py/' }).then(function (p) { window.pyodide = p; window.ok = true; }, function (e) { document.title = String(e); });
 ${js}
 </script><script src="/lang/host.js"></script>`;
@@ -27,7 +27,7 @@ const server = http.createServer((q, s) => {
   if (u === '/ts/host.js') { s.writeHead(200, { 'content-type': 'text/javascript' }); s.end(tsHost); return; }
   if (u === '/ts/typescript.tar.gz') { s.writeHead(200); s.end(fs.readFileSync(app + 'Assets.xcassets/TypeScript.dataset/typescript.tar.gz')); return; }
   if (u === '/') { s.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); s.end(page); return; }
-  const n = u.replace(/^\/(lang|py)\//, ''), f = (u.startsWith('/py/') ? [lab + '/node_modules/pyodide/' + n] : [here, here + '/java', here + '/go', here + '/php', here + '/perl', here + '/cs', lab + '/build'].map(d => d + '/' + n)).find(x => fs.existsSync(x) && fs.statSync(x).isFile());
+  const n = u.replace(/^\/(lang|py)\//, ''), f = (u.startsWith('/py/') ? [lab + '/node_modules/pyodide/' + n] : [here, here + '/java', here + '/go', here + '/php', here + '/perl', here + '/zig', here + '/cs', lab + '/build'].map(d => d + '/' + n)).find(x => fs.existsSync(x) && fs.statSync(x).isFile());
   if (!f) { s.writeHead(404); s.end(); return; }
   s.writeHead(200, { 'content-type': kinds[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(s);
 });

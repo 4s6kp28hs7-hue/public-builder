@@ -71,7 +71,38 @@ enum Languages {
         RunLanguage(id: "php", name: "PHP", version: "8.5", exts: ["php"], command: "php",
                     about: "The official PHP, in the app: it works offline at once. With SQLite (PDO), mbstring, JSON, dates, sessions; no web server, network, MySQL or fibers."),
         RunLanguage(id: "perl", name: "Perl", version: "5.42", exts: ["pl", "pm"], command: "perl",
-                    about: "The official Perl, in the app: it works offline at once. With its library (List::Util, POSIX, Data::Dumper, JSON::PP, Storable, Encode, Time::Piece, Test::More…); no modules of CPAN, processes or network.")
+                    about: "The official Perl, in the app: it works offline at once. With its library (List::Util, POSIX, Data::Dumper, JSON::PP, Storable, Encode, Time::Piece, Test::More…); no modules of CPAN, processes or network."),
+        RunLanguage(id: "r", name: "R", version: "4.6", exts: ["r"], command: "Rscript", repl: "R",
+                    about: "The official R (webR) with its standard packages: stats, graphics, utils, datasets, methods, grid. Plots open in the window of the plots. No packages of CRAN or network.",
+                    download: LangDownload(package: "webr@0.6.1", files: rFiles, transfer: "about 11 MB")),
+        RunLanguage(id: "zig", name: "Zig", version: "0.17", exts: ["zig"], command: "zig", repl: "",
+                    about: "The official compiler with LLVM and the whole standard library, zig test and zig fmt. The other .zig files of the folder work; no packages, zig build, threads or network.",
+                    download: LangDownload(package: "@ai-ecoverse/wasi-zig@0.17.1-2", files: [
+                        .init(path: "", name: "zig.tgz", bytes: 36_731_999, sha256: "233344df093ebdd77b006c571ee55e1176d7e91164161b02a1ad00c9250e9e87",
+                              urls: ["https://registry.npmjs.org/@ai-ecoverse/wasi-zig/-/wasi-zig-0.17.1-2.tgz",
+                                     "https://registry.yarnpkg.com/@ai-ecoverse/wasi-zig/-/wasi-zig-0.17.1-2.tgz"])
+                    ], transfer: "about 37 MB"))
+    ]
+    // what R needs of the webr package (the help pages and the maps stay out)
+    private static let rFiles: [LangDownload.File] = [
+        .init(path: "dist/R.js", name: "R.js", bytes: 785_875, sha256: "58859bae11bace1b95082d6de348b4501865df97fd48cf18c5eb66a9c665f44a"),
+        .init(path: "dist/R.wasm", name: "R.wasm", bytes: 18_653_928, sha256: "8111f2043558ffccd1f5230786c34405b000936e02da4847373d15229449fdb6"),
+        .init(path: "dist/libRblas.so", name: "libRblas.so", bytes: 384_530, sha256: "e1d923dc48c5161ed7fea282001d9f6ae9187776ea4adef9c5fb130eec271d9c"),
+        .init(path: "dist/libRlapack.so", name: "libRlapack.so", bytes: 1_895_617, sha256: "3de3362ba5bacf43fd635e67c2fa5021177e7c77b0d609df4e2c29df6ce8e488"),
+        .init(path: "dist/vfs/usr/lib/R/library/grDevices/libs.data.gz", name: "libs.data.gz", bytes: 1_567_768, sha256: "c79f9d92b491c17b895895d56743caee77f9f1f46847eb5a9e248800ef427d0c"),
+        .init(path: "dist/vfs/usr/lib/R/library/grDevices/libs.js.metadata", name: "libs.json", bytes: 103, sha256: "f0c76b3d22c74e1d020879e1852d577a8ad5a2f6b10ace2e2af89356976be8e5"),
+        .init(path: "dist/vfs/usr/lib/R/library/grDevices/afm.data.gz", name: "afm.data.gz", bytes: 953_823, sha256: "18f04a01f874c083bd9c16709d01ef0fcc8efc0f55a56ce2d63d69d5b23e2e22"),
+        .init(path: "dist/vfs/usr/lib/R/library/grDevices/afm.js.metadata", name: "afm.json", bytes: 6_816, sha256: "3e88061dfecc14c6cd1386be85d4fef59fe1f964312db41903e471ed74e7cf02"),
+        .init(path: "dist/vfs/usr/lib/R/library/grDevices/enc.data.gz", name: "enc.data.gz", bytes: 4_263, sha256: "a3eb7426cb6735533b5458e760da523a22bc3afab9d26b4d3470294b24fb4d98"),
+        .init(path: "dist/vfs/usr/lib/R/library/grDevices/enc.js.metadata", name: "enc.json", bytes: 960, sha256: "fd6fb479b499da19fe442318ac147bdda2557a087ff19acda5a220fbe6686617"),
+        .init(path: "dist/vfs/usr/lib/R/library/grDevices/fonts.data.gz", name: "fonts.data.gz", bytes: 273_155, sha256: "78f25175726a7d4cd5d0d294f8d49f22b9a091f42b10dc023e3c249d73f72eee"),
+        .init(path: "dist/vfs/usr/lib/R/library/grDevices/fonts.js.metadata", name: "fonts.json", bytes: 352, sha256: "a59f1e81fa5a21f6b6fb91b6a51ad9944cff3283d5891c9427a3702573b6d65c"),
+        .init(path: "dist/vfs/usr/lib/R/share.data.gz", name: "share.data.gz", bytes: 380_353, sha256: "fa808a43bff18d8a959a4f61db5348d3dd84c2413382aa37b7b49068fb45735f"),
+        .init(path: "dist/vfs/usr/lib/R/share.js.metadata", name: "share.json", bytes: 46_073, sha256: "3ccaab3b787ae8e377bb56fad19764772e6f1ddf90d47f10fbaef58921c7e9e2"),
+        .init(path: "dist/vfs/usr/share/fonts/NotoSans-Regular.ttf", name: "NotoSans-Regular.ttf", bytes: 431_364, sha256: "f3961a9cde016d41a4879aecda1474d3a36d6bf54fa0e4643de029cc2248b0e8"),
+        .init(path: "dist/vfs/usr/share/fonts/NotoSans-Bold.ttf", name: "NotoSans-Bold.ttf", bytes: 432_376, sha256: "87cb2d84472a7d66da659ee47b6cdb9552326e8c128245231f191b6ac72529d9"),
+        .init(path: "dist/vfs/usr/share/fonts/NotoSans-Italic.ttf", name: "NotoSans-Italic.ttf", bytes: 446_880, sha256: "678288f868807d4d64a6f3b51466871d117d915780381ce9d0ed4b3bcbd06d37"),
+        .init(path: "dist/vfs/usr/share/fonts/NotoSansMono-Regular.ttf", name: "NotoSansMono-Regular.ttf", bytes: 388_660, sha256: "87f8ce0522a6c99b743ee5fc75b4073cfdd575639119672828b7b9944b65b4f4")
     ]
 
     static func of(_ path: String) -> RunLanguage? {
@@ -103,7 +134,7 @@ enum Languages {
     // pyapp://localhost/lang/<name>: a file of the app, or a downloaded one
     static func appFile(_ name: String) -> (Data, String)? {
         let sets = ["host.js": "LangHost", "boot.lua": "LangBootLua", "boot.rb": "LangBootRuby", "lua.wasm": "LangLua", "java.bin": "LangJava", "go.bin": "LangGo",
-                    "php.wasm.gz": "LangPHP", "cs.bin": "LangCSharp", "perl.bin": "LangPerl", "boot.pl": "LangBootPerl"]
+                    "php.wasm.gz": "LangPHP", "cs.bin": "LangCSharp", "perl.bin": "LangPerl", "boot.pl": "LangBootPerl", "boot.R": "LangBootR", "zig.bin": "LangZig"]
         guard let set = sets[name], let d = NSDataAsset(name: set)?.data else { return nil }
         return (d, PyodideScheme.mime(name))
     }
@@ -225,24 +256,28 @@ extension PythonRunner {
                   debugging: bps != nil, call: "runLang(a[1], a[2], \(j));")
     }
 
-    // gofmt for Format Document: the new text, or an error (nothing to download, it's in the app)
-    func formatGo(_ text: String, done: @escaping (String?, String) -> Void) {
+    // gofmt and zig fmt for Format Document: the new text, or an error (for Go there is nothing to download, it's in the app)
+    func formatCode(_ text: String, zig: Bool, done: @escaping (String?, String) -> Void) {
+        if zig, let l = Languages.all.first(where: { $0.id == "zig" }), !Languages.isInstalled(l) {
+            done(nil, "Zig isn't on this iPad yet: run a .zig file (or Settings › Languages), then format again.")
+            return
+        }
         guard ready, !running else { done(nil, "Python is busy or still loading: try again in a moment."); return }
         let js = """
-        if (!window.goFormatText) await new Promise(function (ok, no) {
+        if (!window.zigFormatText) await new Promise(function (ok, no) {
           const s = document.createElement('script');
           s.src = 'pyapp://localhost/lang/host.js';
           s.onload = ok;
           s.onerror = no;
           document.head.appendChild(s);
         });
-        return await window.goFormatText(text);
+        return await (zig ? window.zigFormatText(text) : window.goFormatText(text));
         """
-        webView.callAsyncJavaScript(js, arguments: ["text": text], in: nil, in: .page) { r in
+        webView.callAsyncJavaScript(js, arguments: ["text": text, "zig": zig], in: nil, in: .page) { r in
             var parts: [String] = []
             if case .success(let v) = r { parts = v as? [String] ?? [] }
             guard parts.count == 2 else { done(nil, "The file couldn't be formatted."); return }
-            if parts[1].isEmpty { done(parts[0], "") } else { done(nil, "gofmt: " + parts[1]) }
+            if parts[1].isEmpty { done(parts[0], "") } else { done(nil, (zig ? "zig fmt: " : "gofmt: ") + parts[1]) }
         }
     }
 }
@@ -285,7 +320,7 @@ extension ContentView {
         if goTest && more.isEmpty && args.isEmpty { args = ["-v"] }
         let programArgs = args
         if echo {
-            let verb = l.id == "go" ? (goTest ? "go test -v" : "go run") : l.id == "csharp" ? "dotnet run" : l.command
+            let verb = l.id == "go" ? (goTest ? "go test -v" : "go run") : l.id == "csharp" ? "dotnet run" : l.id == "zig" ? "zig run" : l.command
             let cmd = "\(verb) \(shellCwd)/\(n)"
             if let e = extra { e.write(localPrompt(e) + cmd, .cmd) } else { echoCommand(cmd) }
         }
@@ -299,7 +334,7 @@ extension ContentView {
                 runner.compileFailed(file: n, line: 0, message: "\(l.name) isn't on this iPad yet")
                 return
             }
-            ws.loadTextFiles(forFile: l.id == "go" ? goModule(n) : ["csharp", "php", "perl"].contains(l.id) ? wholeProject(n) : n) { files in
+            ws.loadTextFiles(forFile: l.id == "go" ? goModule(n) : ["csharp", "php", "perl", "r"].contains(l.id) ? wholeProject(n) : n) { files in
                 runner.runLanguage(l, name: n, args: programArgs, files: files, debug: breakpoints, check: check, more: more)
             }
         }
@@ -330,7 +365,7 @@ extension ContentView {
         }
     }
 
-    // PHP, Perl and C#: a program uses folders above its own too (require __DIR__ . "/../src/x.php", the .csproj), so it gets the
+    // PHP, Perl, R and C#: a program uses folders above its own too (require __DIR__ . "/../src/x.php", the .csproj), so it gets the
     // whole first folder; not when there are too many files in it
     private func wholeProject(_ n: String) -> String {
         guard let top = n.split(separator: "/").first.map(String.init), top != n else { return n }
@@ -469,6 +504,91 @@ extension ContentView {
         return true
     }
 
+    // Rscript file.R [args], Rscript -e "code", R (interactive). false: the interactive mode
+    private func shellR(_ cmd: String, _ l: RunLanguage, _ args: [String], extra: TerminalSession?) -> Bool {
+        let out = ShellOut(py: py, extra: extra)
+        var rest = args
+        while let a = rest.first, a.hasPrefix("-") {
+            rest.removeFirst()
+            if a == "-e" {
+                guard let code = rest.first else { out.log("usage: Rscript -e \"mean(c(1, 2, 3))\"", .err); return true }
+                installed(l, extra) { self.langTool(l, extra, ["code": code, "args": Array(rest.dropFirst())]) }
+                return true
+            }
+            if a.hasPrefix("--file="), rest.isEmpty { rest = [String(a.dropFirst(7))] }
+        }
+        guard let a = rest.first else {
+            if cmd == l.repl { return false }
+            out.log("usage: Rscript file.R [args], Rscript -e \"code\", R (interactive)", .err)
+            return true
+        }
+        guard let rel = shellFile(cmd, a, out) else { return true }
+        runLanguageFile(rel, l, args: Array(rest.dropFirst()), extra: extra, echo: false)
+        return true
+    }
+
+    // zig run file.zig [-O ReleaseFast] [-- args], zig build-exe file.zig (only the errors), zig test file.zig, zig fmt, zig init
+    private func shellZig(_ l: RunLanguage, _ args: [String], extra: TerminalSession?) {
+        let out = ShellOut(py: py, extra: extra)
+        let sub = args.first ?? ""
+        let rest = Array(args.dropFirst())
+        switch sub {
+        case "version":
+            out.log("0.17.1 (WebAssembly, inside Idle Pro)", .out)
+        case "run", "test", "build-exe", "build-obj", "build-lib", "ast-check":
+            var flags: [String] = []
+            var program: [String] = []
+            var file: String?
+            var i = 0
+            while i < rest.count {
+                let a = rest[i]
+                if a == "--" { program = Array(rest[(i + 1)...]); break }
+                if a.hasPrefix("-") {
+                    flags.append(a)
+                    if ["-O", "--test-filter"].contains(a), i + 1 < rest.count { i += 1; flags.append(rest[i]) }
+                } else if file == nil {
+                    file = a
+                }
+                i += 1
+            }
+            guard let f = file else { out.log("usage: zig \(sub) file.zig" + (sub == "run" ? " [-O ReleaseFast] [-- args]" : ""), .err); return }
+            guard let rel = shellFile("zig", f, out) else { return }
+            let check = sub != "run" && sub != "test"
+            // the options that say where the files go have no meaning here
+            flags.removeAll { $0.hasPrefix("-femit") || $0.hasPrefix("--name") || $0.hasPrefix("-target") }
+            runLanguageFile(rel, l, args: program, extra: extra, echo: false, check: check, more: ["mode": sub == "test" ? "test" : "run", "flags": flags])
+        case "fmt":
+            var files: [String] = []
+            let names = rest.filter { !$0.hasPrefix("-") }
+            for a in names.isEmpty ? ["."] : names {
+                if a.hasSuffix(".zig") {
+                    guard let rel = shellFile("zig", a, out) else { return }
+                    files.append(rel)
+                } else {
+                    let d = shellFolder(a)
+                    files += ws.names.filter { $0.hasSuffix(".zig") && (d.isEmpty || $0.hasPrefix(d + "/")) }
+                }
+            }
+            guard !files.isEmpty else { out.log("no Zig files here", .err); return }
+            installed(l, extra) { self.langTool(l, extra, ["mode": "fmt", "files": files, "write": !rest.contains("--check")]) }
+        case "init":
+            guard !ws.names.contains((terms.here.isEmpty ? "" : terms.here + "/") + "src/main.zig") else { out.log("src/main.zig is already there", .err); return }
+            installed(l, extra) { self.langTool(l, extra, ["mode": "init"]) }
+        case "build", "fetch", "cc", "c++", "translate-c":
+            out.log("zig \(sub) isn't available: Zig in Idle Pro runs one program and the files it imports (zig run file.zig, zig test file.zig).", .err)
+        default:
+            out.log("usage: zig run file.zig [-O ReleaseFast] [-- args], zig test file.zig [--test-filter text], zig build-exe file.zig (only the errors), zig fmt [--check] [file.zig], zig init, zig version", sub.isEmpty || sub == "help" ? .out : .err)
+        }
+    }
+
+    // downloads a language if it isn't there, then goes on
+    private func installed(_ l: RunLanguage, _ extra: TerminalSession?, _ then: @escaping () -> Void) {
+        let out = ShellOut(py: py, extra: extra)
+        Task { @MainActor in
+            if await LangStore.shared.install(l, log: { t, k in out.log(t, k) }) { then() }
+        }
+    }
+
     // go run / build / vet file or folder, go test [flags] [folder], gofmt, go mod init: what Go does with the files of the folder
     private func shellGo(_ cmd: String, _ l: RunLanguage, _ args: [String], extra: TerminalSession?) {
         let out = ShellOut(py: py, extra: extra)
@@ -570,6 +690,8 @@ extension ContentView {
         if l.id == "csharp" && cmd != l.repl { shellDotnet(cmd, l, args, extra: extra); return }
         if l.id == "php" && shellPHP(l, args, extra: extra) { return }
         if l.id == "perl" && shellPerl(l, args, extra: extra) { return }
+        if l.id == "zig" { shellZig(l, args, extra: extra); return }
+        if l.id == "r" && shellR(cmd, l, args, extra: extra) { return }
         if let a = args.first(where: { !$0.hasPrefix("-") }), cmd != l.repl {
             guard let rel = shellFile(cmd, a, out) else { return }
             let rest = args.firstIndex(of: a).map { Array(args[(args.index(after: $0))...]) } ?? []
@@ -584,7 +706,7 @@ extension ContentView {
         }
         Task { @MainActor in
             guard await LangStore.shared.install(l, log: { t, k in out.log(t, k) }) else { return }
-            out.log(l.id == "lua" ? "os.exit() (or Stop) closes the interactive mode" : "exit\(l.id == "csharp" ? "()" : "") (or Stop) closes the interactive mode", .info)
+            out.log((l.id == "lua" ? "os.exit()" : l.id == "csharp" ? "exit()" : l.id == "r" ? "q()" : "exit") + " (or Stop) closes the interactive mode", .info)
             let place = shellPlace
             ws.loadTextFiles(forFile: nil) { files in runner.runLanguage(l, name: place, files: files, repl: true, more: ["file": ""]) }
         }
@@ -731,6 +853,19 @@ enum WordCompleter {
             "Enum": "GetValues GetNames Parse TryParse IsDefined", "BigInteger": "Pow Parse One Zero GreatestCommonDivisor ModPow",
             "": "Length Count Add AddRange Remove RemoveAt RemoveAll Insert Clear Contains ContainsKey ContainsValue TryGetValue TryAdd Keys Values Key Value ToString ToUpper ToLower Trim TrimStart TrimEnd Split Replace Substring IndexOf LastIndexOf StartsWith EndsWith PadLeft PadRight ToCharArray Equals CompareTo GetHashCode GetType Where Select SelectMany OrderBy OrderByDescending ThenBy ThenByDescending GroupBy Join First FirstOrDefault Last LastOrDefault Single SingleOrDefault Any All Sum Min Max Average MinBy MaxBy Aggregate Distinct DistinctBy Skip SkipWhile Take TakeWhile Reverse Concat Union Intersect Except Zip Chunk ToList ToArray ToDictionary ToHashSet Sort Find FindAll FindIndex Exists ForEach Push Pop Peek Enqueue Dequeue TryPop TryPeek TryDequeue AddFirst AddLast RemoveFirst RemoveLast Append AppendLine Next NextDouble Shuffle Invoke HasValue GetValueOrDefault Message StackTrace InnerException Year Month Day Hour Minute Second DayOfWeek AddDays AddMonths AddYears AddHours TotalSeconds TotalMilliseconds Elapsed ElapsedMilliseconds Start Stop Restart Result Wait ReadLine ReadToEnd WriteLine Write Flush Close Dispose"
         ],
+        "zig": [
+            "std": "debug mem fmt math heap ArrayList AutoHashMap StringHashMap HashMap array_hash_map testing process Io sort ascii unicode time Random json log enums meta crypto hash simd zig builtin",
+            "debug": "print assert panic", "mem": "Allocator eql copyForwards zeroes indexOf indexOfScalar lastIndexOf startsWith endsWith splitScalar splitSequence tokenizeScalar tokenizeAny trim trimStart trimEnd sort swap reverse concat join count containsAtLeast replaceOwned bytesAsSlice asBytes span order lessThan readInt writeInt",
+            "fmt": "allocPrint bufPrint parseInt parseFloat parseUnsigned comptimePrint", "math": "maxInt minInt inf nan pi e sqrt pow powi log log2 log10 exp sin cos tan atan2 clamp absCast divCeil divFloor divTrunc add sub mul gcd isNan isInf floatMax floatEps",
+            "heap": "ArenaAllocator FixedBufferAllocator page_allocator DebugAllocator MemoryPool", "testing": "expect expectEqual expectEqualStrings expectEqualSlices expectError expectApproxEqAbs allocator",
+            "process": "Init Args exit", "Io": "File Dir Writer Reader", "sort": "asc desc block heap insertion", "Random": "DefaultPrng init", "json": "parseFromSlice Stringify Value", "File": "stdout stdin stderr", "Dir": "cwd",
+            "ascii": "isDigit isAlphabetic isWhitespace isUpper isLower toUpper toLower eqlIgnoreCase", "log": "info warn err debug scoped",
+            "": "len ptr items append appendSlice pop deinit init put get getPtr contains remove count iterator next key_ptr value_ptr keys values print flush writeAll writeByte alloc free create destroy dupe realloc toOwnedSlice orderedRemove swapRemove insert clearRetainingCapacity ensureTotalCapacity capacity interface takeDelimiter random intRangeAtMost intRangeLessThan float boolean shuffle"
+        ],
+        "r": [
+            "()": "abs all any anyNA aggregate apply append array as.character as.Date as.factor as.integer as.logical as.numeric as.vector attr attributes barplot boxplot by cat cbind ceiling character choose class coef colMeans colnames colSums complete.cases cor cos crossprod cummax cumprod cumsum curve cut data.frame Date density det diag diff difftime dim dimnames do.call duplicated exists exp expand.grid factor factorial file.exists Filter floor for format formatC function gsub grepl head hist identical ifelse integer interaction intersect is.character is.function is.list is.na is.null is.numeric lapply legend length letters levels LETTERS lines list lm log log10 log2 lower.tri ls Map mapply match match.arg matrix max mean median merge message min mode months names nchar ncol nrow numeric NROW NCOL on.exit optim optimize optimise order outer par paste paste0 pie plot points polygon predict print prod quantile rank rbind read.csv read.table readline readLines readRDS Recall Reduce regmatches rep replace return rev rexp rm rnorm round rowMeans rownames rowSums rpois runif rbinom sample sapply saveRDS scale scan sd segments seq seq_along seq_len set.seed setdiff setNames sign sin solve sort source split sprintf sqrt stop stopifnot str strsplit strtoi structure sub subset substr sum summary switch Sys.Date Sys.time Sys.sleep t t.test table tail tan tapply text tolower toupper trimws trunc try tryCatch typeof union unique unlist unsplit upper.tri UseMethod vapply var vector Vectorize warning weekdays which which.max which.min while with within write.csv write.table writeLines xor abline axis nls glm anova residuals fitted ecdf integrate uniroot polyroot mtcars iris",
+            "": ""
+        ],
         // "()": the functions, suggested everywhere; "": after ->
         "perl": [
             "()": "print printf say sprintf chomp chop chr ord lc uc lcfirst ucfirst length substr index rindex reverse join split push pop shift unshift splice sort map grep keys values each exists delete defined undef scalar wantarray ref bless die warn eval require open close binmode eof readline opendir readdir closedir mkdir rmdir unlink rename chdir stat sprintf abs int sqrt sin cos atan2 exp log hex oct rand srand time localtime gmtime sleep local our pack unpack sum sum0 max min first any all none uniq shuffle reduce floor ceil strftime Dumper encode_json decode_json",
@@ -761,9 +896,12 @@ enum WordCompleter {
         if let n = AutoPair.char(ns, cursor), AutoPair.isWord(n) { return nil }
         var start = cursor
         while start > 0, let c = AutoPair.char(ns, start - 1), AutoPair.isWord(c) { start -= 1 }
+        // a name of R can have dots: read.csv
+        let dots = language == "r"
+        while dots, start > 0, let c = AutoPair.char(ns, start - 1), c == 46 || AutoPair.isWord(c) { start -= 1 }
         let range = NSRange(location: start, length: cursor - start)
         let prefix = ns.substring(with: range)
-        if let f = prefix.first, f.isNumber { return nil }
+        if let f = prefix.first, f.isNumber || f == "." { return nil }
         // not inside a comment or a string of this line
         let line = ns.lineRange(for: NSRange(location: start, length: 0))
         let before = ns.substring(with: NSRange(location: line.location, length: start - line.location))

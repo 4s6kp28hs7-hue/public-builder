@@ -14,8 +14,11 @@ const ctx = { console, Intl, TextEncoder, TextDecoder, WebAssembly, Map, Set, UR
     for (const [f, t] of Object.entries(JSON.parse(files))) { FS.mkdirTree(path.dirname('/home/pyodide/ws/' + f)); FS.writeFile('/home/pyodide/ws/' + f, t); }
     FS.mkdirTree('/home/pyodide/ws/' + dir); FS.chdir('/home/pyodide/ws/' + dir); },
   collectFiles: () => {},
-  fetch: async (u) => { const n = u.replace('pyapp://localhost/lang/', ''); const f = [here + '/' + n, here + '/java/' + n, here + '/go/' + n, here + '/php/' + n, here + '/perl/' + n, lab + '/build/' + n].find(x => fs.existsSync(x)); return f ? new Response(fs.readFileSync(f)) : { ok: false }; } };
-ctx.window = ctx; vm.createContext(ctx); vm.runInContext(fs.readFileSync(here + '/host.js', 'utf8'), ctx, { filename: 'host.js' });
+  fetch: async (u) => { const n = u.replace('pyapp://localhost/lang/', ''); const f = [here + '/' + n, here + '/java/' + n, here + '/go/' + n, here + '/php/' + n, here + '/perl/' + n, here + '/zig/' + n, lab + '/build/' + n].find(x => fs.existsSync(x)); return f ? new Response(fs.readFileSync(f)) : { ok: false }; } };
+// R runs in a frame of the page
+ctx.idleRealm = () => { const w = { console, TextDecoder, TextEncoder, performance, crypto, setTimeout, clearTimeout, URL, atob, btoa, Intl, Response, document: { currentScript: null, addEventListener() {}, querySelector() { return null; }, getElementById() { return null; } }, navigator: { userAgent: 'x', language: 'en' }, addEventListener() {}, location: { href: 'http://x/', pathname: '/' } };
+  w.window = w; w.self = w; vm.createContext(w); w.eval = s => vm.runInContext(s, w, { filename: 'R.js' }); w.WebAssembly = vm.runInContext('WebAssembly', w); return w; };
+ctx.btoa = btoa; ctx.window = ctx; vm.createContext(ctx); vm.runInContext(fs.readFileSync(here + '/host.js', 'utf8'), ctx, { filename: 'host.js' });
 export async function run(o, files, dir = '', a = [], c = []) {
   out = []; answers = a; cmds = c; pauses = [];
   const t = performance.now(); const done = new Promise(r => finish = r);
@@ -28,3 +31,4 @@ export async function cpp(b64, files, dir, a = []) {
   out = []; answers = a; cmds = []; pauses = []; const t = performance.now(); const done = new Promise(r => finish = r);
   ctx.runWasm(b64, JSON.stringify(files), dir, 'a.cpp', []); await done; return { out, ms: Math.round(performance.now() - t) };
 }
+export const zigLab = ctx.zigLab;

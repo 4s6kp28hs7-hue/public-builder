@@ -78,6 +78,18 @@ export function area(s: Shape): number {
   }
 }
 ` }, 'a.ts', { 'a.ts': [10], 'geo.ts': [5] }, ['over', 'over', 'over', 'over', 'over', 'over', 'over']);
+await D('imports of TypeScript', { 'a.ts': `import def, { media as m, type Voto, K } from './voti';
+import * as tutto from './voti';
+const v: Voto[] = [{ valore: 27 }, { valore: 30 }];
+function f(m: number) {
+  return m + 1;
+}
+console.log(m(v), def(2), f(3), tutto.K, K);
+`, 'voti.ts': `export interface Voto { valore: number }
+export const K = 7;
+export function media(v: Voto[]): number { return v.reduce((s, x) => s + x.valore, 0) / v.length; }
+export default (x: number) => x * 2;
+` }, 'a.ts', { 'a.ts': [5, 7] }, ['eval:m(v) + def(4)', 'eval:const z = K + 1', 'eval:v = 3', 'eval:tutto.K', 'eval:"m"', 'continue', 'eval:m * 10', 'eval:m = 9', 'eval:K']);
 await D('type error', { 'a.ts': `const x: number = 'a';\n` }, 'a.ts', {}, []);
 await D('syntax error', { 'a.js': `let a = 1;\nlet b = ;\n` }, 'a.js', {}, []);
 await D('stop', { 'a.js': `setInterval(() => console.log('no'), 5);\nlet a = 1;\nconsole.log('no');` }, 'a.js', { 'a.js': [2] }, ['stop']);

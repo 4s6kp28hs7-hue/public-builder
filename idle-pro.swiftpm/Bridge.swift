@@ -132,6 +132,15 @@ final class BridgeClient: ObservableObject {
     the errors), perl -e "code" (also -ne, -pe…), perl alone (interactive). Its library (List::Util, POSIX, Data::Dumper,
     JSON::PP, Storable, Encode, Time::Piece, Test::More…), files, STDIN and the debugger (eval: any expression) work. Modules
     of the folder need use lib. Missing: modules of CPAN, sockets, fork, system and backticks.
+    R 4.6 (.R; the official one, webR, downloaded the first time, about 11 MB) too: run_file, or in the terminal Rscript file.R
+    [args], Rscript -e "code", R alone (interactive). Its standard packages (stats, graphics, utils, datasets, methods, grid),
+    readline() and readLines("stdin"), source() of other files, files and the debugger (eval: any expression, x <- value) work;
+    every plot opens in the window of the plots, png() and pdf() write files. Missing: packages of CRAN (ggplot2, dplyr…), network.
+    Zig 0.17 (.zig; the official compiler with LLVM, downloaded the first time, about 37 MB) too: run_file (a file with only
+    tests runs them), or in the terminal zig run file.zig [-O ReleaseFast] [-- args], zig test file.zig, zig build-exe file.zig
+    (only the errors), zig fmt [--check], zig init. The files that it imports have to be in its folder or under it. main can take
+    init: std.process.Init (init.gpa, init.io, init.minimal.args); a panic and an error of main say their lines, the debugger
+    works (eval: expressions with variables, fields, [i], .?, .*, x = value; no calls). Missing: zig build, packages, threads, network.
     C# 14 (.cs; .NET 10 and Roslyn, downloaded the first time, about 23 MB) too: run_file on a file with top-level statements or
     Main (the other files of its .csproj, or of its folder when it uses their classes, are compiled with it), or in the terminal
     dotnet run [file.cs | --project folder] [-- args], dotnet build (only the errors, CSxxxx with file(line,col)), dotnet new

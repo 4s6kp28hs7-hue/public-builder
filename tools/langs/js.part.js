@@ -5,7 +5,8 @@
 // $w, $b and $l follow await and yield (like Wait, Back and Leave of C#). For TypeScript the text is the JavaScript made by
 // tsc, and the lines are the ones of the .ts (r.maps).
 class JsInstrument {
-  constructor(ts, file, text, map, all) {
+  constructor(ts, file, text, map, all, imports) {
+    this.imports = imports;                  // TypeScript: what the .ts imports (jsImports)
     this.ts = ts; this.file = file; this.map = map; this.all = all;        // all: the stops of the program
     this.src = ts.createSourceFile(file, text, ts.ScriptTarget.ES2023, true, ts.ScriptKind.JS);
     this.text = text; this.edits = []; this.order = 0;
@@ -94,8 +95,14 @@ class JsInstrument {
         to = outer;
       }
     }
+    // the program says media, the JavaScript of tsc says voti_1.media
+    const im = this.imports, alias = {};
+    if (im) {
+      for (const l of [mine, outer, top]) for (let i = l.length - 1; i >= 0; i--) if (im.hidden.has(l[i])) l.splice(i, 1);
+      for (const n of Object.keys(im.names)) if (!had.has(n)) { to.push(n); alias[n] = im.names[n]; }
+    }
+    return [mine, outer, top, alias];
     function vars2(s) { for (const y of s.statements) if (!ts.isVariableStatement(y)) vars(y); }
-    return [mine, outer, top];
   }
   // is there a "this" worth showing
   self(n) {
@@ -109,7 +116,7 @@ class JsInstrument {
   stop(n, f) {
     const js = this.src.getLineAndCharacterOfPosition(this.start(n)).line + 1;
     const v = this.visible(n, f), id = this.all.stops.length;
-    this.all.stops.push({ line: this.map ? this.map[js] || js : js, file: this.file, func: f.name, locals: v[0].concat(v[1]), globals: v[2], self: this.self(n) });
+    this.all.stops.push({ line: this.map ? this.map[js] || js : js, file: this.file, func: f.name, locals: v[0].concat(v[1]), globals: v[2], alias: v[3], self: this.self(n) });
     return '$d(' + id + ',$f' + f.id + ')&&$s($e=>eval($e))';
   }
   statement(s, f) {
@@ -313,10 +320,13 @@ class JsDebug extends PageDebug {
   }
   tell(ev) {
     const T = this;
+    const all = this.all, here = this.here;
     this.talk(function () { return T.snapshot(ev); }, function (src) {
       try {
         let v;
-        try { v = ev('(' + src + '\n)'); } catch (e) { if (!e || e.name !== 'SyntaxError') throw e; v = ev(src); }
+        const al = all.stops[here].alias || {}, used = Object.keys(al).filter(function (n) { return new RegExp('(^|[^\\w$.])' + n.replace(/\$/g, '\\$') + '(?![\\w$])').test(src); });
+        const given = used.length ? 'const ' + used.map(function (n) { return n + '=' + al[n]; }).join(',') + ';' : '';
+        try { v = ev(given ? '(()=>{' + given + 'return (' + src + '\n)})()' : '(' + src + '\n)'); } catch (e) { if (!e || e.name !== 'SyntaxError') throw e; v = ev(given ? '{' + given + src + '\n}' : src); }
         return [jsShow(v), false];
       } catch (e) { return [e && e.name ? e.name + ': ' + e.message : jsShow(e), true]; }
     });
@@ -328,7 +338,7 @@ class JsDebug extends PageDebug {
       const l = [];
       for (const n of list) {
         // a let or const that isn't there yet can't be read
-        try { const v = ev(n); l.push([n, v === undefined ? '' : jsType(v), jsShow(v)]); } catch (e) {}
+        try { const al = s.alias && s.alias[n], v = ev(al || n); if (al && v === undefined) continue; l.push([n, v === undefined ? '' : jsType(v), jsShow(v)]); } catch (e) {}
         if (l.length >= 80) break;
       }
       return l;
@@ -360,6 +370,25 @@ function pageScript(url) {
   });
 }
 
+// The names a .ts file imports and what they are in its JavaScript: {names: {media: 'voti_1.media'}, hidden: voti_1…}
+function jsImports(ts, file, text, js) {
+  const mods = {}, names = {}, hidden = new Set();
+  let m;
+  const re = /^(?:const|var|let) ([\w$]+_\d+) = (?:__import\w+\()?require\((["'])(.*?)\2\)/gm;
+  while ((m = re.exec(js))) { hidden.add(m[1]); (mods[m[3]] = mods[m[3]] || []).push(m[1]); }
+  for (const h of js.matchAll(/^var (__\w+) = \(this && this\.\1\)/gm)) hidden.add(h[1]);        // what tsc adds: __importStar…
+  if (!hidden.size) return null;
+  const src = ts.createSourceFile(file, text, ts.ScriptTarget.ES2023, false, /x$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  for (const s of src.statements) {
+    if (!ts.isImportDeclaration(s) || !s.importClause || s.importClause.isTypeOnly) continue;
+    const c = s.importClause, l = mods[s.moduleSpecifier.text], v = l && (l.length > 1 ? l.shift() : l[0]);
+    if (!v) continue;
+    if (c.name) names[c.name.text] = v + '.default';
+    if (c.namedBindings && c.namedBindings.elements) for (const e of c.namedBindings.elements) if (!e.isTypeOnly) names[e.name.text] = v + '[' + JSON.stringify((e.propertyName || e.name).text) + ']';
+  }
+  return { names: names, hidden: hidden };
+}
+
 // Debug on a .js or a .ts file. entry: its path in the open folder
 async function debugJS(files, dir, o) {
   if (!window.idleTS) await pageScript((window.IDLE_TS_BASE || 'pyapp://localhost/ts/') + 'host.js');
@@ -368,7 +397,11 @@ async function debugJS(files, dir, o) {
   const dbg = new JsDebug(o.debug, all);
   const extra = {
     entry: entry, modules: {}, maps: {},
-    prepare: function (p, text) { return p.endsWith('.json') ? text : new JsInstrument(window.ts, p, text, extra.maps[p], all).run(); },
+    prepare: function (p, text) {
+      if (p.endsWith('.json')) return text;
+      const im = window.idleTS.isTS(p) && map[p] !== undefined ? jsImports(window.ts, p, map[p], text) : null;
+      return new JsInstrument(window.ts, p, text, extra.maps[p], all, im).run();
+    },
     enter: function (w) { dbg.hooks(w); },
     // the code asked for by "stop": what still waits (timers, promises) doesn't start
     over: function () { return !!dbg.stopped; }

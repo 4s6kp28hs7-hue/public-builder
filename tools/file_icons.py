@@ -51,6 +51,7 @@ TYPES = [
         ("haskell", "Haskell", ".hs", "haskell", "haskell"),
         ("elixir", "Elixir", ".ex .exs", "elixir", "elixir"),
         ("erlang", "Erlang", ".erl", "erlang", "erlang"),
+        ("zig", "Zig", ".zig", "zig", "zig"),
         ("clojure", "Clojure", ".clj", "clojure", "clojure"),
         ("fsharp", "F#", ".fs", "fsharp", "fsharp"),
         ("vb", "Visual Basic", ".vb", "visualstudio", "visualbasic"),

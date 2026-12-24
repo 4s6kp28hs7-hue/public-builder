@@ -13,7 +13,7 @@ export async function build(pack, ehDir, files, sources, flags, debug = true) {
   args.push(...sources);
   if (debug) args.push(cpp ? '__idle_dbg.cpp' : '__idle_dbg.c');
   if (cpp) args.push('-L__idle_eh/lib', '-lunwind', '__idle_eh/lib/idle_catch.o', '-Wl,--wrap=__main_void');
-  args.push('-o', 'p.wasm');
+  args.push('-Wl,--export=fflush', '-o', 'p.wasm');
   let diag = ''; const dec = new TextDecoder(), sink = b => { if (b) diag += dec.decode(b, { stream: true }); };
   try { const o = await mod.runClang(args, root, { stdout: sink, stderr: sink }); return { wasm: o['p.wasm'], diag }; } catch (e) { return { diag: diag || String(e) }; }
 }

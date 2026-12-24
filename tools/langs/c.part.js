@@ -54,7 +54,7 @@ const DW = { 0x01: 'array', 0x02: 'class', 0x04: 'enum', 0x05: 'param', 0x0b: 'b
   0x16: 'typedef', 0x17: 'union', 0x1c: 'base', 0x1f: 'memptr', 0x21: 'range', 0x24: 'prim', 0x26: 'const', 0x28: 'enumerator', 0x2e: 'sub', 0x2f: 'tparam', 0x34: 'var', 0x35: 'volatile',
   0x37: 'const', 0x39: 'ns', 0x3b: 'none', 0x42: 'ref', 0x47: 'const' };
 const DWA = { 0x02: 'loc', 0x03: 'name', 0x0b: 'size', 0x0d: 'bits', 0x11: 'low', 0x12: 'high', 0x1c: 'value', 0x2f: 'upper', 0x31: 'origin', 0x34: 'artificial', 0x37: 'count', 0x38: 'at', 0x3a: 'file',
-  0x3b: 'line', 0x3c: 'decl', 0x3e: 'enc', 0x40: 'frame', 0x47: 'spec', 0x49: 'type', 0x55: 'ranges', 0x6b: 'bitAt', 0x10: 'lines', 0x1b: 'dir' };
+  0x3b: 'line', 0x3c: 'decl', 0x3e: 'enc', 0x40: 'frame', 0x47: 'spec', 0x49: 'type', 0x55: 'ranges', 0x6e: 'link', 0x6b: 'bitAt', 0x10: 'lines', 0x1b: 'dir' };
 
 // What DWARF 4 says of the user's files. known(path) → is it a file of the folder
 class Dwarf {
@@ -120,7 +120,7 @@ class Dwarf {
       if (first) {
         first = false;
         u.name = String(d.name || '').replace(/^(\.?\/)+/, '');
-        if (!this.known(u.name)) { skip = true; break; }
+        if (!this.every && !this.known(u.name)) { skip = true; break; }
         u.files = this.lines(d.lines);
         this.units.push(u);
       }
@@ -180,6 +180,7 @@ class Dwarf {
         d.end = d.highIs === 1 ? d.high : d.low + d.high;
         d.title = this.title(own);
         const file = u.files[(o && o.file) || (s && s.file) || 0];
+        d.at = file;
         if (this.known(file)) this.funcs.push(d);
         for (const k of d.kids || []) if (k.tag === 'var' || k.tag === 'block') this.statics(k, d);
         return;
@@ -204,10 +205,12 @@ class Dwarf {
   }
 }
 
-// Writes the calls in the code. Gives back the new module and all = {stops, funcs}
-function cInstrument(u8, files) {
-  const parts = wasmParts(u8), dw = new Dwarf(parts.custom, function (f) { return files[f] !== undefined; });
-  const all = { stops: [null], funcs: [], dw: dw };
+// Writes the calls in the code. Gives back the new module and all = {stops, funcs}. how (Zig): {dwarf: class, light: no debugger,
+// panic, trace: names of the functions that say where an error is}
+function cInstrument(u8, files, how) {
+  const parts = wasmParts(u8), H = how || {}, mineOnly = function (f) { return files[f] !== undefined; }, dw = new (H.dwarf || Dwarf)(parts.custom, mineOnly);
+  const all = { stops: [null], funcs: [], dw: dw, marks: [null], byNumber: new Map() }, special = new Map();
+  if (how) for (const e of wasmNames(parts.custom)) { if (H.panic.test(e[1])) special.set(e[0], 'mark'); else if (H.trace.test(e[1])) special.set(e[0], 'trace'); }
   // the numbers of the three functions
   const imp = parts.list.find(function (s) { return s.id === 2; }), code = parts.list.find(function (s) { return s.id === 10; }), call = {};
   let r = new Bytes(u8, imp.start), nf = 0;
@@ -231,6 +234,7 @@ function cInstrument(u8, files) {
   for (let i = 0; i < count; i++) {
     const size = r.uleb(), start = r.p, end = start + size, low = start - code.start, f = byStart.get(low);
     if (!f) { put(leb(size)); put(u8.subarray(start, end)); r.p = end; continue; }
+    all.byNumber.set(nf + i, f);
     // where the frame is: a local (after the first lines) or the stack pointer itself
     let base = [0x23, 0];
     if (f.frame && f.frame[0] === 0xed) { const x = new Bytes(f.frame, 1), kind = x.u8(), n = kind === 3 ? x.u32() : x.uleb(); base = kind === 0 ? [0x20].concat(leb(n)) : [0x23].concat(leb(n)); }
@@ -241,16 +245,21 @@ function cInstrument(u8, files) {
     const mine = []; for (let k = ri; k < dw.rows.length && dw.rows[k].addr < f.end; k++) mine.push(dw.rows[k]);
     if (!mine.some(function (x) { return x.pro; }) && mine.length) mine[Math.min(1, mine.length - 1)].pro = true;
     for (const x of mine) { if (x.pro) ready = true; if (ready && x.stmt) { rows.set(x.addr, x); any = true; } }
-    let from = start;
+    if (H.light) rows.clear();
+    let from = start, near = 0, now = null;
     for (let n = r.uleb(); n > 0; n--) { r.uleb(); r.sleb(); }
     const flush = function (to) { if (to > from) body.push(u8.subarray(from, to)); from = to; };
     flush(r.p);
-    body.push(new Uint8Array([0x41].concat(sleb(fi), [0x23, 0, 0x10], leb(call.enter))));
+    if (!H.light) body.push(new Uint8Array([0x41].concat(sleb(fi), [0x23, 0, 0x10], leb(call.enter))));
+    // the parameters whose address is in a local (Zig): told once, -1 for the first
+    f.byLocal = [];
+    if (!H.light && how) for (const k of f.kids || []) if (k.tag === 'param' && k.loc && k.loc[0] === 0xed && k.loc[1] === 0 && k.loc.length < 5) { const n = new Bytes(k.loc, 2).uleb(); f.byLocal.push(n); body.push(new Uint8Array([0x41].concat(sleb(-f.byLocal.length), [0x20], leb(n), [0x10], leb(call.enter)))); }
     const bye = new Uint8Array([0x41].concat(sleb(fi), [0x10], leb(call.leave)));
     let seen = {}, wait = null;
     while (r.p < end) {
       const at = r.p, op = u8[at];
       wait = rows.get(at - code.start) || wait;
+      while (near < mine.length && mine[near].addr <= at - code.start) now = mine[near++];
       // the start of a loop: the call goes inside, so it's made at every turn
       if (wait && (op === 0x02 || op === 0x03)) { wasmSkip(r); continue; }
       const x = wait; wait = null;
@@ -261,6 +270,17 @@ function cInstrument(u8, files) {
         flush(at);
         body.push(new Uint8Array([0x41].concat(sleb(id), base, [0x10], leb(call.line))));
       }
+      if (special.size && op === 0x10) {
+        const c = new Bytes(u8, at + 1), kind = special.get(c.uleb());
+        if (kind && now) {
+          flush(at);
+          body.push(new Uint8Array([0x41].concat(sleb(all.marks.length), [0x10], leb(call[kind]))));
+          all.marks.push({ line: now.line, file: now.file, col: now.col || 1, func: f.title });
+          // the panic goes on, returnError is replaced
+          if (kind === 'trace') { r.p = c.p; from = c.p; continue; }
+        }
+      }
+      if (H.light) { if (at === end - 1) { r.p = end; break; } wasmSkip(r); continue; }
       if (op === 0x0f || op === 0x12 || op === 0x13 || at === end - 1) { flush(at); body.push(bye); }
       if (at === end - 1) { r.p = end; break; }
       wasmSkip(r);
@@ -791,8 +811,10 @@ class CDebug extends PageDebug {
     return {
       enter: function (f, sp) {
         // a function that ended by an exception didn't say it: its frame was lower than this one can be
-        const s = T.stack; while (s.length && s[s.length - 1].base < sp) s.pop();
-        s.push({ f: f, base: sp, stop: 0, told: 0, line: 0 });
+        const s = T.stack;
+        if (f < 0) { s[s.length - 1].by[T.all.funcs[s[s.length - 1].f].byLocal[-f - 1]] = sp; return; }
+        while (s.length && s[s.length - 1].base < sp) s.pop();
+        s.push({ f: f, base: sp, stop: 0, told: 0, line: 0, by: {} });
       },
       leave: function (f) { const s = T.stack; for (let i = s.length - 1; i >= 0; i--) if (s[i].f === f) { s.length = i; return; } },
       line: function (id, base) { T.at(id, base); }
@@ -812,7 +834,7 @@ class CDebug extends PageDebug {
     if (before === S.line && x.told !== id) return;
     x.line = S.line; x.told = id;
     if (this.fast && !this.want.has(id) && s.length > this.raw) return;
-    this.talk(() => this.snapshot(), (src) => { try { return [new CEval(this.view, (n) => this.find(n)).run(src), false]; } catch (e) { return [String((e && e.message) || e), true]; } });
+    this.talk(() => this.snapshot(), (src) => { try { return [this.eval().run(src), false]; } catch (e) { return [String((e && e.message) || e), true]; } });
     if (this.stopped) throw { idleExit: 0 };
   }
   top() { return this.stack[this.stack.length - 1]; }
@@ -829,7 +851,7 @@ class CDebug extends PageDebug {
         // not yet: what is declared further on
         if (k.tag === 'var' && o.line !== undefined && (o.line > S.line || o.line === S.line && S.first) && S.file === dw.clean(k.unit.files[o.file || 0] || S.file)) continue;
         const r = new Bytes(k.loc), op = r.u8();
-        const a = op === 0x91 ? x.base + r.sleb() : op === 3 ? r.u32() : -1;
+        const a = op === 0x91 ? x.base + r.sleb() : op === 3 ? r.u32() : op === 0xed && k.loc[1] === 0 ? this.local(x, k) : -1;
         if (a >= 0) out.push({ name: o.name, t: dw.type(k) || dw.type(o), a: a, deep: d !== S.f });
       }
       inner.forEach(walk);
@@ -838,6 +860,8 @@ class CDebug extends PageDebug {
     // an inner variable hides the outer one with the same name
     return out.reverse().filter(function (v) { if (had.has(v.name)) return false; had.add(v.name); return true; }).reverse();
   }
+  local(x, k) { const a = x.by[new Bytes(k.loc, 2).uleb()]; return a === undefined ? -1 : a >>> 0; }
+  eval() { return new CEval(this.view, (n) => this.find(n)); }
   find(name) {
     const l = this.vars(), v = l.find(function (x) { return x.name === name; });
     if (v) return { t: v.t, a: v.a };

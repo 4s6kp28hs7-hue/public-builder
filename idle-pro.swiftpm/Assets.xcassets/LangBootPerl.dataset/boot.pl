@@ -127,11 +127,13 @@ sub snapshot {
     my $can = $seen{$key};
     unless ($can) {
         $can = []; my %got;
+        # declared in this function too: a local, also when another function after this one has the same name
+        my %here = map { $_->[0] => 1 } grep { $_->[1] >= $from && $_->[1] <= $to } @{names($file)};
         for my $x (reverse @{names($file)}) {
             my ($n, $at) = @$x;
             next if $got{$n}++;
             my $ok = eval "package $pack; use strict 'vars'; no warnings; \\$n; 1";
-            unshift @$can, [$n, $at >= $from && $at <= $to] if $ok;
+            unshift @$can, [$n, $here{$n}] if $ok;
         }
         $seen{$key} = $can;
     }

@@ -50,5 +50,14 @@ my $e = eval { M::bad(); 1 }; print "err $@";
 my @r = map { $_ * 2 } 1 .. 3;
 die "fine";
 `, 'p/lib/M.pm': `package M;\nuse strict;\nsub sq {\n  my $x = shift;\n  my $y = $x * $x;\n  return $y;\n}\nsub bad { die "male\\n" }\n1;\n` }, 'a.pl', { 'p/a.pl': [4, 7], 'p/lib/M.pm': [5] }, ['eval:$s + 1', 'watches:["$s","@r","$zz"]', 'eval:$s = 9', 'eval:nope(', 'eval:(1, "a")', 'eval:die "x"', 'over', 'continue', 'eval:$x = 6', 'over', 'back', 'over', 'out', 'continue', 'continue'], { dir: 'p' });
+await D('the same name in many functions', { 'a.pl': `use strict;
+sub one { my ($self, $q) = @_;
+  $self->{n} += $q;
+  return $self }
+sub two { my ($self) = @_;
+  return $self->{n} }
+my $o = { n => 1 };
+one($o, 2); print two($o), "\\n";
+` }, 'a.pl', { 'a.pl': [3, 6] }, ['continue', 'continue']);
 await D('recursion and stop', { 'a.pl': `sub fib { my $n = shift; return $n if $n < 2; return fib($n - 1) + fib($n - 2) }\nprint fib(18), "\\n";\n$x = 1; @y = (1);\nprint "no\\n";` }, 'a.pl', { 'a.pl': [2, 4] }, ['over', 'over', 'stop']);
 process.exit(0);
