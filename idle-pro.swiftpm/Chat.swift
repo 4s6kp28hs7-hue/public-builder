@@ -970,12 +970,15 @@ struct ChatView: View {
                     return .handled
                 }
             HStack(spacing: 6) {
-                VSMenuControl(id: "chat.mode", label: "Mode of the chat (Ask / Agent)", value: store.mode.rawValue) {
-                    ChatMode.allCases.map { m in VSMenuItem.item(m.rawValue, checked: store.mode == m) { store.mode = m } }
-                } content: {
-                    Text(store.mode.rawValue).font(.system(size: 11)).foregroundStyle(VS.fg)
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
+                // the local models only answer: there is no Agent mode to choose
+                if chat.localModel == nil {
+                    VSMenuControl(id: "chat.mode", label: "Mode of the chat (Ask / Agent)", value: store.mode.rawValue) {
+                        ChatMode.allCases.map { m in VSMenuItem.item(m.rawValue, checked: store.mode == m) { store.mode = m } }
+                    } content: {
+                        Text(store.mode.rawValue).font(.system(size: 11)).foregroundStyle(VS.fg)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
+                    }
                 }
                 modelMenu
                 Spacer()

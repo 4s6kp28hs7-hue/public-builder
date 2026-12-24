@@ -7,3 +7,4 @@ idle-pro.swiftpm/build.log
 .swiftpm/
 xcuserdata/
 tools/langs/host.js
+tools/codefit_test/cases.json

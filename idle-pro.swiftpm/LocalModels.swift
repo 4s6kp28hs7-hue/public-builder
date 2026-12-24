@@ -135,7 +135,7 @@ struct LocalFamily: Identifiable, Sendable {
                    repo: "unsloth/Qwen3.5-0.8B-GGUF", file: "Qwen3.5-0.8B-Q4_K_M.gguf", size: 533_000_000, least: 3, good: 4,
                    badges: [.fast, .tools, .thinking, .vision, .languages], format: .chatMLNoThink),
         LocalModel(id: "qwen3.5-2b", name: "Qwen3.5 2B", about: "Clearer answers while still small: explanations, errors, short functions.",
-                   repo: "unsloth/Qwen3.5-2B-GGUF", file: "Qwen3.5-2B-Q4_K_M.gguf", size: 1_280_000_000, least: 4, good: 6,
+                   repo: "unsloth/Qwen3.5-2B-GGUF", file: "Qwen3.5-2B-Q4_K_M.gguf", size: 1_280_000_000, least: 4, good: 4,
                    badges: [.tools, .thinking, .vision, .languages], format: .chatMLNoThink),
         LocalModel(id: "qwen3.5-4b", name: "Qwen3.5 4B", about: "A good balance for iPads with an M chip: code, explanations, longer texts.",
                    repo: "unsloth/Qwen3.5-4B-GGUF", file: "Qwen3.5-4B-Q4_K_M.gguf", size: 2_740_000_000, least: 6, good: 8,
@@ -150,8 +150,8 @@ struct LocalFamily: Identifiable, Sendable {
         LocalModel(id: "minicpm5-1b", name: "MiniCPM5 1B", about: "Light, for short pieces of code in English.",
                    repo: "openbmb/MiniCPM5-1B-GGUF", file: "MiniCPM5-1B-Q4_K_M.gguf", size: 688_000_000, least: 3, good: 4,
                    badges: [.fast, .code, .tools, .thinking], format: .chatMLNoThink),
-        LocalModel(id: "minicpm5-2b", name: "MiniCPM5 2B", about: "The strongest in code among the small ones. Ask in English.",
-                   repo: "openbmb/MiniCPM5-2B-GGUF", file: "MiniCPM5-2B-Q4_K_M.gguf", size: 1_560_000_000, least: 4, good: 6,
+        LocalModel(id: "minicpm5-2b", name: "MiniCPM5 2B", about: "The strongest in code among the small ones. Ask in English: in other languages it makes things up.",
+                   repo: "openbmb/MiniCPM5-2B-GGUF", file: "MiniCPM5-2B-Q4_K_M.gguf", size: 1_560_000_000, least: 4, good: 4,
                    badges: [.new, .code, .tools, .thinking], format: .chatMLNoThink),
     ])
 
@@ -786,6 +786,7 @@ struct ModelBadge: View {
 
 struct LocalModelsSection: View {
     @ObservedObject private var models = LocalModels.shared
+    @ObservedObject private var library = ChatLibrary.shared
     @State private var unfolded: Set<String> = []
     @FocusState private var focused: Bool
 
@@ -803,7 +804,14 @@ struct LocalModelsSection: View {
             }
             if !mine.isEmpty {
                 heading("ON THIS IPAD")
-                ForEach(mine) { m in card(m) }
+                ForEach(mine) { m in
+                    card(m)
+                    if models.openID == m.id, models.phase == .ready || models.phase == .answering { test }
+                }
+            }
+            if library.local != .notSupported {
+                heading("BUILT INTO THIS IPAD")
+                apple
             }
             if !models.here.contains(LocalModel.best.id) {
                 heading("RECOMMENDED")
@@ -813,8 +821,36 @@ struct LocalModelsSection: View {
             VStack(spacing: 8) { ForEach(LocalFamily.all) { f in family(f) } }
             Text("The labels say what a model is made for. In Idle Pro the local models answer questions for now: they don't change files or look at pictures yet. Models from Hugging Face, each with its own license.")
                 .font(.system(size: 11)).foregroundStyle(VS.descFg).fixedSize(horizontal: false, vertical: true)
-            if models.phase == .ready || models.phase == .answering { test }
             if !models.results.isEmpty { measured }
+        }
+        .onAppear { library.refreshLocal() }
+    }
+
+    // Apple's own model: nothing to download, only on the iPads with Apple Intelligence
+    private var apple: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Apple Intelligence").font(.system(size: 13, weight: .semibold)).foregroundStyle(VS.fg)
+            Text("Apple's model. In the chats it can also open your files, change them and run them.")
+                .font(.system(size: 12)).foregroundStyle(VS.fg.opacity(0.85)).fixedSize(horizontal: false, vertical: true)
+            Text(appleState).font(.system(size: 11)).foregroundStyle(library.local == .available ? VS.descFg : Color(hex: 0xE2C08D))
+                .fixedSize(horizontal: false, vertical: true)
+            ChipFlow {
+                ForEach([LocalModel.Badge.tools, .languages], id: \.self) { b in ModelBadge(text: b.rawValue, color: b.color) }
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(VS.border, lineWidth: 1))
+        .agentControl("localModels.apple", "Apple Intelligence: " + appleState, role: "text", action: nil)
+    }
+
+    private var appleState: String {
+        switch library.local {
+        case .available: return "Ready: choose it as the model of Local AI in a chat."
+        case .turnedOff: return "It is off: turn it on in the Settings of the iPad › Apple Intelligence & Siri."
+        case .downloading: return "iPadOS is still downloading it: try again later."
+        default: return "It can't be used now."
         }
     }
 
