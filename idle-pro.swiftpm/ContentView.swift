@@ -2008,7 +2008,7 @@ struct ContentView: View {
     }
 
     // the commands that are over when they return (gcc / g++ say themselves when clang has finished)
-    static let quickCommands: Set<String> = ["clear", "cls", "pwd", "cd", "ls", "echo", "cat", "whoami", "date", "history", "help", "exit",
+    static let quickCommands: Set<String> = ["clear", "cls", "pwd", "cd", "ls", "echo", "cat", "markitdown", "whoami", "date", "history", "help", "exit",
                                              "gcc", "g++", "clang", "clang++", "cc", "c++"]
 
     // the words of a command: quotes and \\ keep the spaces inside
@@ -2129,6 +2129,22 @@ struct ContentView: View {
                     ok = false
                 }
             }
+        case "markitdown":
+            // like Microsoft's command, for the extension MarkItDown: the Markdown goes next to the file
+            let given = parts.dropFirst().filter { !$0.hasPrefix("-") }.map { $0.hasPrefix("./") ? String($0.dropFirst(2)) : $0 }
+            if !ExtensionHost.shared.isRunning(MarkItDownExtension.id) {
+                py.log("markitdown: install the extension MarkItDown (Extensions view), then try again", .out)
+                ok = false
+            } else if given.count != 1 {
+                py.log("Usage: markitdown <file or folder>", .out)
+                ok = false
+            } else if let p = given.first, ws.isListed(p) || ws.folders.contains(p) {
+                py.log("Converting \(p)… (progress in the status bar, details in OUTPUT › MarkItDown)", .out)
+                ExtensionHost.shared.run(command: "markitdown.convert", args: [p])
+            } else {
+                py.log("markitdown: \(given.first ?? ""): No such file or directory", .out)
+                ok = false
+            }
         case "whoami":
             py.log("mobile", .out)
         case "date":
@@ -2136,7 +2152,7 @@ struct ContentView: View {
         case "history":
             for (i, h) in ShellPromptRow.history.enumerated() { py.log(String(format: "%5d  ", i + 1) + h, .out) }
         case "help":
-            py.log("Commands: python3 [file.py], pip install <package>, gcc / g++ / clang <files> [-o name], ./name, node <file.js>, tsx / ts-node <file.ts>, tsc [files] [--noEmit | --init], java <file.java>, javac <file.java>, go run / test / build / fmt, gofmt <file.go>, dotnet run / build / new, csc <file.cs>, csi, php [file.php], perl [file.pl], Rscript <file.R>, R, zig run / test / fmt, lua [file.lua], ruby [file.rb], irb, a && b, ls, cd <folder>, pwd, cat <file>, echo, clear, history, date, whoami, exit", .out)
+            py.log("Commands: python3 [file.py], pip install <package>, gcc / g++ / clang <files> [-o name], ./name, node <file.js>, tsx / ts-node <file.ts>, tsc [files] [--noEmit | --init], java <file.java>, javac <file.java>, go run / test / build / fmt, gofmt <file.go>, dotnet run / build / new, csc <file.cs>, csi, php [file.php], perl [file.pl], Rscript <file.R>, R, zig run / test / fmt, lua [file.lua], ruby [file.rb], irb, a && b, ls, cd <folder>, pwd, cat <file>, markitdown <file>, echo, clear, history, date, whoami, exit", .out)
         case "python", "python3", "py", ContentView.pythonPath, "/usr/bin/python3":
             if let e = extra { shellPythonExtra(Array(parts.dropFirst()), e) } else { shellPython(Array(parts.dropFirst())) }
         case "pip", "pip3":
@@ -2303,7 +2319,7 @@ struct WorkbenchChanges: ViewModifier {
         view.terms.attach(view.py)
         view.terms.onFilesWritten = { files in w.applyPythonWrites(files) }
         // the PDFs, images, zips… of the folder: Python sees them too (open(p, "rb"), os.listdir, ls)
-        let binaries: () -> (URL, [String: String])? = { [weak w] in w.map { ($0.rootURL, $0.binaryFilesForPython()) } }
+        let binaries: () -> (URL, [String: String], [String])? = { [weak w] in w.map { ($0.rootURL, $0.binaryFilesForPython(), $0.folders) } }
         view.py.workspace = binaries
         view.terms.workspace = binaries
         do {

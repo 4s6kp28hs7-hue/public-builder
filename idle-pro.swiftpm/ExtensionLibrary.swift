@@ -5,6 +5,7 @@ import Foundation
 
 extension ExtensionGallery {
     static let sources: [String] = [
+        MarkItDownExtension.source,
         """
         // @name Error Lens
         // @id idle.error-lens

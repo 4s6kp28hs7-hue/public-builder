@@ -726,6 +726,7 @@ final class ExtensionHost: ObservableObject {
         cleanUpMore(id)
     }
 
+    func isRunning(_ id: String) -> Bool { running[id] != nil }
     func name(_ id: String) -> String { running[id]?.name ?? manifest(id)?.name ?? id }
 
     func addError(_ ext: String, _ text: String, line: Int, stack: String = "") {

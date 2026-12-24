@@ -363,6 +363,10 @@ enum ExtensionDocs {
         // @permission python        (idle.python.run and idle.tests.run; the user can turn it off in its page)
     Reading the tests, their results and the coverage needs nothing.
 
+    idle.vision.recognizeText(path, { page: 0 }) → Promise of { lines: [{ text, x, y, w, h }], width, height }: the text of a
+        picture or of a scanned page of a PDF, read on the iPad (points from the top left; no permission needed)
+    idle.speech.transcribe(path, { language: "it-IT" }) → Promise of { text }: what is said in an audio or video file
+        (the user allows it the first time)
     idle.python.run(code) → Promise of {output, result, error, errorName, line}
         Runs Python in the app's Pyodide (also offline), in its own variables: they stay between calls (like a notebook
         whose kernel is the extension), apart from the user's programs. output = what it printed, result = repr of the
@@ -508,6 +512,8 @@ enum ExtensionDocs {
         executeCommand(id: string): Promise<any>;
       };
       config: { get(key: string): string; onDidChange(f: () => void): Disposable };
+      vision: { recognizeText(path: string, options?: { page?: number }): Promise<{ lines: { text: string; x: number; y: number; w: number; h: number }[]; width: number; height: number }> };
+      speech: { transcribe(path: string, options?: { language?: string }): Promise<{ text: string }> };
       python: { run(code: string): Promise<{ output: string; result: string | null; error: string | null; errorName?: string; line?: number }> };
       tests: {
         list(): Promise<TestInfo[]>;

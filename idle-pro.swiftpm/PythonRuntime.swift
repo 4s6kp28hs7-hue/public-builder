@@ -515,6 +515,16 @@ final class PyodideScheme: NSObject, WKURLSchemeHandler {
             return
         }
 
+        // MarkItDown: Microsoft's library and the converters of the app, for the extension (MarkItDown.swift)
+        if path.hasPrefix("/mid/") {
+            if let (data, mime) = MarkItDownFiles.file(String(path.dropFirst("/mid/".count))) {
+                respond(task, url, data, mime)
+            } else {
+                fail(task, URLError(.fileDoesNotExist))
+            }
+            return
+        }
+
         // TypeScript: the compiler in the app and the page code (TSRuntime.swift)
         if path.hasPrefix("/ts/") {
             if let (data, mime) = TSHost.file(String(path.dropFirst("/ts/".count))) {
@@ -684,7 +694,7 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
     var onFilesWritten: (([String: String]) -> Void)?     // the workspace saves what the program wrote
     // the folder and its files that aren't text (path → "size:date"): Python copies the new or changed ones
     // before each run, from pyapp://localhost/ws/… (served by PyodideScheme from the folder)
-    var workspace: (() -> (URL, [String: String])?)?
+    var workspace: (() -> (URL, [String: String], [String])?)?
     // Notebooks: the cell that is running, and who waits for each result
     @Published private(set) var cellBusy: String?
     private var cellReplies: [String: (NotebookCellResult) -> Void] = [:]
@@ -1254,6 +1264,7 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
 
     # the files that aren't text (PDFs, images…) copied by the page (syncBinaries): they stay between runs
     _ws_bins = "{}"
+    _ws_dirs = "[]"
     _ws_bin_snap = {}
 
     def _ws_stamp(full):
@@ -1293,6 +1304,12 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
             os.makedirs(os.path.dirname(full), exist_ok=True)
             with open(full, "w", encoding="utf-8") as fh:
                 fh.write(text)
+        # the empty folders too: open("data/x.txt", "w") failed in a folder just made
+        for p in json.loads(_ws_dirs or "[]"):
+            try:
+                os.makedirs(os.path.join(base, p), exist_ok=True)
+            except Exception:
+                pass
         d = os.path.join(base, rel) if rel else base
         os.makedirs(d, exist_ok=True)
         for k in list(sys.modules):
@@ -1636,7 +1653,8 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
     // each run), the new or changed ones are fetched from the app (pyapp://localhost/ws/…) and kept in Python's folder
     let pendingBins = null;
     const binStamps = {};
-    function setBins(b) { pendingBins = b || {}; }
+    let wsDirs = "[]";                                  // the folders, also the empty ones
+    function setBins(b, dirs) { pendingBins = b || {}; wsDirs = JSON.stringify(dirs || []); }
     async function syncBinaries() {
       if (!pendingBins) return;
       const want = pendingBins;
@@ -1674,6 +1692,7 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
     async function syncFiles(files, dir) {
       try { await syncBinaries(); } catch (e) {}
       try {
+        pyodide.globals.set("_ws_dirs", wsDirs);
         pyodide.globals.set("_ws_files", files);
         pyodide.globals.set("_ws_dir", dir);
         pyodide.runPython("_sync_ws(_ws_files, _ws_dir)");
@@ -2101,11 +2120,11 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
     // Tells the page which binary files the folder has (before the run that syncs the files): the page fetches
     // the new or changed ones from the scheme handler and puts them in Python's folder
     private func pushBinaries() {
-        guard let (root, bins) = workspace?() else { return }
+        guard let (root, bins, dirs) = workspace?() else { return }
         scheme.workspaceRoot = root
-        guard let d = try? JSONSerialization.data(withJSONObject: bins),
+        guard let d = try? JSONSerialization.data(withJSONObject: [bins, dirs] as [Any]),
               let j = String(data: d, encoding: .utf8) else { return }
-        webView.evaluateJavaScript("setBins(\(j))", completionHandler: nil)
+        webView.evaluateJavaScript("setBins(...\(j))", completionHandler: nil)
     }
 
     // A Run pressed while Python is still loading isn't lost any more: it waits here and starts by itself

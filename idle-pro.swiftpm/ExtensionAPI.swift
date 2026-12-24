@@ -643,6 +643,16 @@ enum ExtensionAPI {
           }
         },
 
+        // the text of a picture or of a page of a PDF (scanned), read on the iPad: recognizeText(path, {page: 0}) →
+        // Promise of {lines: [{text, x, y, w, h}], width, height} (points from the top left)
+        vision: {
+          recognizeText: function (path, o) { return call("recognizeText", [String(path), o || {}]); }
+        },
+        // what is said in an audio or video file: transcribe(path, {language: "it-IT"}) → Promise of {text}
+        speech: {
+          transcribe: function (path, o) { return call("transcribe", [String(path), o || {}]); }
+        },
+
         // phase 6 build B: the user's Python and the tests of the folder (run needs // @permission python)
         python: {
           // run(code) → Promise of {output, result, error, errorName, line}: in its own variables (kept between calls)

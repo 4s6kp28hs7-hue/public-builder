@@ -431,7 +431,7 @@ extension ExtensionHost {
             guard has(ext, "python") else { return (true, ExtensionHost.needPython("idle.python.run")) }
             return (true, ExtensionHost.later)
         default:
-            return (false, nil)
+            return mediaCall(ext, m, a)
         }
     }
 
@@ -470,7 +470,7 @@ extension ExtensionHost {
             if let e = r.error { d["error"] = e; d["errorName"] = r.ename; d["line"] = r.line } else { d["error"] = NSNull() }
             return d
         default:
-            return nil
+            return await mediaLater(ext, m, a)
         }
     }
 

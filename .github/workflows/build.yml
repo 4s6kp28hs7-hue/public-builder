@@ -55,6 +55,7 @@ jobs:
         run: |
           python3 tools/test_runner_embed.py --check | tee testrunner.txt
           python3 tools/langs/pack.py idle-pro.swiftpm --check
+          python3 tools/markitdown/build.py idle-pro.swiftpm --check
           { echo '### Runner dei test'; echo '```'; cat testrunner.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Versione Xcode
@@ -102,6 +103,9 @@ jobs:
           $PB -c "Delete :LSSupportsOpeningDocumentsInPlace" "$PLIST" 2>/dev/null || true
           $PB -c "Add :LSSupportsOpeningDocumentsInPlace bool true" "$PLIST"
           $PB -c "Print :UIFileSharingEnabled" "$PLIST"
+          # MarkItDown: la trascrizione dell'audio con il riconoscimento vocale di iPadOS
+          $PB -c "Delete :NSSpeechRecognitionUsageDescription" "$PLIST" 2>/dev/null || true
+          $PB -c "Add :NSSpeechRecognitionUsageDescription string Idle Pro writes down what is said in the audio and video files you convert to Markdown." "$PLIST"
           # "Apri con Idle Pro": Idle Pro compare nel foglio Condividi e in "Apri in…" per ogni tipo di file
           # (rango Alternate: non diventa l'app predefinita di niente)
           $PB -c "Delete :CFBundleDocumentTypes" "$PLIST" 2>/dev/null || true

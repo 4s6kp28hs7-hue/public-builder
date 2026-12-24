@@ -71,7 +71,7 @@ final class TerminalManager: ObservableObject {
     func place(_ s: TerminalSession?) -> String { places[s?.primary == false ? s?.number ?? 1 : 1] ?? "" }
     func move(_ s: TerminalSession?, to folder: String) { places[s?.primary == false ? s?.number ?? 1 : 1] = folder }
     var onFilesWritten: (([String: String]) -> Void)?
-    var workspace: (() -> (URL, [String: String])?)?           // the binary files Python sees (PythonRunner.workspace)
+    var workspace: (() -> (URL, [String: String], [String])?)?           // the binary files Python sees (PythonRunner.workspace)
     private var nextNumber = 2
 
     // every terminal after the first has its own Python: a limit keeps the memory of the iPad safe

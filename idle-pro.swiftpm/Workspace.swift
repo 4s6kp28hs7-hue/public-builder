@@ -709,7 +709,13 @@ final class Workspace: ObservableObject {
                 remoteOps?(.upload(path))
                 continue
             }
-            guard Workspace.isText(path) else { continue }
+            guard Workspace.isText(path) else {
+                // a PDF or a picture whose bytes happen to be text: before it was lost
+                try? FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+                Workspace.coordWrite(text, to: u)
+                remoteOps?(.upload(path))
+                continue
+            }
             try? FileManager.default.createDirectory(at: u.deletingLastPathComponent(),
                                                      withIntermediateDirectories: true)
             Workspace.coordWrite(text, to: u)
@@ -1061,15 +1067,10 @@ final class Workspace: ObservableObject {
             || documents.contains { $0.lowercased() == l }
     }
     
-    // A name without an extension becomes a .py file; .txt, .csv, .json… are kept
+    // The name is kept as it is written, also without an extension (like VS Code; asked by Tommaso on 24 Dec)
     func newFile(named raw: String, in folder: String = "") {
-        var name = Workspace.clean(raw)
+        let name = Workspace.clean(raw)
         guard !name.isEmpty, name != "." else { notice = "Please enter a file name."; return }
-        // a name without an extension becomes a .py file, except the known ones (Dockerfile, Makefile, LICENSE,
-        // README…) and the dotfiles (.gitignore, .env…), which are created as they are, like in VS Code
-        if Workspace.ext(name).isEmpty && !name.hasPrefix(".") && FileTypes.languageByName[name.lowercased()] == nil {
-            name += ".py"
-        }
         guard Workspace.isText(name) else {
             notice = "\(name) isn't a text file: only text files can be created here (code, .txt, .csv, .json, .md…)."; return
         }
