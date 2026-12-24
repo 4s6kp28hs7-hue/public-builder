@@ -4,6 +4,8 @@ on:
   workflow_dispatch:
     inputs:
       runner: { default: ubuntu-latest }
+      lines: { default: "60" }
+      words: { default: "700" }
       tokens: { default: "1024 512 256" }
 jobs:
   test:
@@ -21,11 +23,13 @@ jobs:
           python3 tools/vision_test/images.py
           C=$(find bin -name llama-mtmd-cli); chmod +x $C
           export LD_LIBRARY_PATH=$(dirname $C)
+          case "$(uname)" in Darwin) T="/usr/bin/time -l";; *) T="/usr/bin/time -v";; esac
           ask() { # tokens image question
             echo "=== $1 $2"
-            $C -m m.gguf --mmproj v.gguf -c 4096 -b 512 -ub 512 -n 220 --temp 0 --jinja --image-max-tokens $1 --image $2 -p "$3" -v > out.txt 2> err.txt || echo "FAILED $?"
-            grep -iE "buffer size|flash|image_tokens|encoded in|n_tokens_batch|warmup|image size|slice|prompt eval|abort|assert" err.txt | sort -u | head -40
-            echo "--- answer"; cat out.txt | tail -40
+            $T $C -m m.gguf --mmproj v.gguf -c 4096 -b 512 -ub 512 -n ${{ inputs.words }} --temp 0 --jinja --image-max-tokens $1 --image $2 -p "$3" --verbosity 4 > out.txt 2> err.txt || echo "FAILED $?"
+            grep -v " D " err.txt | grep -iE "buffer size|flash|image_tokens|encoded|decoded|warmup|image size|n_patches|prompt eval|abort|assert|memory" | grep -viE "llama_kv|load_tensors" | tail -40
+            grep -iE "maximum resident|peak memory footprint|Elapsed" err.txt
+            echo "--- answer"; tail -${{ inputs.lines }} out.txt
           }
           for t in ${{ inputs.tokens }}; do
             ask $t codice.png "Che errore c'è in questo codice e come lo correggo?"
