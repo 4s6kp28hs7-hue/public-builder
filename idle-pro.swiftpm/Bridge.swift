@@ -389,14 +389,17 @@ final class BridgeClient: ObservableObject {
             AppNotifications.shared.post("\(AIAgent.current.name) wanted to use \(name), which needs \"\(AgentAccess.level(of: name).title)\": change it in the AI panel › access")
         }
         let ev = BridgeEvent(name: name, title: AgentTools.title(name, args),
-                             detail: r.isError ? r.text : r.detail, failed: r.isError, undo: r.undo)
+                             detail: r.isError ? r.text : r.detail, failed: r.isError, undo: tools.noted(r.undo))
         events.insert(ev, at: 0)
         if events.count > 60 { events.removeLast(events.count - 60) }
     }
 
     func undo(_ ev: BridgeEvent) {
         guard let u = ev.undo, let i = events.firstIndex(where: { $0.id == ev.id }) else { return }
-        tools?.undo(u)
+        guard tools?.undo(u) == true else {
+            AppNotifications.shared.post("\(Workspace.displayName(u.path)) changed again on the same lines: nothing was undone.")
+            return
+        }
         events[i].undone = true
     }
 

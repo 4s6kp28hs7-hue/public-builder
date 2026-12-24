@@ -578,15 +578,16 @@ final class ChatConversation: ObservableObject, Identifiable {
         updateTool(c.id) {
             $0.status = r.isError ? .failed : .done
             $0.detail = r.detail.isEmpty && r.isError ? r.text : r.detail
-            $0.undo = r.undo
+            $0.undo = tools.noted(r.undo)
         }
         return r
     }
 
-    func undo(_ call: ChatToolCall, _ tools: AgentTools) {
-        guard let u = call.undo else { return }
-        tools.undo(u)
+    // false: those lines changed again later, nothing was done
+    func undo(_ call: ChatToolCall, _ tools: AgentTools) -> Bool {
+        guard let u = call.undo, tools.undo(u) else { return false }
         updateTool(call.id) { $0.undo = u; $0.undone = true }
         save()
+        return true
     }
 }

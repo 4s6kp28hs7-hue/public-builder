@@ -407,9 +407,33 @@ final class AgentTools {
     }
 
     // puts a file back as it was before Claude changed it
-    func undo(_ u: ChatUndo) {
-        guard let ws = ws else { return }
-        if let b = u.before { ws.agentWrite(u.path, b) } else { ws.delete(u.path) }
+    // false: the same lines were changed again after it (by the user or an AI): nothing is touched
+    func undo(_ u: ChatUndo) -> Bool {
+        guard let ws = ws else { return false }
+        let now: String? = ws.names.contains(u.path) ? ws.readText(u.path) : nil
+        guard let before = u.before else {
+            // a file it created: deleted only if nobody wrote in it since
+            guard let n = now else { return true }
+            guard n == u.after else { return false }
+            ws.delete(u.path)
+            return true
+        }
+        guard let after = u.after, let n = now else {
+            // a file it deleted comes back, unless there is a new one with that name; one deleted later stays deleted
+            guard u.after == nil, now == nil else { return false }
+            ws.agentWrite(u.path, before)
+            return true
+        }
+        guard let text = TextUndo.text(before: before, after: after, now: n) else { return false }
+        ws.agentWrite(u.path, text)
+        return true
+    }
+
+    // the change was just made: how it left the file
+    func noted(_ u: ChatUndo?) -> ChatUndo? {
+        guard var v = u, let ws = ws else { return u }
+        v.after = ws.names.contains(v.path) ? ws.readText(v.path) : nil
+        return v
     }
 }
 

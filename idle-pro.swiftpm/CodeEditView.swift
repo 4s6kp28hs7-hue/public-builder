@@ -60,7 +60,7 @@ extension ChatStore {
         tools.openFile?(e.path, e.lines.first { $0.kind == .added }?.new)
         let chat = current
         chat.note(e.message, ChatToolCall(id: UUID().uuidString, name: "edit_file", title: "Edited \(e.path)", status: .done,
-                                          detail: "+\(e.added) −\(e.removed)", undo: ChatUndo(path: e.path, before: e.old)))
+                                          detail: "+\(e.added) −\(e.removed)", undo: tools.noted(ChatUndo(path: e.path, before: e.old))))
         guard run, let go = runFile else { return }
         // the editor shows the new text first
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
@@ -71,6 +71,13 @@ extension ChatStore {
                 self?.toFix = bad ? e.message : nil
             }
         }
+    }
+
+    func undo(_ c: ChatToolCall) {
+        editNote = nil
+        guard !current.undo(c, tools), let u = c.undo,
+              let m = current.messages.first(where: { $0.blocks.contains { $0.tool?.id == c.id } }) else { return }
+        editNote = EditNote(message: m.id, text: "\(Workspace.displayName(u.path)) changed again on the same lines: nothing was undone. Undo the later change first.")
     }
 
     func askToFix() {

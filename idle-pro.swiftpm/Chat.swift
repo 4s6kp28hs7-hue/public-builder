@@ -31,6 +31,7 @@ struct ChatToolCall: Equatable, Codable {
 struct ChatUndo: Equatable, Codable {
     let path: String
     let before: String?
+    var after: String?               // what the change left: Undo takes back only its lines (nil = the file was deleted)
 }
 
 struct ChatBlock: Identifiable, Equatable, Codable {
@@ -953,9 +954,9 @@ struct ChatView: View {
                 if c.undone {
                     Text("Undone").font(.system(size: 11)).foregroundStyle(VS.descFg)
                 } else {
-                    Button("Undo") { chat.undo(c, store.tools) }
+                    Button("Undo") { store.undo(c) }
                         .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(VS.accent)
-                        .agentControl("chat.undo:" + c.title, "Undo: " + c.title) { chat.undo(c, store.tools) }
+                        .agentControl("chat.undo:" + c.title, "Undo: " + c.title) { store.undo(c) }
                 }
             }
         }
