@@ -203,6 +203,10 @@ extension ContentView {
                 .onAppear {
                     if let n = active { proxy.scrollTo(n) }
                 }
+                // less room (the chat opens): the active tab stays in sight
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { _ in
+                    if let n = active { proxy.scrollTo(n) }
+                }
             }
             .layoutPriority(1)
             if LaunchOptions.current.newTabButton { newTabButton(i) }

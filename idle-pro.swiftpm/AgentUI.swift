@@ -26,6 +26,9 @@ struct AgentControlInfo {
     var drag: String? = nil                     // what this control carries when dragged ("tab:…", "file:…")
     var drop: ((String) -> Bool)? = nil         // a place that accepts a drag (true: it was taken)
     var resize: ((CGFloat) -> Void)? = nil      // a sash: moved by this many points (right / down positive)
+
+    // the long-press menu of another control, in its same place: only long_press opens it
+    var isPressMenu: Bool { menuItems != nil && id.hasSuffix("/menu") }
 }
 
 // Layers: what is drawn over the rest (Settings, the palette, an open menu) hides from Claude what is under it
@@ -616,8 +619,9 @@ final class AgentUI {
         }
         // the control under the point then and now: if they differ, the screen changed
         // the whole window ("<id>.close") is never hit by a point: only a real control under it
+        // nor a long-press menu ("<id>/menu"): a tap doesn't open it, and it is as large as its control
         let then = shot.items.filter { $0.frame.contains(p) }.min { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }
-        let now = items(in: w).filter { $0.frame.contains(p) && $0.info.role != "window" }
+        let now = items(in: w).filter { $0.frame.contains(p) && $0.info.role != "window" && !$0.info.isPressMenu }
             .min { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }
         if then?.key != now?.key {
             return AgentResult(text: "The screen changed at (\(Int(x)), \(Int(y))) after your screenshot (there was " +
@@ -787,8 +791,20 @@ final class AgentUI {
             (fr as? UIKeyInput)?.deleteBackward()
             out = "Pressed Backspace."
         case "escape":
-            fr.resignFirstResponder()
-            out = "Pressed Escape: the keyboard left " + AgentUI.kind(of: fr) + "."
+            // in the code Escape first closes what is open, like the real key
+            if let tv = fr as? CodeTextView, tv.completionVisible {
+                tv.completionEscape()
+                out = "Pressed Escape: the list of suggestions closed."
+            } else if let tv = fr as? CodeTextView, tv.ghost != nil {
+                tv.ghostEscape()
+                out = "Pressed Escape: the suggested code went away."
+            } else if let tv = fr as? CodeTextView, !tv.extraSelections.isEmpty {
+                tv.escapeCursors()
+                out = "Pressed Escape: one cursor again."
+            } else {
+                fr.resignFirstResponder()
+                out = "Pressed Escape: the keyboard left " + AgentUI.kind(of: fr) + "."
+            }
         default:
             return AgentResult(text: "Unknown key \(key): use return, tab, backspace or escape.", isError: true)
         }
@@ -1039,7 +1055,7 @@ final class AgentUI {
             return AgentResult(text: "The window can't be captured now.", isError: true)
         }
         lastShot = Shot(date: Date(), scale: s,
-                        items: list.filter { $0.info.role != "window" }.map { (key: $0.key, frame: $0.frame) }, window: w)
+                        items: list.filter { $0.info.role != "window" && !$0.info.isPressMenu }.map { (key: $0.key, frame: $0.frame) }, window: w)
         remember(list)
         let size = "\(Int(w.bounds.width * s))×\(Int(w.bounds.height * s))"
         var text = "Screenshot of the Idle Pro window (\(size) pixels: tap_point and scroll use these pixels)."
@@ -1126,7 +1142,7 @@ final class AgentUI {
             return AgentResult(text: "The window can't be captured now.", isError: true)
         }
         lastShot = Shot(date: Date(), scale: s,
-                        items: list.filter { $0.info.role != "window" }.map { (key: $0.key, frame: $0.frame) }, window: w)
+                        items: list.filter { $0.info.role != "window" && !$0.info.isPressMenu }.map { (key: $0.key, frame: $0.frame) }, window: w)
         let seen = list.filter { $0.info.role != "window" }.count
         var text = gaps.isEmpty
             ? "AI coverage: \(seen) controls on screen, none missing ✓ (green = controls the AI can use)."

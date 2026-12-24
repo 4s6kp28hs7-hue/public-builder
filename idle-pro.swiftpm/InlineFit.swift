@@ -7,14 +7,15 @@ struct InlineFit: Equatable, Sendable {
     let head: String                 // the code before the line of the cursor (the last part of it)
     let line: String                 // that line, up to the cursor
     let after: String                // the code after it (the first part of it)
+    let rest: String                 // what closes the line after the cursor: the editor adds ) ] } and quotes by itself
 
     // nil: not a place for a suggestion
     init?(_ text: String, cursor: Int) {
         let ns = text as NSString
         guard cursor >= 0, cursor <= ns.length else { return nil }
         let lr = ns.lineRange(for: NSRange(location: cursor, length: 0))
-        let rest = ns.substring(with: NSRange(location: cursor, length: NSMaxRange(lr) - cursor))
-        guard InlineFit.blank(rest) else { return nil }              // only at the end of a line
+        guard let closing = InlineFit.closing(ns.substring(with: NSRange(location: cursor, length: NSMaxRange(lr) - cursor))) else { return nil }
+        rest = closing
         line = ns.substring(with: NSRange(location: lr.location, length: cursor - lr.location))
         // the start moves 16 lines at a time: while you type the text stays the same, and the model doesn't read it again
         var lines = ns.substring(to: lr.location).components(separatedBy: "\n")
@@ -41,6 +42,14 @@ struct InlineFit: Equatable, Sendable {
 
     static let most = 2400
 
+    // only at the end of a line, or before what closes it ("" = the end); nil: other code follows
+    static func closing(_ s: String) -> String? {
+        if blank(s) { return "" }
+        guard let c = s.first, !c.isWhitespace else { return nil }
+        let t = trim(s)
+        return t.allSatisfy { ")]}\"'`;,:".contains($0) } ? t : nil
+    }
+
     // the line as the model reads it: models write badly after a space, so the spaces at the end stay out
     var sent: String {
         var s = Substring(line)
@@ -56,6 +65,7 @@ struct InlineFit: Equatable, Sendable {
         for mark in ["```", "<|", "<fim"] {
             if let x = r.range(of: mark) { r = String(r[..<x.lowerBound]); end = true }
         }
+        if !rest.isEmpty { return inside(r, end) }
         var lines = r.components(separatedBy: "\n")
         if !end { lines.removeLast() }
         if lines.isEmpty { return (nil, end) }
@@ -111,6 +121,45 @@ struct InlineFit: Equatable, Sendable {
             at += 1
         }
         return (InlineFit.tidy(out), done)
+    }
+
+    // before a bracket or a quote: one line, up to where the model closes it
+    private func inside(_ r: String, _ end: Bool) -> (text: String?, done: Bool) {
+        let nl = r.firstIndex(of: "\n")
+        var s = nl.map { r[..<$0] } ?? r[...]
+        s = s.dropFirst(min(line.count - sent.count, InlineFit.indent(String(s))))
+        guard let close = rest.first else { return (nil, true) }
+        var quote: Character? = "\"'`".contains(close) ? close : nil       // the cursor is in a string
+        let inString = quote != nil
+        var depth = 0, cut: String.Index?, skip = false
+        for i in s.indices {
+            let c = s[i]
+            if skip { skip = false; continue }
+            if let q = quote {
+                if c == "\\" { skip = true } else if c == q {
+                    if inString { cut = i; break }
+                    quote = nil
+                }
+            } else if "\"'`".contains(c) {
+                quote = c
+            } else if "([{".contains(c) {
+                depth += 1
+            } else if ")]}".contains(c) {
+                if depth == 0 { cut = i; break }
+                depth -= 1
+            } else if depth == 0, c == close {
+                cut = i
+                break
+            }
+        }
+        if cut == nil {
+            guard nl != nil || end else { return (nil, false) }
+            // a string or a bracket left open: it goes on over the next lines
+            if inString || quote != nil || depth > 0 { return (nil, true) }
+        }
+        let t = String(cut.map { s[..<$0] } ?? s)
+        if InlineFit.blank(t) || InlineFit.filler(InlineFit.trim(t)) { return (nil, true) }
+        return (inString ? t : InlineFit.tidy([t]), true)            // in a string the last space counts
     }
 
     private static func tidy(_ l: [String]) -> String? {

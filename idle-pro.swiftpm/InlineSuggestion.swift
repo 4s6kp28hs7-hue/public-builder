@@ -14,6 +14,7 @@ final class InlineSuggestion {
     private var at = -1                          // where the text goes: the cursor
     private var full = ""                        // all of it, with what was typed over it since
     private var typed = ""
+    private var rest = ""                        // what closes the line after the cursor
     private(set) var text = ""
     private var ghost: GhostTextView?
 
@@ -25,7 +26,7 @@ final class InlineSuggestion {
         let ns = view.textStorage.string as NSString
         if tv === view, visible, view.selectedRange.length == 0, loc > at, loc <= ns.length {
             let add = ns.substring(with: NSRange(location: at, length: loc - at))
-            if text.hasPrefix(add), text != add, restIsBlank(ns, loc) {
+            if text.hasPrefix(add), text != add, closing(ns, loc) == rest {
                 typed += add
                 text = String(text.dropFirst(add.count))
                 at = loc
@@ -70,9 +71,9 @@ final class InlineSuggestion {
         }
     }
 
-    private func restIsBlank(_ ns: NSString, _ loc: Int) -> Bool {
+    private func closing(_ ns: NSString, _ loc: Int) -> String? {
         let r = ns.lineRange(for: NSRange(location: loc, length: 0))
-        return ns.substring(with: NSRange(location: loc, length: NSMaxRange(r) - loc)).allSatisfy { $0.isWhitespace }
+        return InlineFit.closing(ns.substring(with: NSRange(location: loc, length: NSMaxRange(r) - loc)))
     }
 
     private func ask() {
@@ -83,6 +84,7 @@ final class InlineSuggestion {
         token += 1
         let my = token
         at = view.selectedRange.location
+        rest = fit.rest
         let file = Workspace.displayName(view.lensFile)
         let language = LanguageCatalog.name(view.language.rawValue)
         MainActor.assumeIsolated {
@@ -146,7 +148,7 @@ final class InlineSuggestion {
         let right = view.minimapOn ? MinimapView.width : 0
         g.frame = CGRect(x: view.gutterWidth, y: line.minY, width: max(40, view.bounds.width - view.gutterWidth - right),
                          height: CGFloat(rows.count) * Highlighter.lineHeight + (covers ? 4 : 0))
-        g.set(rows, x: line.minX - view.gutterWidth, left: view.textContainer.lineFragmentPadding, border: covers) { [weak owner] in
+        g.set(rows, rest: rest, x: line.minX - view.gutterWidth, left: view.textContainer.lineFragmentPadding, border: covers) { [weak owner] in
             owner?.acceptInline()
         }
         view.bringSubviewToFront(g)
@@ -156,6 +158,7 @@ final class InlineSuggestion {
 // The gray text, over the editor: touches are read by the editor (CodeTextView.handleTap), so the cursor doesn't move
 final class GhostTextView: UIView {
     private var rows: [String] = []
+    private var rest = ""                        // the code after the cursor, moved after the gray text
     private var x: CGFloat = 0
     private var left: CGFloat = 0
     private var border = false
@@ -178,8 +181,9 @@ final class GhostTextView: UIView {
         return a
     }
 
-    func set(_ rows: [String], x: CGFloat, left: CGFloat, border: Bool, accept: @escaping () -> Void) {
+    func set(_ rows: [String], rest: String, x: CGFloat, left: CGFloat, border: Bool, accept: @escaping () -> Void) {
         self.rows = rows
+        self.rest = rest
         self.x = x
         self.left = left
         self.border = border
@@ -227,6 +231,9 @@ final class GhostTextView: UIView {
         for (i, s) in rows.enumerated() where !s.isEmpty {
             (s as NSString).draw(at: CGPoint(x: i == 0 ? x : left, y: CGFloat(i) * h), withAttributes: a)
         }
+        if !rest.isEmpty, let s = rows.first {
+            (rest as NSString).draw(at: CGPoint(x: x + (s as NSString).size(withAttributes: a).width, y: 0), withAttributes: Highlighter.baseAttributes)
+        }
     }
 }
 
@@ -247,7 +254,7 @@ extension LocalModel {
     func suggestionPrompt(_ f: InlineFit, file: String, language: String) -> (head: String, tail: String) {
         func clean(_ t: String) -> String { t.replacingOccurrences(of: "<|", with: "<\u{200B}|") }
         if fillsInTheMiddle {
-            return ("<|fim_prefix|>" + clean(f.head), clean(f.sent) + "<|fim_suffix|>" + clean(f.after.isEmpty ? "\n" : "\n" + f.after) + "<|fim_middle|>")
+            return ("<|fim_prefix|>" + clean(f.head), clean(f.sent) + "<|fim_suffix|>" + f.rest + clean(f.after.isEmpty ? "\n" : "\n" + f.after) + "<|fim_middle|>")
         }
         var q = "Write the \(language) file \(file). Only the code, in one code block, no explanations and few comments."
         if !f.after.isEmpty { q += " It ends with these lines:\n```\n" + f.after + "\n```" }
