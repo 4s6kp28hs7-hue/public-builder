@@ -496,7 +496,7 @@ extension AgentTools {
         var file = "main.py"
         let out: [String] = lines[min(from, lines.count)...].filter { !$0.output }.map { l in
             if l.kind == .cmd { file = Traceback.fileOfCommand(l.text) }
-            return l.kind == .err ? Traceback.plain(l.text, file: file) : l.text
+            return l.kind == .err ? Traceback.plain(l.text, file: l.file ?? file) : l.text
         }
         var text = out.joined(separator: "\n")
         if ssh.running {

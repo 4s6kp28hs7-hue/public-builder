@@ -257,7 +257,7 @@ final class AgentTools {
             var file = "main.py"
             let lines: [String] = (py?.term.lines ?? []).filter { !$0.output }.suffix(n).map { l in
                 if l.kind == .cmd { file = Traceback.fileOfCommand(l.text) }
-                return l.kind == .err ? Traceback.plain(l.text, file: file) : l.text
+                return l.kind == .err ? Traceback.plain(l.text, file: l.file ?? file) : l.text
             }
             return AgentResult(text: lines.isEmpty ? "(the terminal is empty)" : lines.joined(separator: "\n"),
                                detail: "\(lines.count) lines")

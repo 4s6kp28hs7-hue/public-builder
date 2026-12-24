@@ -294,12 +294,35 @@ struct FindOverlay: View {
 struct PlotWindow: View {
     @ObservedObject var py: PythonRunner
     @State private var offset: CGSize = .zero
-    @GestureState private var drag: CGSize = .zero
+    @State private var dragBase: CGSize?         // where it was when the drag began
     
     var body: some View {
         if !py.plots.isEmpty {
+            GeometryReader { geo in window(geo.size) }
+                .transition(.opacity)
+        }
+    }
+
+    // the exact size of the picture (at most 560 × 420): the window has no empty strip under it
+    private func fitted(_ img: UIImage) -> CGSize {
+        let w = max(1, img.size.width), h = max(1, img.size.height)
+        let k = min(560 / w, 420 / h)
+        return CGSize(width: (w * k).rounded(), height: (h * k).rounded())
+    }
+
+    // free to move, but a piece of its title bar always stays in reach
+    private func inReach(_ o: CGSize, _ width: CGFloat, _ area: CGSize) -> CGSize {
+        CGSize(width: min(max(o.width, 30 + 80 - area.width), 30 + width - 80),
+               height: min(max(o.height, -70), max(0, area.height - 70 - 30)))
+    }
+
+    @ViewBuilder private func window(_ area: CGSize) -> some View {
+        if !py.plots.isEmpty {
             let i = min(max(py.plotIndex, 0), py.plots.count - 1)
             let img = py.plots[i]
+            let size = fitted(img)
+            let width = max(size.width, 220)
+            let place = inReach(offset, width, area)
             VStack(spacing: 0) {
                 HStack(spacing: 4) {
                     Codicon(.graph, size: 14, color: VS.fg)
@@ -324,34 +347,37 @@ struct PlotWindow: View {
                         py.plots = []
                         py.plotIndex = 0
                         offset = .zero
+                        dragBase = nil
                     }
                 }
                 .padding(.horizontal, 8)
                 .frame(height: 30)
                 .background(VS.titleBar)
                 .contentShape(Rectangle())
-                .gesture(DragGesture()
-                    .updating($drag) { v, st, _ in st = v.translation }
-                    .onEnded { v in
-                        offset.width += v.translation.width
-                        offset.height += v.translation.height
-                    })
+                // .global: measured on the screen. Measured on the title bar, which moves too, it went in jerks
+                .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                    .onChanged { v in
+                        let b = dragBase ?? place
+                        if dragBase == nil { dragBase = b }
+                        offset = inReach(CGSize(width: b.width + v.translation.width, height: b.height + v.translation.height), width, area)
+                    }
+                    .onEnded { _ in dragBase = nil })
                 Image(uiImage: img)
                     .resizable()
                     .interpolation(.high)
-                    .scaledToFit()
-                    .frame(maxWidth: 560, maxHeight: 420)
+                    .frame(width: size.width, height: size.height)
+                    .frame(maxWidth: .infinity)
                     .background(Color.white)
             }
-            .fixedSize()
+            .frame(width: width)
+            .background(VS.titleBar)
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(VS.widgetBorder, lineWidth: 1))
             .shadow(color: .black.opacity(0.45), radius: 14, y: 4)
-            .offset(x: offset.width + drag.width, y: offset.height + drag.height)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+            .offset(x: place.width, y: place.height)
             .padding(.top, 70)
             .padding(.trailing, 30)
-            .transition(.opacity)
+            .frame(width: area.width, height: area.height, alignment: .topTrailing)
         }
     }
 }

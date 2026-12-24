@@ -92,7 +92,7 @@ struct TerminalOutputView: View {
         var file = fileName
         return lines.map { l -> String in
             if l.kind == .cmd { file = Traceback.fileOfCommand(l.text) }
-            return l.kind == .err ? Traceback.plain(l.text, file: file) : l.text
+            return l.kind == .err ? Traceback.plain(l.text, file: l.file ?? file) : l.text
         }.joined(separator: "\n")
     }
     
@@ -218,7 +218,7 @@ struct TerminalOutputView: View {
                 .foregroundStyle(Color(hex: 0xCCCCCC))
                 .frame(maxWidth: .infinity, minHeight: lineHeight, alignment: .leading)
                 .overlay(alignment: .leading) { decoration(st).offset(x: -14) }
-        } else if l.kind == .err, let tb = Traceback.clean(l.text, file: fileName, source: sourceLine) {
+        } else if l.kind == .err, let tb = Traceback.clean(l.text, file: l.file ?? fileName, source: sourceLine) {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(tb.indices, id: \.self) { i in tracebackRow(tb[i]) }
                 // the line of your file where it happened: one tap opens it

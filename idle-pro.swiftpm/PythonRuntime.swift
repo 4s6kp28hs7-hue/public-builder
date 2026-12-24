@@ -12,6 +12,8 @@ struct OutLine: Identifiable {
     let kind: Kind
     // true = the OUTPUT panel (the log of Python itself), false = the TERMINAL
     var output: Bool = false
+    // the program that wrote an error: its name in the traceback (a line like a && b has more than one)
+    var file: String? = nil
     // written while Claude was using a tool (it typed the command, or its run printed it): drawn in orange
     var claude: Bool = ClaudeTerminal.active
     let date = Date()
@@ -2060,7 +2062,7 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
     
     // Output lines are grouped every 50 ms
     func log(_ s: String, _ k: OutLine.Kind, output: Bool = false) {
-        buffer.append(OutLine(text: s, kind: k, output: output))
+        buffer.append(OutLine(text: s, kind: k, output: output, file: k == .err && running && !replActive ? runName : nil))
         if !flushScheduled {
             flushScheduled = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.flushLog() }
