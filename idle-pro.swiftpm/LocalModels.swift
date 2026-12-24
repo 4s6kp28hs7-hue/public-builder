@@ -497,6 +497,8 @@ final class LlamaEngine: @unchecked Sendable {
         var mp = llama_model_default_params()
         mp.n_gpu_layers = 0
         mp.no_alloc = true
+        mp.load_mode = LLAMA_LOAD_MODE_NONE         // required with no_alloc, or llama.cpp closes the app
+        mp.lazy_mode = LLAMA_LAZY_MODE_OFF
         guard let words = llama_model_load_from_file(url.path, mp) else {
             run.problem = "The model couldn't be opened. " + LlamaLog.last
             return nil
