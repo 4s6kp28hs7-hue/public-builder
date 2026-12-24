@@ -78,6 +78,34 @@ enum MediaText {
         return ["lines": lines, "width": Double(size.width), "height": Double(size.height)]
     }
 
+    // The same as plain text, for an AI that can't look at pictures: the pieces of a row together, and the spaces at the
+    // start of the lines (they count in code). nil: the picture couldn't be read
+    static func plain(_ data: Data) -> String? {
+        guard let r = recognize(data, pdf: false, page: 0), let list = r["lines"] as? [[String: Any]] else { return nil }
+        struct Piece { let text: String; let x, y, w, h: Double }
+        let pieces = list.compactMap { l -> Piece? in
+            guard let t = l["text"] as? String, !t.isEmpty, let x = l["x"] as? Double, let y = l["y"] as? Double,
+                  let w = l["w"] as? Double, let h = l["h"] as? Double else { return nil }
+            return Piece(text: t, x: x, y: y, w: w, h: h)
+        }.sorted { $0.y < $1.y }
+        guard let left = pieces.map(\.x).min() else { return "" }
+        var rows: [[Piece]] = []
+        for p in pieces {
+            if let f = rows.last?.first, abs((p.y + p.h / 2) - (f.y + f.h / 2)) < min(p.h, f.h) * 0.5 {
+                rows[rows.count - 1].append(p)
+            } else {
+                rows.append([p])
+            }
+        }
+        let widths = pieces.filter { $0.text.count > 3 }.map { $0.w / Double($0.text.count) }.sorted()
+        let letter = max(0.5, widths.isEmpty ? 6 : widths[widths.count / 2])
+        return rows.map { row in
+            let r = row.sorted { $0.x < $1.x }
+            let spaces = min(40, Int(((r[0].x - left) / letter).rounded()))
+            return String(repeating: " ", count: max(0, spaces)) + r.map(\.text).joined(separator: "  ")
+        }.joined(separator: "\n")
+    }
+
     // MARK: What is said in an audio or video file
 
     private static func allowed() async -> Bool {

@@ -33,7 +33,7 @@ enum ChatFiles {
         case .claude: return 20_000_000
         case .chatGPT: return 30_000_000
         case .gemini: return 13_000_000
-        case .localAI: return 0
+        case .localAI: return 30_000_000         // only the pictures, for the models that look at them
         }
     }
 
@@ -43,23 +43,24 @@ enum ChatFiles {
         "mp4": "video/mp4", "mov": "video/mov", "webm": "video/webm", "mpg": "video/mpg", "mpeg": "video/mpeg"
     ]
 
-    // does this AI get the content of the file? (else only its name)
-    static func canSee(_ path: String, _ a: AIAgent) -> Bool {
+    // does this AI get the content of the file? (else only its name); eyes: this model looks at pictures
+    static func canSee(_ path: String, _ a: AIAgent, eyes: Bool) -> Bool {
         switch FileTypes.kind(path) {
         case .text, .pdf: return true
-        case .image: return a != .localAI
+        case .image: return eyes
         case .audio, .video: return a == .gemini && media[Workspace.ext(path)] != nil
         default: return false
         }
     }
 
     // Reads the files away from the interface: the text to add to the question, and the parts for the provider
-    static func load(_ list: [Source], for a: AIAgent, canRun: Bool) async -> (text: String, parts: [ChatFilePart]) {
+    // readPictures: the user wants the text of the pictures, for an AI that can't look at them
+    static func load(_ list: [Source], for a: AIAgent, canRun: Bool, eyes: Bool, readPictures: Bool) async -> (text: String, parts: [ChatFilePart]) {
         guard !list.isEmpty else { return ("", []) }
-        return await Task.detached(priority: .userInitiated) { read(list, a, canRun) }.value
+        return await Task.detached(priority: .userInitiated) { read(list, a, canRun, eyes, readPictures) }.value
     }
 
-    private static func read(_ list: [Source], _ a: AIAgent, _ canRun: Bool) -> (text: String, parts: [ChatFilePart]) {
+    private static func read(_ list: [Source], _ a: AIAgent, _ canRun: Bool, _ eyes: Bool, _ readPictures: Bool) -> (text: String, parts: [ChatFilePart]) {
         var text = ""
         var parts: [ChatFilePart] = []
         var room = limit(a)
@@ -88,12 +89,25 @@ enum ChatFiles {
             }
             let size = (try? s.url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
             // too big to be read whole here: by name
-            guard canSee(s.path, a), size < 200_000_000, let d = Workspace.coordReadData(s.url) else {
+            let seen = canSee(s.path, a, eyes: eyes) || (kind == .image && readPictures)
+            guard seen, size < 200_000_000, let d = Workspace.coordReadData(s.url) else {
                 text += note(s, size, canRun)
                 continue
             }
             switch kind {
+            case .image where !eyes:
+                guard let t = autoreleasepool(invoking: { MediaText.plain(d) }) else { text += note(s, size, canRun); continue }
+                if t.isEmpty {
+                    text += "\n\n<attached_file path=\"\(s.path)\">A picture you can't see: no text was found in it. Say so to the user.</attached_file>"
+                } else {
+                    inText(t, " type=\"the text read in a picture you can't see: letters can be wrong\"")
+                }
             case .image:
+                // a small model remembers little: a few pictures
+                if a == .localAI, parts.count >= LocalModel.mostPictures {
+                    text += "\n\n<attached_file path=\"\(s.path)\">left out: at most \(LocalModel.mostPictures) pictures in a message</attached_file>"
+                    continue
+                }
                 if let (img, mime) = picture(d), img.count <= room { attached(img, .image, mime, "a picture") } else { text += note(s, size, canRun) }
             case .pdf:
                 if d.count <= room, a != .localAI {

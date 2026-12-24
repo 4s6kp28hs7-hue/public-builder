@@ -352,7 +352,7 @@ final class ChatConversation: ObservableObject, Identifiable {
 
     // MARK: Sending
 
-    func send(_ raw: String, in host: ChatStore) {
+    func send(_ raw: String, in host: ChatStore, readPictures: Bool = false) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !busy else { return }
         load()
@@ -385,13 +385,14 @@ final class ChatConversation: ObservableObject, Identifiable {
         Perf.phase = "\(agent.name) is answering"
         let mine = agent
         let canRun = host.mode == .agent && small == nil
+        let eyes = seesPictures
         task = Task { [weak self] in
             // the files are read here: iCloud may have to download them
-            let files = await ChatFiles.load(sources, for: mine, canRun: canRun)
+            let files = await ChatFiles.load(sources, for: mine, canRun: canRun, eyes: eyes, readPictures: readPictures)
             if Task.isCancelled { return }
             let asked = question + files.text
             if let m = small {
-                await self?.smallAnswer(m, asked)
+                await self?.smallAnswer(m, asked, files.parts)
             } else if mine == .localAI {
                 await self?.localLoop(asked, host)
             } else {
@@ -461,17 +462,26 @@ final class ChatConversation: ObservableObject, Identifiable {
 
     var localModel: LocalModel? { agent == .localAI ? LocalModel.find(model) : nil }
 
-    private func smallAnswer(_ m: LocalModel, _ question: String) async {
+    // the ones with a key all look at pictures; Apple's model and some of Hugging Face don't
+    var seesPictures: Bool { agent != .localAI || (localModel.map { LocalModels.shared.sees($0) } ?? false) }
+
+    // the last pictures sent to a local model, with their question: it can be asked about them again (not after a restart)
+    private var looked: (message: UUID, images: [Data])?
+
+    private func smallAnswer(_ m: LocalModel, _ question: String, _ parts: [ChatFilePart]) async {
+        let images = parts.filter { $0.kind == .image }.compactMap { Data(base64Encoded: $0.data) }
+        if !images.isEmpty, let q = messages.last { looked = (q.id, images) }
+        let old = images.isEmpty && seesPictures ? looked : nil
         messages.append(ChatMessage(role: .assistant, agent: .localAI, file: goal?.file, selection: goal?.selection))
         // what was said before, from the end, as much as fits in its memory
-        var turns = [LocalModel.Turn(user: true, text: question)]
-        var room = max(0, 7000 - question.count)
+        var turns = [LocalModel.Turn(user: true, text: question, images: images)]
+        var room = max(0, (images.isEmpty && old == nil ? 7000 : 4000) - question.count)
         for x in messages.dropLast(2).reversed() {
             let t = x.blocks.compactMap(\.text).joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !t.isEmpty else { continue }
             guard t.count <= room else { break }
             room -= t.count
-            turns.insert(LocalModel.Turn(user: x.role == .user, text: t), at: 0)
+            turns.insert(LocalModel.Turn(user: x.role == .user, text: t, images: old?.message == x.id ? old?.images ?? [] : []), at: 0)
         }
         // it has to start with a question
         while let f = turns.first, !f.user { turns.removeFirst() }

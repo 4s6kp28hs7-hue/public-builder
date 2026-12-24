@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import ImageIO
 #if canImport(llama)
 import llama
 #endif
@@ -7,7 +8,8 @@ import llama
 // MARK: - Local models from Hugging Face (24 Dec, phase 4)
 // Open models that run on the iPad with llama.cpp and Metal: a list chosen by us, in families, with what each one is
 // good at and the memory it wants (the idea of the list comes from Locally AI). The downloaded ones answer in the chats
-// (Local AI). They only answer for now: the changes to the code go through Apply… (CodeEditView), the suggestions while typing are in InlineSuggestion.swift, the images come later.
+// (Local AI). They only answer for now: the changes to the code go through Apply… (CodeEditView), the suggestions while typing are in InlineSuggestion.swift.
+// The ones with eyes also look at pictures: a second file (mmproj), opened only while a question with pictures is read.
 
 struct LocalModel: Identifiable, Equatable, Sendable {
     // what a model can do by itself (in Idle Pro they get only text for now)
@@ -44,7 +46,9 @@ struct LocalModel: Identifiable, Equatable, Sendable {
     let badges: [Badge]
     let format: Format
     var heat: Float = 0.7
+    var eyes: Int64 = 0                  // about, the second file, to look at pictures (0: this model can't)
 
+    var total: Int64 { size + eyes }
     var url: URL { URL(string: "https://huggingface.co/\(repo)/resolve/main/\(file)")! }
 
     // GB of memory of this iPad (iPadOS reports a little less than what is written on the box)
@@ -83,33 +87,50 @@ struct LocalModel: Identifiable, Equatable, Sendable {
     var resume: URL { LocalModel.folder.appendingPathComponent(file + ".resume") }
     var isHere: Bool { FileManager.default.fileExists(atPath: local.path) }
 
+    // the part that looks at pictures: every repository calls it the same, here it has the name of its model
+    var eyesURL: URL { URL(string: "https://huggingface.co/\(repo)/resolve/main/mmproj-F16.gguf")! }
+    var eyesLocal: URL { LocalModel.folder.appendingPathComponent(file.replacingOccurrences(of: ".gguf", with: "-vision.gguf")) }
+    var eyesResume: URL { LocalModel.folder.appendingPathComponent(eyesLocal.lastPathComponent + ".resume") }
+    var hasEyes: Bool { eyes > 0 && FileManager.default.fileExists(atPath: eyesLocal.path) }
+    var isWhole: Bool { isHere && (eyes == 0 || hasEyes) }
+
+    static let mostPictures = 3
+
+    // the detail of each picture: 1024 tokens are about a million pixels. Gemma reads a picture all at once: less
+    func detail(_ pictures: Int) -> Int32 { format == .gemma ? 280 : (pictures <= 1 ? 1024 : Int32(1280 / pictures)) }
+
     // MARK: The conversation as the model reads it
 
     struct Turn: Sendable {
         let user: Bool
         let text: String
+        var images: [Data] = []
     }
+
+    static let imageMark = "<__media__>"             // where llama.cpp puts a picture
 
     func prompt(_ system: String, _ turns: [Turn]) -> String {
         // a file that contains the marks of the conversation must not end it
         func clean(_ t: String) -> String {
             t.replacingOccurrences(of: "<|", with: "<\u{200B}|").replacingOccurrences(of: "<turn|>", with: "<turn\u{200B}|>")
+                .replacingOccurrences(of: LocalModel.imageMark, with: "<__media\u{200B}__>")
         }
+        func said(_ t: Turn) -> String { String(repeating: LocalModel.imageMark + "\n", count: t.images.count) + clean(t.text) }
         var s = ""
         switch format {
         case .chatML, .chatMLNoThink:
             s = "<|im_start|>system\n" + system + "<|im_end|>\n"
-            for t in turns { s += "<|im_start|>" + (t.user ? "user" : "assistant") + "\n" + clean(t.text) + "<|im_end|>\n" }
+            for t in turns { s += "<|im_start|>" + (t.user ? "user" : "assistant") + "\n" + said(t) + "<|im_end|>\n" }
             s += "<|im_start|>assistant\n"
             // an empty thought: it answers at once
             if format == .chatMLNoThink { s += "<think>\n\n</think>\n\n" }
         case .gemma:
             s = "<|turn>system\n" + system + "<turn|>\n"
-            for t in turns { s += "<|turn>" + (t.user ? "user" : "model") + "\n" + clean(t.text) + "<turn|>\n" }
+            for t in turns { s += "<|turn>" + (t.user ? "user" : "model") + "\n" + said(t) + "<turn|>\n" }
             s += "<|turn>model\n<|channel>thought\n<channel|>"
         case .mistral:
             s = "[SYSTEM_PROMPT]" + system + "[/SYSTEM_PROMPT]"
-            for t in turns { s += t.user ? "[INST]" + clean(t.text) + "[/INST]" : clean(t.text) + "</s>" }
+            for t in turns { s += t.user ? "[INST]" + said(t) + "[/INST]" : clean(t.text) + "</s>" }
         }
         return s
     }
@@ -133,16 +154,16 @@ struct LocalFamily: Identifiable, Sendable {
                 color: 0x7C3AED, models: [
         LocalModel(id: "qwen3.5-0.8b", name: "Qwen3.5 0.8B", about: "The lightest one: quick answers to simple questions. It is often wrong about code.",
                    repo: "unsloth/Qwen3.5-0.8B-GGUF", file: "Qwen3.5-0.8B-Q4_K_M.gguf", size: 533_000_000, least: 3, good: 4,
-                   badges: [.fast, .tools, .thinking, .vision, .languages], format: .chatMLNoThink),
+                   badges: [.fast, .tools, .thinking, .vision, .languages], format: .chatMLNoThink, eyes: 205_000_000),
         LocalModel(id: "qwen3.5-2b", name: "Qwen3.5 2B", about: "Clearer answers while still small: explanations, errors, short functions.",
                    repo: "unsloth/Qwen3.5-2B-GGUF", file: "Qwen3.5-2B-Q4_K_M.gguf", size: 1_280_000_000, least: 4, good: 4,
-                   badges: [.tools, .thinking, .vision, .languages], format: .chatMLNoThink),
+                   badges: [.tools, .thinking, .vision, .languages], format: .chatMLNoThink, eyes: 668_000_000),
         LocalModel(id: "qwen3.5-4b", name: "Qwen3.5 4B", about: "A good balance for iPads with an M chip: code, explanations, longer texts.",
                    repo: "unsloth/Qwen3.5-4B-GGUF", file: "Qwen3.5-4B-Q4_K_M.gguf", size: 2_740_000_000, least: 6, good: 8,
-                   badges: [.tools, .thinking, .vision, .languages], format: .chatMLNoThink),
+                   badges: [.tools, .thinking, .vision, .languages], format: .chatMLNoThink, eyes: 672_000_000),
         LocalModel(id: "qwen3.5-9b", name: "Qwen3.5 9B", about: "The most capable of this list, for the iPads with the most memory.",
                    repo: "unsloth/Qwen3.5-9B-GGUF", file: "Qwen3.5-9B-Q4_K_M.gguf", size: 5_680_000_000, least: 12, good: 16,
-                   badges: [.code, .tools, .thinking, .vision, .languages], format: .chatMLNoThink),
+                   badges: [.code, .tools, .thinking, .vision, .languages], format: .chatMLNoThink, eyes: 918_000_000),
     ])
 
     private static let minicpm = LocalFamily(id: "minicpm5", name: "MiniCPM5", maker: "OpenBMB", about: "Small models made for coding and for using tools. Best in English.",
@@ -159,17 +180,17 @@ struct LocalFamily: Identifiable, Sendable {
                 color: 0x4A9DFF, models: [
         LocalModel(id: "gemma4-e2b", name: "Gemma 4 E2B", about: "Clear explanations and good writing.",
                    repo: "unsloth/gemma-4-E2B-it-GGUF", file: "gemma-4-E2B-it-Q4_K_M.gguf", size: 3_110_000_000, least: 6, good: 8,
-                   badges: [.thinking, .vision, .languages], format: .gemma, heat: 1.0),
+                   badges: [.thinking, .vision, .languages], format: .gemma, heat: 1.0, eyes: 986_000_000),
         LocalModel(id: "gemma4-e4b", name: "Gemma 4 E4B", about: "The bigger one: deeper answers, slower.",
                    repo: "unsloth/gemma-4-E4B-it-GGUF", file: "gemma-4-E4B-it-Q4_K_M.gguf", size: 4_980_000_000, least: 8, good: 12,
-                   badges: [.thinking, .vision, .languages], format: .gemma, heat: 1.0),
+                   badges: [.thinking, .vision, .languages], format: .gemma, heat: 1.0, eyes: 990_000_000),
     ])
 
     private static let ministral = LocalFamily(id: "ministral3", name: "Ministral 3", maker: "Mistral AI", about: "A European model, at ease with European languages.",
                 color: 0xF28C28, models: [
         LocalModel(id: "ministral3-3b", name: "Ministral 3 3B", about: "Direct answers, good in Italian, French, Spanish and German.",
                    repo: "unsloth/Ministral-3-3B-Instruct-2512-GGUF", file: "Ministral-3-3B-Instruct-2512-Q4_K_M.gguf", size: 2_150_000_000,
-                   least: 6, good: 8, badges: [.tools, .vision, .languages], format: .mistral, heat: 0.2),
+                   least: 6, good: 8, badges: [.tools, .vision, .languages], format: .mistral, heat: 0.2, eyes: 840_000_000),
     ])
 
     private static let lfm = LocalFamily(id: "lfm2.5", name: "LFM2.5", maker: "Liquid AI", about: "Made for phones and tablets: very quick, little memory.",
@@ -220,6 +241,9 @@ struct LlamaRun: Sendable {
     var problem: String?
     var stopped = false
     var text = ""                        // only of the suggestions while typing
+    var pictures = 0
+    var eyesTime = 0.0                   // opening the part that looks at pictures
+    var blind = false                    // the pictures couldn't be read: the problem is there, not in the model
 }
 
 final class LlamaEngine: @unchecked Sendable {
@@ -395,7 +419,110 @@ final class LlamaEngine: @unchecked Sendable {
         _ = llama_batch_ext_set_output_logits(batch, i, last)
     }
 
-    func ask(_ prompt: String, most: Int, heat: Float, text: @escaping @Sendable (String) -> Void, done: @escaping @Sendable (LlamaRun) -> Void) {
+    // the pixels of a picture, on white where it is transparent
+    private static func pixels(_ d: Data) -> (w: Int, h: Int, rgb: [UInt8])? {
+        guard let src = CGImageSourceCreateWithData(d as CFData, nil) else { return nil }
+        let o: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                                  kCGImageSourceThumbnailMaxPixelSize: 1800]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, o as CFDictionary) else { return nil }
+        let w = cg.width, h = cg.height
+        guard w > 0, h > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space,
+                                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        let all = CGRect(x: 0, y: 0, width: w, height: h)
+        c.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        c.fill(all)
+        c.draw(cg, in: all)
+        guard let p = c.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        let row = c.bytesPerRow
+        var rgb = [UInt8](repeating: 0, count: w * h * 3)
+        withExtendedLifetime(c) { rgb.withUnsafeMutableBufferPointer { b in
+            var k = 0
+            for y in 0..<h {
+                var q = p + y * row
+                for _ in 0..<w {
+                    b[k] = q[0]
+                    b[k + 1] = q[1]
+                    b[k + 2] = q[2]
+                    k += 3
+                    q += 4
+                }
+            }
+        } }
+        return (w, h, rgb)
+    }
+
+    // Reads a question with pictures; the part that looks at them is in memory only meanwhile. Gives the tokens read and
+    // the position after them (a picture takes fewer positions than tokens); nil: stopped, or run says the problem
+    private func look(_ prompt: String, _ images: [Data], _ eyes: URL, _ detail: Int32, _ me: Int, _ run: inout LlamaRun) -> (tokens: Int, next: Int)? {
+        guard let ctx = ctx, let model = model else { return nil }
+        run.blind = true                 // until everything is read
+        var p = mtmd_context_params_default()
+        p.use_gpu = true
+        p.print_timings = false
+        p.warmup = false
+        p.n_threads = Int32(max(2, min(4, ProcessInfo.processInfo.activeProcessorCount - 2)))
+        p.image_max_tokens = detail
+        let t = CACurrentMediaTime()
+        guard let see = mtmd_init_from_file(eyes.path, model, p) else {
+            run.problem = "The part that looks at pictures couldn't be opened. " + LlamaLog.last
+            return nil
+        }
+        defer { mtmd_free(see) }
+        run.eyesTime = CACurrentMediaTime() - t
+        guard mtmd_support_vision(see), let chunks = mtmd_input_chunks_init() else {
+            run.problem = "This model can't look at pictures."
+            return nil
+        }
+        defer { mtmd_input_chunks_free(chunks) }
+        var maps: [OpaquePointer?] = []
+        defer { for m in maps { mtmd_bitmap_free(m) } }
+        for d in images {
+            guard let i = LlamaEngine.pixels(d), let m = mtmd_bitmap_init(UInt32(i.w), UInt32(i.h), i.rgb) else {
+                run.problem = "A picture couldn't be read."
+                return nil
+            }
+            maps.append(m)
+        }
+        let r = prompt.withCString { c -> Int32 in
+            var q = mtmd_input_text(text: c, text_len: strlen(c), add_special: true, parse_special: true)
+            return mtmd_tokenize(see, chunks, &q, maps, maps.count)
+        }
+        guard r == 0 else {
+            run.problem = "The pictures couldn't be read (\(r)). " + LlamaLog.last
+            return nil
+        }
+        let n = Int(mtmd_helper_get_n_tokens(chunks))
+        guard n + 64 < Int(LlamaEngine.context) else {
+            run.blind = false
+            run.problem = "The question is too long for a local model: attach less, or start a new chat."
+            return nil
+        }
+        run.pictures = images.count
+        let count = Int(mtmd_input_chunks_size(chunks))
+        var at: llama_pos = 0
+        for i in 0..<count {
+            if stopping(me) { run.stopped = true; run.blind = false; return nil }
+            guard let c = mtmd_input_chunks_get(chunks, i) else { continue }
+            // read all at once, it has to fit in one step: llama.cpp would close the app
+            if mtmd_input_chunk_get_type(c) == MTMD_INPUT_CHUNK_TYPE_IMAGE, mtmd_decode_use_non_causal(see, c), mtmd_input_chunk_get_n_tokens(c) > 512 {
+                run.problem = "This picture is too large for the model."
+                return nil
+            }
+            var next = at
+            let e = mtmd_helper_eval_chunk_single(see, ctx, c, at, 0, 512, i == count - 1, &next)
+            guard e == 0 else {
+                run.problem = "The model stopped while looking at the picture (\(e)). " + LlamaLog.last
+                return nil
+            }
+            at = next
+        }
+        llama_synchronize(ctx)
+        run.blind = false
+        return (n, Int(at))
+    }
+
+    func ask(_ prompt: String, images: [Data], eyes: URL, detail: Int32, most: Int, heat: Float, text: @escaping @Sendable (String) -> Void, done: @escaping @Sendable (LlamaRun) -> Void) {
         let me = number()
         queue.async { [self] in
             var run = LlamaRun()
@@ -406,17 +533,29 @@ final class LlamaEngine: @unchecked Sendable {
                 return
             }
             defer { llama_batch_ext_free(batch) }
-            var ids = [llama_token](repeating: 0, count: prompt.utf8.count + 16)
-            let n = Int(llama_tokenize(vocab, prompt, Int32(prompt.utf8.count), &ids, Int32(ids.count), true, true))
+            var t = CACurrentMediaTime()
+            var start = 0                        // the position of the first token of the answer
+            var n = 0
+            if !images.isEmpty {
+                llama_memory_clear(llama_get_memory(ctx), true)
+                guard let r = look(prompt, images, eyes, detail, me, &run) else { done(run); return }
+                n = r.tokens
+                start = r.next
+                run.promptTokens = n
+            }
+            var ids = [llama_token](repeating: 0, count: images.isEmpty ? prompt.utf8.count + 16 : 0)
+            if images.isEmpty { n = Int(llama_tokenize(vocab, prompt, Int32(prompt.utf8.count), &ids, Int32(ids.count), true, true)) }
             guard n > 0, n + 16 < Int(LlamaEngine.context) else {
                 run.problem = "The question is too long for a local model: attach less, or start a new chat."
                 done(run)
                 return
             }
             run.promptTokens = n
-            llama_memory_clear(llama_get_memory(ctx), true)
-            var t = CACurrentMediaTime()
-            var at = 0
+            if images.isEmpty {
+                llama_memory_clear(llama_get_memory(ctx), true)
+                start = n
+            }
+            var at = images.isEmpty ? 0 : n
             while at < n {
                 if stopping(me) { run.stopped = true; done(run); return }
                 let end = min(n, at + 512)
@@ -459,7 +598,7 @@ final class LlamaEngine: @unchecked Sendable {
                 }
                 run.tokens += 1
                 llama_batch_ext_clear(batch)
-                add(batch, id, n + run.tokens - 1, true)
+                add(batch, id, start + run.tokens - 1, true)
                 let r = llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch)
                 if r != 0 {
                     run.problem = "The model stopped while writing (\(r)). " + LlamaLog.last
@@ -474,7 +613,7 @@ final class LlamaEngine: @unchecked Sendable {
     static let included = false
     func open(_ url: URL, done: @escaping @Sendable (String?) -> Void) { done("llama.cpp isn't in this build.") }
     func close(done: @escaping @Sendable () -> Void) { done() }
-    func ask(_ prompt: String, most: Int, heat: Float, text: @escaping @Sendable (String) -> Void, done: @escaping @Sendable (LlamaRun) -> Void) {
+    func ask(_ prompt: String, images: [Data], eyes: URL, detail: Int32, most: Int, heat: Float, text: @escaping @Sendable (String) -> Void, done: @escaping @Sendable (LlamaRun) -> Void) {
         done(LlamaRun(problem: "llama.cpp isn't in this build."))
     }
     func complete(_ head: String, _ tail: String, most: Int, step: @escaping @Sendable (String) -> Bool, done: @escaping @Sendable (LlamaRun) -> Void) {
@@ -491,6 +630,10 @@ enum LlamaLog {
     private static let start: Void = {
         llama_backend_init()
         llama_log_set({ level, text, _ in
+            guard level.rawValue >= GGML_LOG_LEVEL_WARN.rawValue, let t = text else { return }
+            LlamaLog.add(String(cString: t))
+        }, nil)
+        mtmd_helper_log_set({ level, text, _ in
             guard level.rawValue >= GGML_LOG_LEVEL_WARN.rawValue, let t = text else { return }
             LlamaLog.add(String(cString: t))
         }, nil)
@@ -520,7 +663,9 @@ enum LlamaLog {
 // MARK: The download: it goes on from where it was if it stops
 
 final class ModelDownload: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
-    private let model: LocalModel
+    private let url: URL
+    private let local: URL
+    private let resume: URL
     private let progress: @Sendable (Int64) -> Void
     private let done: @Sendable (String?) -> Void
     private var session: URLSession?
@@ -528,8 +673,11 @@ final class ModelDownload: NSObject, URLSessionDownloadDelegate, @unchecked Send
     private var moved = false
     private var problem: String?
 
-    init(_ m: LocalModel, progress: @escaping @Sendable (Int64) -> Void, done: @escaping @Sendable (String?) -> Void) {
-        model = m
+    // eyes: the second file, to look at pictures
+    init(_ m: LocalModel, eyes: Bool, progress: @escaping @Sendable (Int64) -> Void, done: @escaping @Sendable (String?) -> Void) {
+        url = eyes ? m.eyesURL : m.url
+        local = eyes ? m.eyesLocal : m.local
+        resume = eyes ? m.eyesResume : m.resume
         self.progress = progress
         self.done = done
     }
@@ -541,11 +689,11 @@ final class ModelDownload: NSObject, URLSessionDownloadDelegate, @unchecked Send
         let s = URLSession(configuration: c, delegate: self, delegateQueue: nil)
         session = s
         let t: URLSessionDownloadTask
-        if let d = try? Data(contentsOf: model.resume) {
-            try? FileManager.default.removeItem(at: model.resume)
+        if let d = try? Data(contentsOf: resume) {
+            try? FileManager.default.removeItem(at: resume)
             t = s.downloadTask(withResumeData: d)
         } else {
-            t = s.downloadTask(with: model.url)
+            t = s.downloadTask(with: url)
         }
         task = t
         t.resume()
@@ -553,7 +701,7 @@ final class ModelDownload: NSObject, URLSessionDownloadDelegate, @unchecked Send
 
     // what was downloaded is kept for the next time
     func pause() {
-        let to = model.resume
+        let to = resume
         task?.cancel { d in if let d = d { try? d.write(to: to) } }
     }
 
@@ -569,15 +717,15 @@ final class ModelDownload: NSObject, URLSessionDownloadDelegate, @unchecked Send
         try? h?.close()
         guard magic == Data("GGUF".utf8) else { problem = "What was downloaded isn't a model."; return }
         do {
-            try? FileManager.default.removeItem(at: model.local)
-            try FileManager.default.moveItem(at: location, to: model.local)
+            try? FileManager.default.removeItem(at: local)
+            try FileManager.default.moveItem(at: location, to: local)
             moved = true
         } catch { problem = "Couldn't save the model: " + error.localizedDescription }
     }
 
     func urlSession(_ s: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         if let e = error as NSError? {
-            if let d = e.userInfo[NSURLSessionDownloadTaskResumeData] as? Data { try? d.write(to: model.resume) }
+            if let d = e.userInfo[NSURLSessionDownloadTaskResumeData] as? Data { try? d.write(to: resume) }
             done(e.code == NSURLErrorCancelled ? "" : "The download stopped: " + e.localizedDescription)
         } else {
             done(moved ? nil : problem ?? "The download didn't finish.")
@@ -595,7 +743,10 @@ final class LocalModels: ObservableObject {
     enum Phase: Equatable { case closed, opening, ready, answering }
 
     @Published private(set) var here: Set<String> = []
+    @Published private(set) var seeing: Set<String> = []          // with the part that looks at pictures
     @Published private(set) var progress: [String: Int64] = [:]
+    private var goals: [String: Int64] = [:]                      // all that is being downloaded, in bytes
+    private var blind: Set<String> = []                           // the pictures failed here: not again until the app opens again
     @Published private(set) var problem: String?
     @Published private(set) var openID: String?
     @Published private(set) var phase = Phase.closed
@@ -654,8 +805,14 @@ final class LocalModels: ObservableObject {
 
     func refresh() {
         here = Set(LocalModel.all.filter(\.isHere).map(\.id))
+        let see = Set(LocalModel.all.filter { $0.isHere && $0.hasEyes }.map(\.id))
+        let changed = see != seeing
+        seeing = see
         // the chats offer the ones that are here
-        DispatchQueue.main.async { ChatLibrary.shared.refreshLocal() }
+        DispatchQueue.main.async {
+            ChatLibrary.shared.refreshLocal()
+            if changed { ChatLibrary.shared.objectWillChange.send() }
+        }
     }
 
     private func mark(_ s: String) { UserDefaults.standard.set(s, forKey: LocalModels.markKey) }
@@ -676,21 +833,36 @@ final class LocalModels: ObservableObject {
 
     var downloading: Bool { !downloads.isEmpty }
 
-    func canResume(_ m: LocalModel) -> Bool { FileManager.default.fileExists(atPath: m.resume.path) }
+    func canResume(_ m: LocalModel) -> Bool { FileManager.default.fileExists(atPath: (m.isHere ? m.eyesResume : m.resume).path) }
+
+    // how much of the download is done, from 0 to 1
+    func done(_ m: LocalModel) -> Double { min(1, Double(progress[m.id] ?? 0) / Double(max(1, goals[m.id] ?? m.total))) }
+
+    func sees(_ m: LocalModel) -> Bool { seeing.contains(m.id) && !blind.contains(m.id) }
+    func failedToSee(_ m: LocalModel) -> Bool { blind.contains(m.id) }
 
     func download(_ m: LocalModel) {
-        guard downloads[m.id] == nil, !m.isHere else { return }
+        guard downloads[m.id] == nil, !m.isWhole else { return }
         problem = nil
         let free = (try? LocalModel.folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
             .volumeAvailableCapacityForImportantUsage ?? Int64.max
+        let need = m.isHere ? m.eyes : m.total
         // the file is written twice for a moment
-        guard free > m.size + 1_000_000_000 else {
-            problem = "There isn't enough free space on this iPad for \(m.name) (\(AppMemory.text(m.size)))."
+        guard free > need + 1_000_000_000 else {
+            problem = "There isn't enough free space on this iPad for \(m.name) (\(AppMemory.text(need)))."
             return
         }
+        goals[m.id] = need
         progress[m.id] = 0
-        let d = ModelDownload(m, progress: { n in
-            Task { @MainActor in LocalModels.shared.wrote(m, n) }
+        next(m)
+    }
+
+    // the model, then the part that looks at pictures
+    private func next(_ m: LocalModel) {
+        let eyes = m.isHere
+        let before = eyes && goals[m.id] != m.eyes ? m.size : 0
+        let d = ModelDownload(m, eyes: eyes, progress: { n in
+            Task { @MainActor in LocalModels.shared.wrote(m, before + n) }
         }, done: { e in
             Task { @MainActor in LocalModels.shared.downloaded(m, e) }
         })
@@ -707,7 +879,13 @@ final class LocalModels: ObservableObject {
 
     private func downloaded(_ m: LocalModel, _ e: String?) {
         downloads[m.id] = nil
+        if e == nil, !m.isWhole {
+            refresh()
+            next(m)
+            return
+        }
         progress[m.id] = nil
+        goals[m.id] = nil
         if let e = e, !e.isEmpty { problem = "\(m.name): " + e }
         if downloads.isEmpty { UIApplication.shared.isIdleTimerDisabled = false }
         refresh()
@@ -717,8 +895,7 @@ final class LocalModels: ObservableObject {
 
     func remove(_ m: LocalModel) {
         let go: @MainActor @Sendable () -> Void = {
-            try? FileManager.default.removeItem(at: m.local)
-            try? FileManager.default.removeItem(at: m.resume)
+            for u in [m.local, m.resume, m.eyesLocal, m.eyesResume] { try? FileManager.default.removeItem(at: u) }
             LocalModels.shared.refresh()
         }
         if openID == m.id { close(then: go) } else { go() }
@@ -868,15 +1045,28 @@ final class LocalModels: ObservableObject {
             if let e = e { return e }
             if Task.isCancelled { return nil }
         }
+        let images = turns.flatMap(\.images)
+        if !images.isEmpty, AppMemory.left < m.eyes + 500_000_000 {
+            blind.insert(m.id)
+            return LocalModels.cantSee
+        }
+        let system = LocalModels.system + LocalModels.editing + (images.isEmpty ? "" : LocalModels.looking)
         let r = await withTaskCancellationHandler {
-            await run(m, m.prompt(LocalModels.system + LocalModels.editing, turns), most: 1500, text: text)
+            await run(m, m.prompt(system, turns), images: images, most: 1500, text: text)
         } onCancel: { [engine] in
             engine.stop()
+        }
+        if r.blind {
+            blind.insert(m.id)
+            return LocalModels.cantSee + (r.problem.map { " (" + $0 + ")" } ?? "")
         }
         return r.problem
     }
 
-    private func run(_ m: LocalModel, _ prompt: String, most: Int, text: @escaping @MainActor (String) -> Void) async -> LlamaRun {
+    static let looking = " When there is a picture, look at it carefully before answering. If it shows code or an error, copy the words exactly. If you can't read something, say so."
+    static let cantSee = "The model couldn't look at the picture, probably for lack of memory. Press Try Again: you can send the text that iPadOS reads in it."
+
+    private func run(_ m: LocalModel, _ prompt: String, images: [Data] = [], most: Int, text: @escaping @MainActor (String) -> Void) async -> LlamaRun {
         guard phase == .ready else { return LlamaRun(problem: "The model isn't ready.") }
         problem = nil
         engine.stop()                    // a suggestion being written
@@ -892,7 +1082,7 @@ final class LocalModels: ObservableObject {
         }
         return await withCheckedContinuation { c in
             running = c
-            engine.ask(prompt, most: most, heat: m.heat, text: { s in
+            engine.ask(prompt, images: images, eyes: m.eyesLocal, detail: m.detail(images.count), most: most, heat: m.heat, text: { s in
                 Task { @MainActor in LocalModels.shared.onText?(s) }
             }, done: { r in
                 Task { @MainActor in LocalModels.shared.answered(m, r) }
@@ -916,6 +1106,7 @@ final class LocalModels: ObservableObject {
         var parts: [String] = []
         parts.append(m.name + ": opened in " + String(format: "%.1f s", openTime))
         parts.append(String(format: "question %d tokens in %.1f s", r.promptTokens, r.promptTime))
+        if r.pictures > 0 { parts.append(String(format: r.pictures == 1 ? "%d picture (opened in %.1f s)" : "%d pictures (opened in %.1f s)", r.pictures, r.eyesTime)) }
         parts.append(String(format: "answer %d tokens, %.1f per second", r.tokens, speed))
         parts.append("memory of the app up to \(AppMemory.text(peak)), at least \(AppMemory.text(least)) left")
         if warnings > 0 { parts.append("\(warnings) memory warnings") }
@@ -996,7 +1187,7 @@ struct LocalModelsSection: View {
             }
             heading("ALL THE MODELS")
             VStack(spacing: 8) { ForEach(LocalFamily.all) { f in family(f) } }
-            Text("The labels say what a model is made for. In Idle Pro the local models answer in the chats and propose changes to your code, which you accept or discard, and suggest code while you type. They don't look at pictures yet. Models from Hugging Face, each with its own license.")
+            Text("The labels say what a model is made for. In Idle Pro the local models answer in the chats and propose changes to your code, which you accept or discard, and suggest code while you type. The ones with the Vision label also look at the pictures you attach. Models from Hugging Face, each with its own license.")
                 .font(.system(size: 11)).foregroundStyle(VS.descFg).fixedSize(horizontal: false, vertical: true)
             if !models.results.isEmpty { measured }
         }
@@ -1083,7 +1274,8 @@ struct LocalModelsSection: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(m.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(VS.fg)
-                Text(AppMemory.text(m.size)).font(.system(size: 11)).foregroundStyle(VS.descFg)
+                Text(AppMemory.text(m.size) + (m.eyes > 0 ? " + " + AppMemory.text(m.eyes) + " for pictures" : ""))
+                    .font(.system(size: 11)).foregroundStyle(VS.descFg)
                 Spacer(minLength: 4)
             }
             Text(m.about).font(.system(size: 12)).foregroundStyle(VS.fg.opacity(0.85)).fixedSize(horizontal: false, vertical: true)
@@ -1096,8 +1288,8 @@ struct LocalModelsSection: View {
                 if m == LocalModel.best { ModelBadge(text: "Best for this iPad", color: 0x6F5DE5, strong: true) }
                 ForEach(m.badges, id: \.self) { b in ModelBadge(text: b.rawValue, color: b.color) }
             }
-            if let n = models.progress[m.id] {
-                ProgressView(value: min(1, Double(n) / Double(m.size))).tint(VS.accent)
+            if models.progress[m.id] != nil {
+                ProgressView(value: models.done(m)).tint(VS.accent)
             }
             HStack(spacing: 8) { buttons(m) }
         }
@@ -1109,12 +1301,12 @@ struct LocalModelsSection: View {
 
     @ViewBuilder private func buttons(_ m: LocalModel) -> some View {
         let id = "localModels." + m.id
-        if let n = models.progress[m.id] {
-            Text("\(Int(min(1, Double(n) / Double(m.size)) * 100))%").font(.system(size: 12)).foregroundStyle(VS.descFg)
+        if models.progress[m.id] != nil {
+            Text("\(Int(models.done(m) * 100))%").font(.system(size: 12)).foregroundStyle(VS.descFg)
             SettingsButton(title: "Pause", id: id + "/pause", label: "Pause the download of " + m.name, secondary: true) { models.pause(m) }
         } else if !models.here.contains(m.id) {
             SettingsButton(title: models.canResume(m) ? "Resume" : "Download", id: id + "/download",
-                           label: "Download " + m.name + " (" + AppMemory.text(m.size) + ")",
+                           label: "Download " + m.name + " (" + AppMemory.text(m.total) + ")",
                            enabled: LlamaEngine.included && m.fit != .no) { models.download(m) }
         } else if models.openID == m.id {
             if models.phase == .opening {
@@ -1127,6 +1319,11 @@ struct LocalModelsSection: View {
                            enabled: models.phase == .closed || models.phase == .ready) { models.open(m) }
             SettingsButton(title: "Remove", id: id + "/remove", label: "Delete the file of " + m.name, secondary: true,
                            sensitive: true) { models.remove(m) }
+            // downloaded before it could look at pictures, or stopped halfway
+            if m.eyes > 0, !models.seeing.contains(m.id) {
+                SettingsButton(title: models.canResume(m) ? "Resume Pictures" : "Add Pictures", id: id + "/pictures",
+                               label: "Download the part of " + m.name + " that looks at pictures (" + AppMemory.text(m.eyes) + ")") { models.download(m) }
+            }
         }
     }
 

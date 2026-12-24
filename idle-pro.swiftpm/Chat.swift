@@ -192,11 +192,47 @@ final class ChatStore: ObservableObject {
         send(a.text)
     }
 
-    func send(_ text: String) {
+    // Pictures for an AI that can't look at them: the user is asked before sending (nil: nothing to ask)
+    struct PictureAsk {
+        let chat: UUID
+        let model: String
+        let text: String
+    }
+    @Published private var pictureAsk: PictureAsk?
+    // asked only while it is still so: the picture is there, and the model is the same
+    var askingPictures: PictureAsk? {
+        guard let a = pictureAsk, a.chat == current.id, a.model == current.model, !current.busy, hasUnseenPictures else { return nil }
+        return a
+    }
+
+    private var hasUnseenPictures: Bool {
+        guard !current.seesPictures else { return false }
+        if includeFile, let n = ws?.activeName, FileTypes.kind(n) == .image { return true }
+        if files.contains(where: { FileTypes.kind($0) == .image && (ws?.isListed($0) ?? false) }) { return true }
+        return ChatExtra.chips(extras).contains { c in c.paths.contains { FileTypes.kind($0) == .image } }
+    }
+
+    // read: the text that iPadOS finds in the pictures; false: only their names; nil: the question isn't sent
+    func answerPictures(read: Bool?) {
+        guard let a = askingPictures else { return }
+        pictureAsk = nil
+        guard let r = read else { return }
+        current.draft = ""
+        send(a.text, readPictures: r)
+    }
+
+    func send(_ text: String, readPictures: Bool? = nil) {
+        if readPictures == nil, !current.busy, hasUnseenPictures, library.isReady(current.agent),
+           !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            pictureAsk = PictureAsk(chat: current.id, model: current.model, text: text)
+            current.draft = text
+            return
+        }
+        pictureAsk = nil
         if !current.busy, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             asked = Asked(chat: current.id, text: text, files: files, extras: extras, active: includeFile ? ws?.activeName : nil)
         }
-        current.send(text, in: self)
+        current.send(text, in: self, readPictures: readPictures ?? false)
         if !current.isNew { UserDefaults.standard.set(current.id.uuidString, forKey: "chat.current") }
     }
 
@@ -984,6 +1020,7 @@ struct ChatView: View {
             if !store.pickingFiles, let n = store.attachNote {
                 Text(n).font(.system(size: 11)).foregroundStyle(VS.descFg)
             }
+            if let a = store.askingPictures { picturesQuestion(a) }
             QuickPromptList(text: chat.draft) { p in
                 chat.draft = ""
                 store.send(p.prompt)
@@ -1036,6 +1073,30 @@ struct ChatView: View {
         }
     }
 
+    private var whyNoPictures: String {
+        let n = library.modelName(chat.model, chat.agent)
+        if let m = chat.localModel, LocalModels.shared.failedToSee(m) { return "\(n) couldn't look at the last picture: probably there isn't enough memory." }
+        if let m = chat.localModel, m.eyes > 0 { return "\(n) can look at pictures only with one more file: Settings › AI › Local models › Add Pictures (\(AppMemory.text(m.eyes)))." }
+        return "\(n) can't look at pictures."
+    }
+
+    private func picturesQuestion(_ a: ChatStore.PictureAsk) -> some View {
+        let t = whyNoPictures + " iPadOS can read the text in the picture and send that instead: drawings, charts and formulas are lost."
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(t).font(.system(size: 12)).foregroundStyle(VS.fg).fixedSize(horizontal: false, vertical: true)
+                .agentControl("chat.pictures", t, role: "text", action: nil)
+            ChipFlow(spacing: 6) {
+                SettingsButton(title: "Send the Text", id: "chat.pictures.text", label: "Send the text that iPadOS reads in the picture") { store.answerPictures(read: true) }
+                SettingsButton(title: "Send Without It", id: "chat.pictures.without", label: "Send the question with only the name of the picture", secondary: true) { store.answerPictures(read: false) }
+                SettingsButton(title: "Cancel", id: "chat.pictures.cancel", label: "Don't send the question", secondary: true) { store.answerPictures(read: nil) }
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 5))
+        .overlay(RoundedRectangle(cornerRadius: 5).stroke(VS.border, lineWidth: 1))
+    }
+
     // the files added with + (the open file has its own chip)
     private var shownFiles: [String] {
         store.files.filter { !(store.includeFile && $0 == ws.activeName) && ws.isListed($0) }
@@ -1061,13 +1122,16 @@ struct ChatView: View {
     }
 
     private func unseenNote(_ p: String) -> String {
+        if chat.agent == .localAI, FileTypes.kind(p) == .image {
+            return "\(p) — this model can't look at pictures: before sending you can choose to send the text in it"
+        }
         let how = store.mode == .agent ? "it can open it with Python" : "in Agent mode it can open it with Python"
         return "\(p) — \(chat.agent.name) can't read this type in a message, it gets only its name (\(how))"
     }
 
     private func fileChip(_ p: String) -> some View {
         // what this AI can't read in the message is given by name: said here, before sending
-        let seen = ChatFiles.canSee(p, chat.agent)
+        let seen = ChatFiles.canSee(p, chat.agent, eyes: chat.seesPictures)
         let note = seen ? p : unseenNote(p)
         return HStack(spacing: 4) {
             FileIcon(path: p, size: 12)
@@ -1083,7 +1147,7 @@ struct ChatView: View {
     }
 
     private func extraChip(_ c: ChatExtra.Chip) -> some View {
-        let unseen = c.paths.filter { !ChatFiles.canSee($0, chat.agent) }.count
+        let unseen = c.paths.filter { !ChatFiles.canSee($0, chat.agent, eyes: chat.seesPictures) }.count
         let note = unseen == 0 ? "" : (c.paths.count == 1 ? "by name" : "\(unseen) by name")
         let help = c.name + (unseen == 0 ? "" : " — \(chat.agent.name) can't read \(c.paths.count == 1 ? "this type" : "some types") in a message, it gets only the name")
         return HStack(spacing: 4) {
