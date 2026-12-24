@@ -60,7 +60,8 @@ struct InlineFit: Equatable, Sendable {
         if !end { lines.removeLast() }
         if lines.isEmpty { return (nil, end) }
         let pad = InlineFit.indent(line)
-        let next = InlineFit.trim(after.components(separatedBy: "\n").first ?? "")
+        let following = after.components(separatedBy: "\n").first ?? ""
+        let next = InlineFit.trim(following), nextPad = InlineFit.indent(following)
         var out: [String] = []
         var done = end
         var at = 0
@@ -94,10 +95,12 @@ struct InlineFit: Equatable, Sendable {
         while at < lines.count {
             let l = lines[at], t = InlineFit.trim(l), i = InlineFit.indent(l)
             if t.isEmpty { done = true; break }
-            if t == next { done = true; break }
+            let bracket = t.allSatisfy { ")]};,".contains($0) }
+            // already in the file (a bracket: only the one of the same block)
+            if t == next, !bracket || i == nextPad { done = true; break }
             if inner ? i <= pad : i < pad {
                 // the bracket that closes the block
-                if i == pad || !inner, t.allSatisfy({ ")]};,".contains($0) }), after.isEmpty || !next.hasPrefix(String(t.prefix(1))) { out.append(l) }
+                if i == pad || !inner, bracket, after.isEmpty || i != nextPad || !next.hasPrefix(String(t.prefix(1))) { out.append(l) }
                 done = true
                 break
             }
