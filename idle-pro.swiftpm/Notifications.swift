@@ -12,6 +12,7 @@ struct AppNotification: Identifiable, Equatable {
     let kind: Kind
     let date = Date()
     var undo: UndoDelete? = nil          // something deleted: the button brings it back
+    var seconds: Double = 0              // how long the toast stays, for the bar of the Undo (0: until it is closed)
 
     static func == (a: AppNotification, b: AppNotification) -> Bool { a.id == b.id }
 
@@ -67,7 +68,8 @@ final class AppNotifications: ObservableObject {
     // seconds: how long the toast stays (0: until it is closed)
     func post(_ message: String, undo: UndoDelete? = nil, seconds: Double? = nil) {
         // "Deleted error.py" isn't an error
-        let n = AppNotification(message: message, kind: undo == nil ? AppNotification.kind(of: message) : .info, undo: undo)
+        let n = AppNotification(message: message, kind: undo == nil ? AppNotification.kind(of: message) : .info, undo: undo,
+                                seconds: seconds ?? 0)
         items.insert(n, at: 0)
         if items.count > 100 { items.removeLast(items.count - 100) }
         if centerOpen { return }
@@ -120,7 +122,11 @@ struct NotificationsLayer: View {
                 ForEach(store.toasts) { n in
                     NotificationRow(n: n, toast: true) { store.hideToast(n.id) }
                         .frame(maxWidth: 450)
-                        .background(VS.widget, in: RoundedRectangle(cornerRadius: 6))
+                        .background(VS.widget)
+                        .overlay(alignment: .bottom) {
+                            if n.undo != nil && n.seconds > 0 { UndoTimeBar(start: n.date, seconds: n.seconds) }
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
                         .overlay(RoundedRectangle(cornerRadius: 6).stroke(VS.widgetBorder, lineWidth: 1))
                         .shadow(color: Color.black.opacity(0.36), radius: 8, y: 2)
                         .onTapGesture { store.centerOpen = true }
@@ -135,6 +141,28 @@ struct NotificationsLayer: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
         .animation(.spring(response: 0.35, dampingFraction: 0.9), value: store.toasts)
         .animation(.spring(response: 0.35, dampingFraction: 0.9), value: store.centerOpen)
+    }
+}
+
+// The time left to undo a deletion: a thin line in the accent color that gets shorter (25 Dec, asked by Tommaso)
+struct UndoTimeBar: View {
+    let start: Date
+    let seconds: Double
+    @State private var left: CGFloat = 1
+
+    var body: some View {
+        Rectangle()
+            .fill(VS.accent)
+            .frame(height: 3)
+            .scaleEffect(x: left, y: 1, anchor: .leading)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onAppear {
+                let rest = max(0, seconds - Date().timeIntervalSince(start))
+                left = CGFloat(rest / seconds)
+                // after the toast has come in, whose spring would run this one too
+                DispatchQueue.main.async { withAnimation(.linear(duration: rest)) { left = 0 } }
+            }
     }
 }
 

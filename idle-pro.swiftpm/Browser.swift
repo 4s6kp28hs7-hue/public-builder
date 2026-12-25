@@ -226,7 +226,11 @@ final class BrowserPage: NSObject, ObservableObject, Identifiable, WKNavigationD
     }
 
     // who asks: the site, never mistaken for Idle Pro
-    private static func says(_ w: WKWebView) -> String { (w.url?.host).map { $0 + " says" } ?? "This page says" }
+    private static func says(_ w: WKWebView) -> String {
+        guard let u = w.url else { return "This page says" }
+        if u.scheme?.hasPrefix("http") != true { return u.lastPathComponent + " says" }      // a file of the folder
+        return (u.host ?? "This page") + " says"
+    }
 }
 
 // All the pages, favorites and history

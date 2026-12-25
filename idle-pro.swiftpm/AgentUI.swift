@@ -326,7 +326,15 @@ final class AgentUI {
         var found: [(NSObject, UIView, CGRect)] = []
         collect(root, holder: root, window: w, fields: root !== w, depth: 0, into: &found)
         var out: [(UIView, CGRect, AgentControlInfo)] = []
+        // already in the list with an id (the same place)
+        func listed(_ f: CGRect) -> Bool {
+            known.contains { k in
+                let i = k.intersection(f)
+                return !i.isNull && i.width * i.height > 0.5 * min(k.width * k.height, f.width * f.height)
+            }
+        }
         for (el, holder, f) in found {
+            if listed(f) { continue }
             if let tf = el as? UITextField {
                 let label = [tf.placeholder, tf.accessibilityLabel].compactMap { $0 }.first { !$0.isEmpty } ?? "text field"
                 let info = AgentControlInfo(id: "a11y.field:" + String(label.prefix(60)), role: "field", label: label,
@@ -335,11 +343,6 @@ final class AgentUI {
                 out.append((holder, f, info))
                 continue
             }
-            // already in the list with an id (the same place)
-            if known.contains(where: { k in
-                let i = k.intersection(f)
-                return !i.isNull && i.width * i.height > 0.5 * min(k.width * k.height, f.width * f.height)
-            }) { continue }
             let label = (el.accessibilityLabel ?? "").replacingOccurrences(of: "\n", with: " ")
                 .trimmingCharacters(in: .whitespaces)
             let t = el.accessibilityTraits
