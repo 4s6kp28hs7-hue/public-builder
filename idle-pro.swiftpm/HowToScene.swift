@@ -1,7 +1,7 @@
 import SwiftUI
 
-// The pictures of How to Use: a silhouette of the window where only the control to press is real, and a white
-// pointer that goes there and clicks. Everything is drawn, so it is sharp at every size and follows theme and accent.
+// The pictures of How to Use: a silhouette of the window where only the control to press is real, and the gray
+// pointer of iPadOS that goes there and clicks. Everything is drawn, so it is sharp at every size and follows theme and accent.
 // The canvas is always 800 × 464 points and is scaled to the width of the page.
 
 private let canvasHeight: CGFloat = 464      // the window is 450 high; below, the space for the pointer
@@ -340,10 +340,8 @@ struct GuideSceneView: View {
     }
 
     private var pointer: some View {
-        let shape = GuidePointer()
-        return shape.fill(Color.white)
-            .overlay(shape.stroke(Color.black.opacity(0.85), style: StrokeStyle(lineWidth: 1.4, lineJoin: .round)))
-            .frame(width: 22, height: 31)
+        GuidePointer().fill(Color(hex: 0x777777))
+            .frame(width: 24, height: 31.4)
             .shadow(color: .black.opacity(0.5), radius: 3, y: 2)
             .scaleEffect(pressed ? 0.88 : 1, anchor: .topLeading)
             .offset(x: tip.x, y: tip.y)
@@ -374,12 +372,19 @@ struct GuideSceneView: View {
     }
 }
 
+// The arrow of iPadOS: gray, with round corners (459 × 601 in the original)
 private struct GuidePointer: Shape {
     func path(in r: CGRect) -> Path {
-        let x = r.width / 26, y = r.height / 37
-        let points: [(CGFloat, CGFloat)] = [(0, 0), (0, 32), (8.5, 24.5), (14, 37), (20, 34.4), (14.6, 22.4), (26, 22)]
+        let k = r.width / 459
+        func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: r.minX + x * k, y: r.minY + y * k) }
+        // the corners before they are rounded
+        let top = at(0, -80), right = at(532, 469), inner = at(224, 469), bottom = at(0, 669)
         var p = Path()
-        p.addLines(points.map { CGPoint(x: r.minX + $0.0 * x, y: r.minY + $0.1 * y) })
+        p.move(to: at(0, 300))
+        p.addArc(tangent1End: top, tangent2End: right, radius: 54 * k)
+        p.addArc(tangent1End: right, tangent2End: inner, radius: 55 * k)
+        p.addArc(tangent1End: inner, tangent2End: bottom, radius: 55 * k)
+        p.addArc(tangent1End: bottom, tangent2End: top, radius: 54 * k)
         p.closeSubpath()
         return p
     }
