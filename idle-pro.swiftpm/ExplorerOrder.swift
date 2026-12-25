@@ -191,6 +191,7 @@ extension ContentView {
     }
 
     func setExplorerSort(_ s: ExplorerSort) {
+        if s == .custom { ws.startCustomOrder(from: settings.explorerSort) }
         settings.explorerSort = s
         ws.loadDates()              // also when Explorer isn't on screen
         if s == .custom {

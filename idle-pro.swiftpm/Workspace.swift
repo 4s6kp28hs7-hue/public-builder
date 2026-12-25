@@ -71,8 +71,11 @@ final class Workspace: ObservableObject {
     func revert(_ name: String) {
         saveWork?.cancel()
         dirty.remove(name)
-        guard let c = Workspace.coordRead(url(name)) else {
-            notice = "Couldn't read \(Workspace.displayName(name)) again."; return
+        guard let c = Workspace.quickRead(url(name)) else {
+            // still in iCloud: it is read away from the interface, and the text changes when it arrives
+            loadInBackground(name, replace: true)
+            notice = "\(Workspace.displayName(name)) is being downloaded from iCloud: its saved text appears in a moment."
+            return
         }
         contents[name] = c
         reloadToken += 1
@@ -690,6 +693,20 @@ final class Workspace: ObservableObject {
         saveOrder()
     }
 
+    // Custom Order starts from what was on screen (the folders already arranged by hand stay as they are)
+    func startCustomOrder(from old: ExplorerSort) {
+        guard old != .custom else { return }
+        var o = customOrder
+        var level: [String: [String]] = [:]
+        for f in folders + names + documents { level[Workspace.parent(f), default: []].append(f) }
+        for (folder, items) in level where o[folder] == nil {
+            let dirs = Set(items).intersection(folders)
+            let list = ordered(items.filter { dirs.contains($0) }, in: folder, old) + ordered(items.filter { !dirs.contains($0) }, in: folder, old)
+            o[folder] = list.map(Workspace.displayName)
+        }
+        if o != customOrder { customOrder = o; saveOrder() }
+    }
+
     private func saveOrder() { UserDefaults.standard.set(customOrder, forKey: orderKey) }
 
     // a new name or another place: the order made by hand follows
@@ -1054,21 +1071,48 @@ final class Workspace: ObservableObject {
     }
     
     // Every file of the folder for Source Control (with no limit, unlike what Python gets): the text files as
-    // text, the others (images, zips, fonts…) as a marker with their bytes (GitHash)
-    func textFilesForGit() -> [String: String] {
+    // text, the others (images, zips, fonts…) as a marker with their bytes (GitHash).
+    // Read away from the interface: a big folder, or one still in iCloud, froze the app at every Sync and Publish
+    func filesForGit() async -> [String: String] {
+        let texts = names, docs = documents, cached = contents, base = root
+        return await withCheckedContinuation { c in
+            reader.async { c.resume(returning: Workspace.readForGit(texts, docs, cached, base)) }
+        }
+    }
+
+    // only these (Commit, Stash): the ones that changed, already on the iPad
+    func filesForGit(only paths: [String]) -> [String: String] {
+        let want = Set(paths)
+        return Workspace.readForGit(names.filter(want.contains), documents.filter(want.contains), contents, root)
+    }
+
+    private static func readForGit(_ texts: [String], _ docs: [String], _ cached: [String: String], _ base: URL) -> [String: String] {
         var out: [String: String] = [:]
-        for n in names {
-            if let c = contents[n] ?? Workspace.coordRead(url(n)) {
+        for n in texts {
+            let u = base.appendingPathComponent(n)
+            if let c = cached[n] ?? coordRead(u) {
                 out[n] = c
-            } else if let d = Workspace.coordReadData(url(n)), d.count <= GitHash.maxSize {
+            } else if let d = coordReadData(u), d.count <= GitHash.maxSize {
                 out[n] = GitHash.marker(d)
             }
         }
-        for n in documents {
-            guard let d = Workspace.coordReadData(url(n)), d.count <= GitHash.maxSize else { continue }
+        for n in docs {
+            guard let d = coordReadData(base.appendingPathComponent(n)), d.count <= GitHash.maxSize else { continue }
             out[n] = GitHash.marker(d)
         }
         return out
+    }
+
+    // before readText for an AI, a Gist…: a file still in iCloud is downloaded without stopping the interface
+    func bringHere(_ name: String) async {
+        guard contents[name] == nil, names.contains(name) else { return }
+        let u = url(name)
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            reader.async {
+                if !Workspace.isOnDevice(u) { _ = Workspace.coordRead(u) }
+                c.resume()
+            }
+        }
     }
 
     // the git id of a file that isn't text, from a cache (date + size) or computed; nil if still in iCloud

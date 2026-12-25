@@ -269,7 +269,7 @@ final class GitStore: ObservableObject {
             guard !msg.isEmpty else { error = "Please type a commit message first."; return }
         }
         ws.flush(sync: true)
-        let files = ws.textFilesForGit()
+        let files = ws.filesForGit(only: list.map(\.path))
         var f: [String: String?] = [:]
         for c in list {
             if c.kind == .deleted {
@@ -329,7 +329,11 @@ final class GitStore: ObservableObject {
         ws.flush(sync: true)
         do {
             var working: [String: String] = [:]
-            for (p, t) in ws.textFilesForGit() where GitHash.tracked(p) { working[p] = GitHash.normalize(t) }
+            let folder = ws.rootURL
+            for (p, t) in await ws.filesForGit() where GitHash.tracked(p) { working[p] = GitHash.normalize(t) }
+            // while the files were read: another folder was opened, or a commit was made
+            guard ws.rootURL == folder, let now = link else { return }
+            l = now
             let headMap = l.head
 
             var remoteHead = try await api.headCommit(l.owner, l.repo, l.branch)
@@ -569,7 +573,12 @@ final class GitStore: ObservableObject {
             }
             ws.flush(sync: true)
             var files: [String: String?] = [:]
-            for (p, t) in ws.textFilesForGit() where GitHash.tracked(p) {
+            let folder = ws.rootURL
+            let all = await ws.filesForGit()
+            guard ws.rootURL == folder else {
+                throw GitHubError(status: 0, message: "Another folder was opened: \(repo.fullName) was created, but it's still empty.")
+            }
+            for (p, t) in all where GitHash.tracked(p) {
                 let n = GitHash.normalize(t)
                 saveObject(n)
                 files.updateValue(n, forKey: p)
@@ -650,7 +659,7 @@ extension GitStore {
         let list = changes.filter { includeUntracked || $0.kind != .added }
         guard !list.isEmpty else { info = "No local changes to save."; return }
         ws.flush(sync: true)
-        let files = ws.textFilesForGit()
+        let files = ws.filesForGit(only: list.map(\.path))
         var saved: [String: String?] = [:]
         var restore: [String: String] = [:]
         var remove: [String] = []

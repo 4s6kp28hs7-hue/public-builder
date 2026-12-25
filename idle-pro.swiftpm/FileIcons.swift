@@ -446,7 +446,20 @@ private struct FolderBack: Shape {
 private struct FolderFront: Shape {
     func path(in r: CGRect) -> Path {
         let k = min(r.width, r.height) / 16
-        let front = CGRect(x: r.minX + 0.8 * k, y: r.minY + 5.1 * k, width: 14.4 * k, height: 8.8 * k)
-        return Path(roundedRect: front, cornerRadius: 1.5 * k, style: .continuous)
+        // drawn line by line: a path that is only a rounded rectangle is replaced by SwiftUI with a layer of its own,
+        // which came out 16 × 16 (a tall folder) in the card of a new file
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: r.minX + x * k, y: r.minY + y * k) }
+        var a = Path()
+        a.move(to: p(2.4, 5.1))
+        a.addLine(to: p(13.6, 5.1))
+        a.addQuadCurve(to: p(15.2, 6.7), control: p(15.2, 5.1))
+        a.addLine(to: p(15.2, 12.3))
+        a.addQuadCurve(to: p(13.6, 13.9), control: p(15.2, 13.9))
+        a.addLine(to: p(2.4, 13.9))
+        a.addQuadCurve(to: p(0.8, 12.3), control: p(0.8, 13.9))
+        a.addLine(to: p(0.8, 6.7))
+        a.addQuadCurve(to: p(2.4, 5.1), control: p(0.8, 5.1))
+        a.closeSubpath()
+        return a
     }
 }

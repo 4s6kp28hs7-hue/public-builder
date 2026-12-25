@@ -2564,8 +2564,9 @@ extension ContentView {
             return
         }
         let name = Workspace.displayName(path)
-        let text = ws.readText(path)
         Task {
+            await ws.bringHere(path)
+            let text = ws.readText(path)
             if let url = await git.shareGist(name: name, content: text), !url.isEmpty {
                 UIPasteboard.general.string = url
                 ws.notice = "Secret Gist created: the link is copied (\(url))."

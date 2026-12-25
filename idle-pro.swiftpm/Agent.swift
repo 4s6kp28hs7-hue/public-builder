@@ -217,6 +217,7 @@ final class AgentTools {
     private func perform(_ name: String, _ input: [String: Any]) async -> AgentResult {
         guard let ws = ws else { return AgentResult(text: "No folder is open in Idle Pro.", isError: true) }
         let path = AgentTools.cleanPath(input["path"] as? String ?? "")
+        if !path.isEmpty { await ws.bringHere(path) }
         switch name {
         case "list_files":
             // every file, like the Explorer: text files as they are, the others (PDFs, images, archives…)

@@ -3,7 +3,7 @@
 // Idle Pro uploads this code to the user's Cloudflare account to create or update their bridge.
 
 enum BridgeScript {
-    static let version = "1.2.0"
+    static let version = "1.2.1"
     static let compatibilityDate = "2026-11-01"
     static let source = #"""
 // Idle Bridge: lets the Claude app work inside Idle Pro on your iPad.
@@ -20,7 +20,7 @@ enum BridgeScript {
 
 import { DurableObject } from "cloudflare:workers";
 
-const VERSION = "1.2.0";
+const VERSION = "1.2.1";
 const PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const CALL_TIMEOUT_MS = 120_000;
 
@@ -127,12 +127,16 @@ export class Bridge extends DurableObject {
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     this.ctx.acceptWebSocket(server);
+    server.serializeAttachment({ at: Date.now() });      // kept while the object sleeps: tells the newest one
     return new Response(null, { status: 101, webSocket: client });
   }
 
   app() {
-    const list = this.ctx.getWebSockets();
-    return list.length ? list[list.length - 1] : null;
+    // A connection closed here stays in the list until the iPad answers, and an app that was closed or replaced by a
+    // new build never does: only the open ones count (readyState 1), and the newest wins (the list has no order)
+    const at = (ws) => { try { return ws.deserializeAttachment()?.at || 0; } catch (e) { return 0; } };
+    const open = this.ctx.getWebSockets().filter((ws) => ws.readyState === 1);
+    return open.sort((a, b) => at(b) - at(a))[0] || null;
   }
 
   async webSocketMessage(ws, message) {

@@ -159,7 +159,10 @@ extension ContentView {
         }
         .scrollIndicators(.automatic)
         .onAppear { ws.loadDates(); scrollToRow(proxy); scrollToInput(proxy) }
-        .onChange(of: settings.explorerSort) { _, _ in ws.loadDates() }
+        .onChange(of: settings.explorerSort) { old, new in
+            if new == .custom { ws.startCustomOrder(from: old) }        // chosen in Settings or settings.json
+            ws.loadDates()
+        }
         .onChange(of: inlineEdit) { _, _ in scrollToInput(proxy) }
         .onChange(of: ws.revealRow) { _, _ in scrollToRow(proxy) }
         // another folder: a new list from the top (going from a long tree to a short one it stayed blank)
