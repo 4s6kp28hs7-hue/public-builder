@@ -1,0 +1,219 @@
+import SwiftUI
+import UIKit
+
+// MARK: - The questions of the app (25 Dec, asked by Tommaso): one card for all, instead of the alerts of iPadOS
+// Used before something is deleted, for what an AI may do, and for the alert / confirm / prompt of the web pages.
+// The card is presented over everything (also over a sheet), like an alert: nothing under it can be used.
+//   Esc = Cancel. Return = the main button, but never when the question is only for the user.
+//   Computer use: question.confirm (asks the user first when it is sensitive), question.cancel, question.field.
+//   With userOnly an AI sees that a question is open, but can't answer it.
+
+struct AppQuestion {
+    let title: String
+    var message: String = ""
+    var button: String = "OK"
+    var cancel: String? = "Cancel"               // nil: only one button
+    var destructive = false
+    var sensitive = false                        // an AI asks the user before tapping the main button
+    var userOnly = false                         // permissions, the connector: an AI never answers
+    var agent: AIAgent? = nil                    // the AI that asks: its logo
+    var field: String? = nil                     // the text of a field to fill in
+    var onCancel: () -> Void = {}
+    let action: (String) -> Void
+
+    // Before something is deleted
+    @MainActor static func delete(_ title: String, _ message: String = "", button: String = "Delete", userOnly: Bool = false,
+                                  _ action: @escaping () -> Void) {
+        AppQuestion(title: title, message: message, button: button, destructive: true, sensitive: true, userOnly: userOnly,
+                    action: { _ in action() }).ask()
+    }
+
+    // The card, in the window in use. nil: there is nowhere to show it, and onCancel ran
+    @MainActor @discardableResult func ask() -> QuestionController? {
+        guard let w = AgentUI.targetWindow(), w.rootViewController != nil else { onCancel(); return nil }
+        let c = QuestionController(self)
+        c.show(in: w)
+        return c
+    }
+}
+
+final class QuestionModel: ObservableObject {
+    let question: AppQuestion
+    @Published var text: String
+    var answer: (Bool) -> Void = { _ in }
+
+    init(_ q: AppQuestion) {
+        question = q
+        text = q.field ?? ""
+    }
+}
+
+final class QuestionController: UIViewController {
+    let model: QuestionModel
+    private var answered = false
+    private weak var before: UIView?             // what had the keyboard
+
+    init(_ q: AppQuestion) {
+        model = QuestionModel(q)
+        super.init(nibName: nil, bundle: nil)
+        modalPresentationStyle = .overFullScreen
+        modalTransitionStyle = .crossDissolve
+        model.answer = { [weak self] ok in self?.finish(ok) }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+        overrideUserInterfaceStyle = .dark
+        let host = UIHostingController(rootView: QuestionCard(model: model))
+        addChild(host)
+        host.view.backgroundColor = .clear
+        host.view.frame = view.bounds
+        host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(host.view)
+        host.didMove(toParent: self)
+    }
+
+    // Another card or a sheet that is opening or closing: iPadOS would ignore this one, so it waits
+    func show(in w: UIWindow, tries: Int = 0) {
+        guard !answered else { return }
+        var top = w.rootViewController
+        while let p = top?.presentedViewController { top = p }
+        guard let t = top, tries < 40 else { finish(false); return }
+        if t.isBeingDismissed || t.isBeingPresented {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak w] in
+                guard let w = w else { self.finish(false); return }
+                self.show(in: w, tries: tries + 1)
+            }
+            return
+        }
+        before = AgentUI.firstResponder(in: w)
+        t.present(self, animated: true)
+    }
+
+    // the keyboard leaves the code under the card, so Return and Esc come here
+    override var canBecomeFirstResponder: Bool { true }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if model.question.field == nil { becomeFirstResponder() }
+    }
+
+    override var keyCommands: [UIKeyCommand]? {
+        var keys = [UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(escapeKey))]
+        if !model.question.userOnly {
+            keys.append(UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(returnKey)))
+        }
+        keys.forEach { $0.wantsPriorityOverSystemBehavior = true }
+        return keys
+    }
+
+    @objc private func escapeKey() { finish(false) }
+    @objc private func returnKey() { finish(true) }
+
+    // closed from outside (the sheet under it went away): it counts as Cancel, or the web page would wait for ever
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if !answered && presentingViewController == nil { finish(false) }
+    }
+
+    func finish(_ ok: Bool) {
+        guard !answered else { return }
+        answered = true
+        let q = model.question
+        let text = model.text
+        var done = false
+        let end = { [weak self] in
+            guard !done else { return }
+            done = true
+            if let b = self?.before, b.window != nil { b.becomeFirstResponder() }
+            if ok { q.action(text) } else { q.onCancel() }
+        }
+        guard let from = presentingViewController else { end(); return }
+        // in the background the animation wouldn't end
+        let animated = UIApplication.shared.applicationState == .active
+        from.dismiss(animated: animated) { end() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { end() }
+    }
+}
+
+struct QuestionCard: View {
+    @ObservedObject var model: QuestionModel
+    @FocusState private var typing: Bool
+
+    private var q: AppQuestion { model.question }
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                // agent: skip only darkens what is under: a tap outside doesn't answer
+                Color.black.opacity(0.45).ignoresSafeArea()
+                card
+                    .padding(.vertical, 20)
+                    .frame(width: max(240, min(geo.size.width - 40, 420)))
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+        .agentWindow("question", q.title, onClose: q.userOnly ? nil : { model.answer(false) })
+        .preferredColorScheme(.dark)
+    }
+
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 8) {
+                mark
+                Text(q.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(VS.tabActiveFg)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !q.message.isEmpty {
+                ViewThatFits(in: .vertical) {
+                    message
+                    ScrollView { message }
+                }
+            }
+            if q.field != nil { field }
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                if let c = q.cancel {
+                    SettingsButton(title: c, id: "question.cancel", secondary: true) { model.answer(false) }
+                }
+                SettingsButton(title: q.button, id: "question.confirm", label: q.button + ": " + q.title,
+                               destructive: q.destructive, sensitive: q.sensitive) { model.answer(true) }
+            }
+        }
+        .padding(18)
+        .background(VS.widget, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(VS.widgetBorder, lineWidth: 1))
+        .shadow(color: Color.black.opacity(0.45), radius: 18, y: 6)
+    }
+
+    @ViewBuilder private var mark: some View {
+        if let a = q.agent {
+            AIAgentMark(agent: a, size: 18)
+        } else {
+            Codicon(q.destructive ? .warning : .info, size: 18, color: Color(hex: q.destructive ? 0xCCA700 : 0x3794FF))
+        }
+    }
+
+    private var message: some View {
+        Text(q.message).font(.system(size: 13)).foregroundStyle(VS.fg)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var field: some View {
+        TextField("", text: $model.text)
+            .font(.system(size: 13)).foregroundStyle(VS.fg)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .focused($typing)
+            .onSubmit { model.answer(true) }
+            .padding(.horizontal, 8).frame(height: 28)
+            .background(VS.input)
+            .overlay(RoundedRectangle(cornerRadius: 2).stroke(typing ? VS.accent : VS.inputBorder, lineWidth: 1))
+            .agentField("question.field", q.title, text: $model.text, submit: { model.answer(true) }, focus: { typing = true })
+            .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { typing = true } }
+    }
+}

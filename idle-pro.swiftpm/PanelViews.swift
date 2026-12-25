@@ -21,10 +21,9 @@ struct OutputPanel: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(lines) { l in
-                        row(l).id(l.id)
+                        row(l).copyMenu { l.text }.id(l.id)
                     }
                 }
-                .textSelection(.enabled)
                 .padding(.leading, 20).padding(.trailing, 12).padding(.vertical, 4)
             }
             .onChange(of: lines.count) { _, _ in
@@ -69,9 +68,8 @@ struct DebugConsolePanel: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(console.lines) { l in row(l).id(l.id) }
+                        ForEach(console.lines) { l in row(l).copyMenu { l.text }.id(l.id) }
                     }
-                    .textSelection(.enabled)
                     .padding(.leading, 20).padding(.trailing, 12).padding(.vertical, 4)
                 }
                 .onChange(of: console.lines.count) { _, _ in

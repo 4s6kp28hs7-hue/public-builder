@@ -667,7 +667,7 @@ struct NotebookView: View {
         return Text(shown.hasSuffix("\n") ? String(shown.dropLast()) : shown)
             .font(.system(size: 12.5, design: .monospaced))
             .foregroundStyle(color)
-            .textSelection(.enabled)
+            .copyMenu { t }
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -869,7 +869,7 @@ struct MarkdownBlock: View {
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 4))
-                .textSelection(.enabled)
+                .copyMenu { t }
         case .rule:
             VS.border.frame(height: 1).padding(.vertical, 4)
         case .quote(let t):

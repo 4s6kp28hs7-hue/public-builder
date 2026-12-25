@@ -10,33 +10,23 @@ struct TerminalInputRow: View {
     var fontSize: CGFloat = 13
     let onSubmit: (String) -> Void
     var agentSuffix = ""                 // "@2": the field of a split terminal that isn't the active one
+    var onHeight: () -> Void = {}        // the line wrapped: the end of the terminal stays in view
     @State private var text = ""
-    @FocusState private var focused: Bool
+    @State private var focusTick = 0
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 0) {
-            Text(prompt)
-                .font(MonoFont.font(fontSize))
-                .foregroundStyle(Color(hex: 0xCCCCCC))
-            TextField("", text: $text)
-                .font(MonoFont.font(fontSize))
-                .foregroundStyle(Color.white)
-                .tint(Color(hex: 0xCCCCCC))
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.send)
-                .focused($focused)
-                .onSubmit { send() }
-                .agentField("terminal.programInput" + agentSuffix, "Input for the running program (\(prompt))", text: $text,
-                            submit: { send() }, focus: { focused = true })
-                .frame(maxWidth: .infinity)
-        }
-        .onAppear { focusSoon() }
-        // a new input() with the field still on screen: start empty and keep the keyboard up
-        .onChange(of: prompt) { _, _ in
-            text = ""
-            focusSoon()
-        }
+        // the question and the answer are one text: a long question wraps, and the answer goes on after its last word
+        TerminalField(prompt: prompt, text: $text, fontSize: fontSize, textColor: 0xFFFFFF, sendKey: true,
+                      focusTick: focusTick, onHeight: onHeight, onReturn: { send() })
+            .agentField("terminal.programInput" + agentSuffix, "Input for the running program (\(prompt))", text: $text,
+                        submit: { send() }, focus: { focusTick += 1 })
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onAppear { focusSoon() }
+            // a new input() with the field still on screen: start empty and keep the keyboard up
+            .onChange(of: prompt) { _, _ in
+                text = ""
+                focusSoon()
+            }
     }
 
     private func send() {
@@ -47,7 +37,7 @@ struct TerminalInputRow: View {
     }
 
     private func focusSoon() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { focused = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { focusTick += 1 }
     }
 }
 
@@ -134,17 +124,21 @@ struct TerminalOutputView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(lines) { l in
-                            lineView(l, status[l.id]).id(l.id)
+                            lineView(l, status[l.id])
+                                .copyMenu(more: [.item("Select Text…") { selecting = true }]) {
+                                    l.kind == .err ? Traceback.plain(l.text, file: l.file ?? fileName) : l.text
+                                }
+                                .id(l.id)
                         }
                     }
-                    .textSelection(.enabled)
                     if let p = term.inputPrompt {
-                        TerminalInputRow(prompt: p, fontSize: fontSize, onSubmit: { term.submit?($0) }, agentSuffix: agentSuffix)
+                        TerminalInputRow(prompt: p, fontSize: fontSize, onSubmit: { term.submit?($0) }, agentSuffix: agentSuffix,
+                                         onHeight: { scrollToEnd(proxy, lines) })
                             .id("input")
                     } else if !running || sessionOpen {
                         // python3 interactive: the prompt stays while a line runs (what you type waits its turn)
                         ShellPromptRow(prompt: prompt, fontSize: fontSize, onSubmit: { onCommand?($0) },
-                                       agentSuffix: agentSuffix, focusKey: focusKey)
+                                       agentSuffix: agentSuffix, focusKey: focusKey, onHeight: { scrollToEnd(proxy, lines) })
                             .id("prompt")
                         // the empty space under the prompt: a tap there types in the terminal too
                         // agent: skip terminal.input is the field Claude types in
@@ -316,43 +310,28 @@ struct ShellPromptRow: View {
     var agentSuffix = ""
     var focusKey: String? = nil          // the terminal it belongs to (split terminals)
     @State private var text = ""
+    var onHeight: () -> Void = {}
     @State private var historyIndex: Int?
-    @FocusState private var focused: Bool
+    @State private var focusTick = 0
     static var history: [String] = []
     private static var inUse: Set<String> = []       // the prompts with the keyboard (split terminals)
     static var typing: Bool { !inUse.isEmpty }       // ⌘K clears the terminal only then
     
     var body: some View {
-        // agent: skip the tap only focuses the field; Claude uses terminal.input
-        HStack(alignment: .firstTextBaseline, spacing: 0) {
-            Text(prompt)
-                .font(MonoFont.font(fontSize))
-                .foregroundStyle(Color(hex: 0xCCCCCC))
-                .fixedSize()
-            TextField("", text: $text)
-                .font(MonoFont.font(fontSize))
-                .foregroundStyle(Color(hex: 0xCCCCCC))
-                .tint(Color(hex: 0xCCCCCC))
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .focused($focused)
-                .onSubmit { send() }
-                .agentField("terminal.input" + agentSuffix, "Terminal command line (\(prompt))", text: $text,
-                            submit: { send() }, focus: { focused = true })
-                .onKeyPress(.upArrow) { older(); return .handled }
-                .onKeyPress(.downArrow) { newer(); return .handled }
-                .frame(maxWidth: .infinity)
-        }
-        .contentShape(Rectangle())
-        .onTapGesture { focused = true }
-        .onChange(of: focused) { _, f in
-            if f { ShellPromptRow.inUse.insert(agentSuffix) } else { ShellPromptRow.inUse.remove(agentSuffix) }
-        }
+        // the prompt and the command are one text: a long command (or a long folder) wraps like in a real terminal
+        TerminalField(prompt: prompt, text: $text, fontSize: fontSize, focusTick: focusTick,
+                      onFocus: { f in
+                          if f { ShellPromptRow.inUse.insert(agentSuffix) } else { ShellPromptRow.inUse.remove(agentSuffix) }
+                      },
+                      onUp: { older() }, onDown: { newer() }, onHeight: onHeight, onReturn: { send() })
+            .agentField("terminal.input" + agentSuffix, "Terminal command line (\(prompt))", text: $text,
+                        submit: { send() }, focus: { focusTick += 1 })
+            .frame(maxWidth: .infinity, alignment: .leading)
         .onDisappear { ShellPromptRow.inUse.remove(agentSuffix) }
         .onReceive(NotificationCenter.default.publisher(for: .terminalFocusPrompt)) { n in
             // a tap in another terminal (split) isn't for this one
             if let k = n.object as? String, let mine = focusKey, k != mine { return }
-            focused = true
+            focusTick += 1
         }
     }
     
@@ -362,7 +341,7 @@ struct ShellPromptRow: View {
         historyIndex = nil
         if !t.trimmingCharacters(in: .whitespaces).isEmpty { ShellPromptRow.history.append(t) }
         onSubmit(t)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { focused = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { focusTick += 1 }
     }
     
     private func older() {
@@ -697,8 +676,6 @@ struct ContentView: View {
 
     // Sheets and dialogs
     @State var sheet: ActiveSheet?
-    @State var folderToDelete: String?
-    @State var fileToDelete: String?
     @State var inlineEdit: InlineEdit?
     @State var inlineText = ""
 
@@ -1426,7 +1403,6 @@ struct ContentView: View {
         UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }.flatMap { $0.windows }
             .forEach { $0.tintColor = Theme.uiBlue }
-        UIView.appearance(whenContainedInInstancesOf: [UIAlertController.self]).tintColor = Theme.uiBlue
     }
 
     // MARK: Terminal hiding while typing
@@ -1921,8 +1897,8 @@ struct ContentView: View {
     // an extension of yours (extensions/*.js of the folder): the file is deleted
     func deleteExtension(_ id: String) {
         if let p = ws.names.first(where: { $0.hasPrefix("extensions/") && ExtensionManifest.parse(ws.readText($0), fallbackID: "local." + Workspace.displayName($0)).id == id }) {
+            guard ws.trashItem(p) else { return }
             ExtMakers.forget(id)
-            ws.delete(p)
             extensions.reload()
         }
     }
@@ -2458,51 +2434,11 @@ struct WorkbenchDialogs: ViewModifier {
                 AppNotifications.shared.post(m)
                 view.ws.notice = nil
             }
-            .confirmationDialog(deleteFolderTitle, isPresented: folderDeleteShown, titleVisibility: .visible) {
-                Button("Delete", role: .destructive) { deleteFolder() }
-            } message: {
-                Text("The folder and everything inside it go to the Trash of Idle: File › Restore Last Deleted brings them back.")
-            }
-            .confirmationDialog(deleteFileTitle, isPresented: fileDeleteShown, titleVisibility: .visible) {
-                Button("Delete", role: .destructive) { deleteFile() }
-            } message: {
-                Text("It goes to the Trash of Idle: File › Restore Last Deleted brings it back.")
-            }
     }
     
     private var noticeShown: Binding<Bool> {
         let ws = view.ws
         return Binding(get: { ws.notice != nil }, set: { if !$0 { ws.notice = nil } })
-    }
-    
-    private var folderDeleteShown: Binding<Bool> {
-        let v = view
-        return Binding(get: { v.folderToDelete != nil }, set: { if !$0 { v.folderToDelete = nil } })
-    }
-    
-    private var fileDeleteShown: Binding<Bool> {
-        let v = view
-        return Binding(get: { v.fileToDelete != nil }, set: { if !$0 { v.fileToDelete = nil } })
-    }
-    
-    private func deleteFolder() {
-        if let f = view.folderToDelete { view.ws.deleteFolder(f) }
-        view.folderToDelete = nil
-    }
-    
-    private func deleteFile() {
-        if let f = view.fileToDelete { view.ws.delete(f) }
-        view.fileToDelete = nil
-    }
-    
-    private var deleteFolderTitle: String {
-        let name = view.folderToDelete.map { Workspace.displayName($0) } ?? ""
-        return "Are you sure you want to delete '\(name)'?"
-    }
-    
-    private var deleteFileTitle: String {
-        let name = view.fileToDelete.map { Workspace.displayName($0) } ?? ""
-        return "Are you sure you want to delete '\(name)'?"
     }
     
     @ViewBuilder private func sheetContent(_ s: ActiveSheet) -> some View {

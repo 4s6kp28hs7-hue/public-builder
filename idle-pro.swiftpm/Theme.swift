@@ -343,6 +343,10 @@ final class SettingsStore: ObservableObject {
     // the gray code while you type, from a local model (InlineSuggestion.swift); inlineModel: "" = chosen by Idle Pro
     @Published var inlineSuggest: Bool { didSet { UserDefaults.standard.set(inlineSuggest, forKey: "set.inlineSuggest") } }
     @Published var inlineModel: String { didSet { UserDefaults.standard.set(inlineModel, forKey: "set.inlineModel") } }
+    // the notification with Undo after deleting a file or a folder, and how many seconds it stays (0: until it is closed)
+    @Published var undoDelete: Bool { didSet { UserDefaults.standard.set(undoDelete, forKey: "set.undoDelete") } }
+    @Published var undoSeconds: Int { didSet { UserDefaults.standard.set(undoSeconds, forKey: "set.undoSeconds") } }
+    static let undoTimes = [5, 10, 20, 30, 60, 0]
     // Customize Layout (like VS Code): the parts of the window that can be hidden
     @Published var showMenuBar: Bool { didSet { UserDefaults.standard.set(showMenuBar, forKey: "set.showMenuBar") } }
     @Published var showActivityBar: Bool { didSet { UserDefaults.standard.set(showActivityBar, forKey: "set.showActivityBar") } }
@@ -378,6 +382,8 @@ final class SettingsStore: ObservableObject {
         inlineProblems = d.object(forKey: "set.inlineProblems") as? Bool ?? true
         inlineSuggest = d.object(forKey: "set.inlineSuggest") as? Bool ?? true
         inlineModel = d.string(forKey: "set.inlineModel") ?? ""
+        undoDelete = d.object(forKey: "set.undoDelete") as? Bool ?? true
+        undoSeconds = d.object(forKey: "set.undoSeconds") as? Int ?? 10
         showMenuBar = d.object(forKey: "set.showMenuBar") as? Bool ?? true
         showActivityBar = d.object(forKey: "set.showActivityBar") as? Bool ?? true
         showStatusBar = d.object(forKey: "set.showStatusBar") as? Bool ?? true

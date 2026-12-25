@@ -54,7 +54,7 @@ enum ContextMenus {
         guard let c = center(w), !c.isOpen else { return nil }
         let h = hit(p, w)
         guard !h.web, h.text == nil else { return nil }
-        return control(at: p, in: w)?.info.id
+        return control(at: p, in: w)?.info.id ?? AgentUI.shared.copyable(at: p, in: w)?.info.id
     }
 
     static func open(at p: CGPoint, in w: UIWindow, secondary: Bool) -> Bool {
@@ -77,7 +77,13 @@ enum ContextMenus {
             if let code = t as? CodeTextView { code.placeCursorForMenu(at: code.convert(p, from: w)) }
             return openText(t, at, in: w, c)
         }
-        guard let it = control(at: p, in: w), let items = it.info.menuItems else { return false }
+        let it = control(at: p, in: w)
+        // a text that can be copied, inside (or without) a control with its own menu
+        if let t = AgentUI.shared.copyable(at: p, in: w), let items = t.info.menuItems,
+           it.map({ $0.frame.width * $0.frame.height > t.frame.width * t.frame.height }) ?? true {
+            return show(items(), at, "text", w, c)
+        }
+        guard let it = it, let items = it.info.menuItems else { return false }
         return show(items(), at, it.info.id, w, c)
     }
 
@@ -93,7 +99,7 @@ enum ContextMenus {
     }
 
     // the moment iPadOS would show its menu over the text (long press, tap on the selection)
-    static func openForSelection(_ tv: UITextView) {
+    static func openForSelection(_ tv: UIView & UITextInput) {
         guard let w = tv.window, let c = center(w), !c.isOpen, let sel = tv.selectedTextRange else { return }
         var r = sel.isEmpty ? tv.caretRect(for: sel.start) : tv.firstRect(for: sel)
         if r.isNull || r.isInfinite { r = tv.caretRect(for: sel.start) }
@@ -232,6 +238,7 @@ struct ContextClickInstaller: UIViewRepresentable {
             super.didMoveToWindow()
             click.view?.removeGestureRecognizer(click)
             guard let w = window else { return }
+            FieldMenus.start()
             click.delaysTouchesEnded = false
             click.cancelsTouchesInView = true
             w.addGestureRecognizer(click)
@@ -256,11 +263,64 @@ final class EditMenuDelegate: NSObject, UITextViewDelegate {
     }
 
     // an empty menu: iPadOS shows nothing, and ours opens
-    static func replace(_ tv: UITextView) -> UIMenu? {
+    // (under a sheet ours can't be seen: iPadOS keeps its own)
+    static func replace(_ tv: UIView & UITextInput) -> UIMenu? {
+        guard let w = tv.window, w.rootViewController?.presentedViewController == nil else { return nil }
         DispatchQueue.main.async { [weak tv] in
             if let tv = tv { ContextMenus.openForSelection(tv) }
         }
         return UIMenu(children: [])
+    }
+}
+
+// The fields of SwiftUI have their own delegate, without the method for the menu: it is added to its class the first
+// time one of them gets the keyboard. Password fields keep the menu of iPadOS (AutoFill)
+@MainActor
+enum FieldMenus {
+    private static var started = false
+    private static var ready: Set<ObjectIdentifier> = []
+
+    static func start() {
+        guard !started else { return }
+        started = true
+        NotificationCenter.default.addObserver(forName: UITextField.textDidBeginEditingNotification, object: nil, queue: .main) { n in
+            let f = n.object as? UITextField
+            MainActor.assumeIsolated { if let f = f { prepare(f) } }
+        }
+    }
+
+    private static func prepare(_ f: UITextField) {
+        guard let d = f.delegate, let kind = object_getClass(d) else { return }
+        let sel = #selector(UITextFieldDelegate.textField(_:editMenuForCharactersIn:suggestedActions:))
+        if ready.insert(ObjectIdentifier(kind)).inserted, !d.responds(to: sel) {
+            let about = protocol_getMethodDescription(UITextFieldDelegate.self, sel, false, true)
+            let menu: @convention(block) (AnyObject, UITextField, NSRange, NSArray) -> UIMenu? = { _, f, _, actions in
+                MainActor.assumeIsolated {
+                    let own = UIMenu(children: actions.compactMap { $0 as? UIMenuElement })
+                    return f.isSecureTextEntry ? own : (EditMenuDelegate.replace(f) ?? own)
+                }
+            }
+            class_addMethod(kind, sel, imp_implementationWithBlock(menu), about.types)
+        }
+        // UIKit asks a delegate what it can do only when it is set
+        guard d.responds(to: sel), objc_getAssociatedObject(f, &mark) == nil else { return }
+        objc_setAssociatedObject(f, &mark, true, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        f.delegate = nil
+        f.delegate = d
+    }
+
+    private static var mark: UInt8 = 0
+}
+
+// A text that can be copied: right click or long press opens the menu of the app (instead of .textSelection, whose
+// menu is the one of iPadOS). more: other items of the same menu
+extension View {
+    func copyMenu(more: [VSMenuItem] = [], _ text: @escaping () -> String) -> some View {
+        background {
+            AgentAnchor(info: AgentControlInfo(id: "__copy", role: "copy", label: "", menuItems: {
+                [VSMenuItem.item("Copy") { UIPasteboard.general.string = text() }] + more
+            }))
+        }
     }
 }
 

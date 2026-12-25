@@ -204,26 +204,19 @@ final class BrowserPage: NSObject, ObservableObject, Identifiable, WKNavigationD
 
     func webView(_ w: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
-        let a = UIAlertController(title: w.url?.host, message: message, preferredStyle: .alert)
-        a.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler() })
-        if !BrowserPage.present(a) { completionHandler() }
+        AppQuestion(title: BrowserPage.says(w), message: message, cancel: nil, onCancel: completionHandler) { _ in completionHandler() }.ask()
     }
 
     func webView(_ w: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
-        let a = UIAlertController(title: w.url?.host, message: message, preferredStyle: .alert)
-        a.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(false) })
-        a.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(true) })
-        if !BrowserPage.present(a) { completionHandler(false) }
+        AppQuestion(title: BrowserPage.says(w), message: message, sensitive: true,
+                    onCancel: { completionHandler(false) }) { _ in completionHandler(true) }.ask()
     }
 
     func webView(_ w: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
-        let a = UIAlertController(title: w.url?.host, message: prompt, preferredStyle: .alert)
-        a.addTextField { $0.text = defaultText }
-        a.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(nil) })
-        a.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(a.textFields?.first?.text) })
-        if !BrowserPage.present(a) { completionHandler(nil) }
+        AppQuestion(title: BrowserPage.says(w), message: prompt, field: defaultText ?? "",
+                    onCancel: { completionHandler(nil) }) { completionHandler($0) }.ask()
     }
 
     // camera, microphone…: asked to you, site by site
@@ -232,13 +225,8 @@ final class BrowserPage: NSObject, ObservableObject, Identifiable, WKNavigationD
         decisionHandler(.prompt)
     }
 
-    static func present(_ vc: UIViewController) -> Bool {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        guard var top = scenes.flatMap(\.windows).first(where: \.isKeyWindow)?.rootViewController else { return false }
-        while let p = top.presentedViewController { top = p }
-        top.present(vc, animated: true)
-        return true
-    }
+    // who asks: the site, never mistaken for Idle Pro
+    private static func says(_ w: WKWebView) -> String { (w.url?.host).map { $0 + " says" } ?? "This page says" }
 }
 
 // All the pages, favorites and history
@@ -713,7 +701,7 @@ struct BrowserPageView: View {
                             HStack(alignment: .top, spacing: 6) {
                                 Text(prefix(l.kind)).font(.system(size: 11, design: .monospaced)).foregroundStyle(color(l.kind))
                                 Text(l.text).font(.system(size: 12, design: .monospaced)).foregroundStyle(color(l.kind))
-                                    .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                                    .copyMenu { l.text }.frame(maxWidth: .infinity, alignment: .leading)
                             }
                             .id(l.id)
                         }

@@ -950,10 +950,10 @@ struct LiveSharePanel: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Session code").font(.system(size: 12)).foregroundStyle(VS.descFg)
             Text(live.code).font(.system(size: 34, weight: .bold, design: .monospaced)).foregroundStyle(VS.fg)
-                .textSelection(.enabled)
+                .copyMenu { live.code }
             if !live.address.isEmpty {
                 Text("Address: \(live.address)").font(.system(size: 12, design: .monospaced)).foregroundStyle(VS.descFg)
-                    .textSelection(.enabled)
+                    .copyMenu { live.address }
             }
         }
         .padding(10)

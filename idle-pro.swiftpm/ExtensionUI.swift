@@ -284,10 +284,10 @@ struct ExtOutputView: View {
                          + Text(l.text).foregroundColor(Color(hex: 0xCCCCCC)))
                             .font(.system(size: fontSize, design: .monospaced))
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            .copyMenu { l.text }
                             .id(l.id)
                     }
                 }
-                .textSelection(.enabled)
                 .padding(.leading, 20).padding(.trailing, 12).padding(.vertical, 4)
             }
             .onChange(of: lines.count) { _, _ in if let last = lines.last { proxy.scrollTo(last.id, anchor: .bottom) } }

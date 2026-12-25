@@ -1521,7 +1521,7 @@ struct LocalModelsSection: View {
                 }
             }
             if !models.answer.isEmpty {
-                Text(models.answer).font(.system(size: 13)).foregroundStyle(VS.fg).textSelection(.enabled)
+                Text(models.answer).font(.system(size: 13)).foregroundStyle(VS.fg).copyMenu { models.answer }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(8)
                     .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 4))
@@ -1538,7 +1538,7 @@ struct LocalModelsSection: View {
                 SettingsButton(title: "Clear", id: "localModels.clearResults", label: "Clear the measures", secondary: true) { models.clearResults() }
             }
             ForEach(Array(models.results.enumerated()), id: \.offset) { i, r in
-                Text(r).font(.system(size: 11)).foregroundStyle(VS.descFg).textSelection(.enabled)
+                Text(r).font(.system(size: 11)).foregroundStyle(VS.descFg).copyMenu { r }
                     .fixedSize(horizontal: false, vertical: true)
                     .agentControl("localModels.result:\(i + 1)", r, role: "text", action: nil)
             }

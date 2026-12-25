@@ -1365,7 +1365,7 @@ struct TestResultsPanel: View {
             if !store.engine.isEmpty {
                 Text(store.engine).font(.system(size: 11)).foregroundStyle(VS.descFg)
             }
-            Text(text).font(MonoFont.font(fontSize)).foregroundStyle(VS.fg).textSelection(.enabled)
+            Text(text).font(MonoFont.font(fontSize)).foregroundStyle(VS.fg).copyMenu { text }
         }
     }
 
@@ -1378,18 +1378,18 @@ struct TestResultsPanel: View {
         let plain: String = r.outcome == .passed ? "Passed in " + TestStore.time(r.duration) + "." : r.outcome.rawValue.capitalized + "."
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Text(id).font(.system(size: 12, weight: .semibold)).foregroundStyle(VS.fg).textSelection(.enabled)
+                Text(id).font(.system(size: 12, weight: .semibold)).foregroundStyle(VS.fg).copyMenu { id }
                 if !file.isEmpty { goToButton(file, line, id) }
             }
             if !r.message.isEmpty {
-                Text(r.message).font(MonoFont.font(fontSize)).foregroundStyle(messageColor).textSelection(.enabled)
+                Text(r.message).font(MonoFont.font(fontSize)).foregroundStyle(messageColor).copyMenu { r.message }
             }
             if !r.details.isEmpty {
-                Text(r.details).font(MonoFont.font(fontSize)).foregroundStyle(VS.fg).textSelection(.enabled)
+                Text(r.details).font(MonoFont.font(fontSize)).foregroundStyle(VS.fg).copyMenu { r.details }
             }
             if !r.output.isEmpty {
                 Text("Captured output").font(.system(size: 11, weight: .semibold)).foregroundStyle(VS.descFg).padding(.top, 4)
-                Text(r.output).font(MonoFont.font(fontSize)).foregroundStyle(VS.fg).textSelection(.enabled)
+                Text(r.output).font(MonoFont.font(fontSize)).foregroundStyle(VS.fg).copyMenu { r.output }
             }
             if nothing {
                 Text(plain).font(.system(size: 12)).foregroundStyle(VS.descFg)

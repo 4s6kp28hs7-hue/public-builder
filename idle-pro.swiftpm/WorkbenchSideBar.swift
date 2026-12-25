@@ -338,7 +338,7 @@ extension ContentView {
             .submenu("Move to…", moveMenu(path))
         ]
         list += extensionItems(path, folder: false)
-        list += [.separator, .item("Delete", destructive: true) { fileToDelete = path }]
+        list += [.separator, .item("Delete", destructive: true) { ws.trashItem(path) }]
         return list
     }
 
@@ -382,7 +382,7 @@ extension ContentView {
             .submenu("Move to…", moveMenu(path))
         ]
         list += extensionItems(path, folder: true)
-        list += [.separator, .item("Delete", destructive: true) { folderToDelete = path }]
+        list += [.separator, .item("Delete", destructive: true) { ws.trashItem(path) }]
         return list
     }
 

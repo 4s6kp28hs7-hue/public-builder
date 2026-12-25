@@ -756,12 +756,12 @@ final class ExtensionHost: ObservableObject {
         case "deleteFile":
             // always the user's yes (an alert in the app, or a notification with Allow / Don't Allow)
             let ok = await AgentConfirm.ask("\(name(ext)) wants to delete \(p)",
-                                            "The extension \(name(ext)) asks to delete \(Workspace.displayName(p)). It goes to the Trash of Idle Pro.")
+                                            "The extension \(name(ext)) asks to delete \(Workspace.displayName(p)). " + AgentTools.trashText, agent: nil)
             guard ok else { return ExtFail(message: "The user didn't allow deleting \(p).") }
             guard running[ext] != nil, let ws = ws, ws.names.contains(p) || ws.folders.contains(p) else {
                 return ExtFail(message: "There is no file \(p).")
             }
-            if ws.folders.contains(p) { ws.deleteFolder(p) } else { ws.delete(p) }
+            guard ws.trashItem(p) else { return ExtFail(message: "\(p) couldn't go to the Trash: Idle Pro asks the user.") }
             log?("[\(name(ext))] deleted \(p) (the user allowed it)", .out)
             return true
         default:

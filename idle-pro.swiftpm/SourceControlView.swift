@@ -21,7 +21,6 @@ struct SourceControlPanel: View {
     @State private var publishing = false
     @State private var repoName = ""
     @State private var isPrivate = true
-    @State private var confirmDisconnect = false
     @FocusState private var messageFocused: Bool
 
     var body: some View {
@@ -35,11 +34,6 @@ struct SourceControlPanel: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .confirmationDialog("Disconnect this folder from GitHub?", isPresented: $confirmDisconnect, titleVisibility: .visible) {
-            Button("Disconnect", role: .destructive) { git.disconnect() }
-        } message: {
-            Text("The files stay here; commits not synced yet are lost.")
-        }
     }
 
     // MARK: Sign in
@@ -397,7 +391,10 @@ struct SourceControlPanel: View {
                 m.append(.item("Drop Stash…", enabled: hasStash) { onQuickPick(.dropStash) })
                 m.append(.separator)
                 m.append(.item("Clone Repository…") { onClone() })
-                m.append(.item("Disconnect from GitHub…") { confirmDisconnect = true })
+                m.append(.item("Disconnect from GitHub…") {
+                    AppQuestion.delete("Disconnect this folder from GitHub?", "The files stay here; commits not synced yet are lost.",
+                                       button: "Disconnect") { git.disconnect() }
+                })
                 m.append(.item("Sign Out of GitHub") { account.signOut() })
                 return m
             }) { open in

@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-// MARK: - Native text prompt
+// MARK: - What is on top of the window (the Share sheet opens over it)
 
 enum Prompt {
     static func topController() -> UIViewController? {
@@ -11,34 +11,6 @@ enum Prompt {
             .first { $0.isKeyWindow }?.rootViewController
         while let p = top?.presentedViewController { top = p }
         return top
-    }
-    
-    static func ask(title: String, message: String?, text: String, selection: NSRange,
-                    okTitle: String, onOK: @escaping (String) -> Void) {
-        guard let top = topController() else { return }
-        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        alert.addTextField { tf in
-            tf.text = text
-            tf.autocapitalizationType = .none
-            tf.autocorrectionType = .no
-            tf.spellCheckingType = .no
-            tf.smartQuotesType = .no
-            tf.smartDashesType = .no
-            tf.clearButtonMode = .whileEditing
-        }
-        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        let ok = UIAlertAction(title: okTitle, style: .default) { [weak alert] _ in
-            onOK(alert?.textFields?.first?.text ?? "")
-        }
-        alert.addAction(ok)
-        alert.preferredAction = ok
-        top.present(alert, animated: true) {
-            guard let tf = alert.textFields?.first else { return }
-            if let s = tf.position(from: tf.beginningOfDocument, offset: selection.location),
-               let e = tf.position(from: s, offset: selection.length) {
-                tf.selectedTextRange = tf.textRange(from: s, to: e)
-            }
-        }
     }
 }
 
@@ -1191,6 +1163,7 @@ final class Workspace: ObservableObject {
         let fm = FileManager.default
         for u in (try? fm.contentsOfDirectory(at: trashRoot, includingPropertiesForKeys: nil)) ?? [] { try? fm.removeItem(at: u) }
         UserDefaults.standard.removeObject(forKey: trashKey)
+        AppNotifications.shared.clearUndo()
     }
     var lastTrashed: Trashed? { trash.last(where: { $0.root == root.path }) }
     
@@ -1216,9 +1189,27 @@ final class Workspace: ObservableObject {
         return true
     }
     
-    // File › Restore Last Deleted (and the Undo of the notification): back where it was
+    // File › Restore Last Deleted: back where it was
     func restoreLastDeleted() {
         guard let item = lastTrashed else { notice = "Nothing to restore."; return }
+        restore(item)
+    }
+
+    // the Undo of the notification: that file, also if others were deleted after it
+    func restoreDeleted(_ stored: String) {
+        guard let item = trash.last(where: { $0.stored == stored }) else {
+            AppNotifications.shared.clearUndo(stored)
+            notice = "It isn't in the Trash of Idle any more."
+            return
+        }
+        guard item.root == root.path else {
+            notice = "Open the folder \(URL(fileURLWithPath: item.root).lastPathComponent) again to bring back \(Workspace.displayName(item.path))."
+            return
+        }
+        restore(item)
+    }
+
+    private func restore(_ item: Trashed) {
         let fm = FileManager.default
         var path = item.path
         if exists(path) {
@@ -1234,21 +1225,69 @@ final class Workspace: ObservableObject {
         try? fm.removeItem(at: URL(fileURLWithPath: item.stored).deletingLastPathComponent())
         trash = trash.filter { $0.stored != item.stored }
         refresh()
+        sendRestored(path, isFolder: item.isFolder)
         if !item.isFolder, names.contains(path) { open(path) }
+        AppNotifications.shared.clearUndo(item.stored)
         AppNotifications.shared.post("Restored \(Workspace.displayName(path)).")
     }
-    
+
+    // a folder of another computer (SSH, Live Share): it was deleted there too, so it goes back there
+    private func sendRestored(_ path: String, isFolder: Bool) {
+        guard let op = remoteOps else { return }
+        func send(_ p: String) { op(Workspace.isText(p) ? .write(p, readText(p)) : .upload(p)) }
+        guard isFolder else { send(path); return }
+        let prefix = path + "/"
+        for d in folders.sorted() where d == path || d.hasPrefix(prefix) { op(.mkdir(d)) }
+        for n in names + documents where n.hasPrefix(prefix) { send(n) }
+    }
+
+    // What the user, an AI or an extension deletes: it goes to the Trash, and the notification has Undo
+    // (Settings › Editor › Files). false: it can't go to the Trash, and the user is asked before it is lost
+    @discardableResult func trashItem(_ path: String) -> Bool {
+        let isFolder = folders.contains(path)
+        let name = Workspace.displayName(path)
+        flush(sync: true)
+        guard moveToTrash(path, isFolder: isFolder) else {
+            MainActor.assumeIsolated {
+                AppQuestion.delete("Delete '\(name)' permanently?",
+                                   "It couldn't be moved to the Trash of Idle, so it can't be brought back.",
+                                   button: "Delete Permanently", userOnly: true) { [weak self] in
+                    guard let self = self else { return }
+                    if isFolder { self.deleteFolder(path) } else { self.delete(path) }
+                }
+            }
+            return false
+        }
+        let stored = lastTrashed?.stored
+        if isFolder { folderIsGone(path) } else { fileIsGone(path) }
+        let st = SettingsStore.shared
+        if st.undoDelete, let s = stored {
+            AppNotifications.shared.post("Deleted \(name)" + (isFolder ? " and everything in it." : "."),
+                                         undo: UndoDelete(stored: s, name: name) { [weak self] in self?.restoreDeleted(s) },
+                                         seconds: Double(st.undoSeconds))
+        }
+        return true
+    }
+
     func delete(_ name: String) {
         flush(sync: true)
         if !moveToTrash(name, isFolder: false) { _ = removeItem(name) }
+        fileIsGone(name)
+    }
+
+    private func fileIsGone(_ name: String) {
         remoteOps?(.delete(name))
         forget(name)
         if documents.contains(name) { scanDocuments() }
     }
-    
+
     func deleteFolder(_ folder: String) {
         flush(sync: true)
         guard moveToTrash(folder, isFolder: true) || removeItem(folder) else { notice = "Couldn't delete the folder."; return }
+        folderIsGone(folder)
+    }
+
+    private func folderIsGone(_ folder: String) {
         remoteOps?(.deleteFolder(folder))
         let prefix = folder + "/"
         for n in names where n.hasPrefix(prefix) { forget(n) }
@@ -1258,7 +1297,7 @@ final class Workspace: ObservableObject {
         folders.removeAll { $0 == folder || $0.hasPrefix(prefix) }
         expanded = expanded.filter { $0 != folder && !$0.hasPrefix(prefix) }
     }
-    
+
     // MARK: Renaming and moving
     
     private func moveItem(_ old: String, _ new: String) -> Bool {

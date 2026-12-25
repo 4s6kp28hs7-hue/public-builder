@@ -507,7 +507,6 @@ struct AccountOverlay: View {
     @FocusState private var nameFocused: Bool
     @State private var photoItem: PhotosPickerItem?
     @State private var pickFolder = false
-    @State private var confirmDelete: Profile?
 
     var body: some View {
         GeometryReader { geo in
@@ -549,14 +548,6 @@ struct AccountOverlay: View {
         .sheet(isPresented: $pickFolder) {
             FolderPicker { url in store.chooseSyncFolder(url) }.ignoresSafeArea()
         }
-        .confirmationDialog("Delete the profile \"\(confirmDelete?.displayName ?? "")\"?",
-                            isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }),
-                            titleVisibility: .visible) {
-            Button("Delete", role: .destructive) {
-                if let p = confirmDelete { store.delete(p.id) }
-                confirmDelete = nil
-            }
-        } message: { Text("Its settings, photo and statistics are removed from this iPad.") }
     }
 
     private var header: some View {
@@ -668,7 +659,11 @@ struct AccountOverlay: View {
             }
             Spacer(minLength: 0)
             if !isActive {
-                ActionButton(icon: .trash, help: "Delete Profile") { confirmDelete = p }
+                ActionButton(icon: .trash, help: "Delete Profile") {
+                    AppQuestion.delete("Delete the profile “\(p.displayName)”?", "Its settings, photo and statistics are removed from this iPad.") {
+                        store.delete(p.id)
+                    }
+                }
             }
         }
         .padding(.horizontal, 10)

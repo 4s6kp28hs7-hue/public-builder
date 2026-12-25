@@ -245,7 +245,6 @@ struct BridgeSetupView: View {
     @ObservedObject private var bridge = BridgeClient.shared
     @State private var tokenField = ""
     @State private var showManual = false
-    @State private var confirmReplace = false
 
     init(update: Bool = false) {
         self.update = update
@@ -285,13 +284,14 @@ struct BridgeSetupView: View {
             .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(VS.accent)
             if showManual { manual }
         }
-        .onChange(of: deployer.phase) { _, p in if p == .askReplace { confirmReplace = true } }
-        .confirmationDialog("A bridge called idle-bridge is already in your account", isPresented: $confirmReplace, titleVisibility: .visible) {
-            Button("Replace It") { deployer.deploy(replace: true) }
-            Button("Cancel", role: .cancel) { deployer.phase = .idle }
-        } message: {
-            Text("Idle Pro puts its version (\(BridgeScript.version)) in place of it. Connectors already added keep working with your secret address.")
-        }
+        .onChange(of: deployer.phase) { _, p in if p == .askReplace { askReplace() } }
+    }
+
+    private func askReplace() {
+        AppQuestion(title: "A bridge called idle-bridge is already in your account",
+                    message: "Idle Pro puts its version (\(BridgeScript.version)) in place of it. Connectors already added keep working with your secret address.",
+                    button: "Replace It", userOnly: true,
+                    onCancel: { deployer.phase = .idle }) { _ in deployer.deploy(replace: true) }.ask()
     }
 
     @ViewBuilder private var tokenRow: some View {

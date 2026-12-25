@@ -234,7 +234,7 @@ struct RemoteQuestionOverlay: View {
                         .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(VS.descFg)
                         .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
+                        .copyMenu { question.message }
                 }
                 if question.kind == .password {
                     SecureField("", text: $password, prompt: Text("Password").foregroundStyle(Color(hex: 0x989898)))
@@ -289,7 +289,7 @@ struct RemoteKeyOverlay: View {
                 Text(key)
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(VS.fg)
-                    .textSelection(.enabled)
+                    .copyMenu { key }
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(VS.input, in: RoundedRectangle(cornerRadius: 4))

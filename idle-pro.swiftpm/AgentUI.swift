@@ -188,9 +188,9 @@ final class AgentUI {
 
     // A sheet or an alert shown over the window (iPadOS presents it above everything)
     private func presented(_ w: UIWindow) -> UIViewController? {
-        guard var top = w.rootViewController?.presentedViewController else { return nil }
-        while let p = top.presentedViewController { top = p }
-        return top.isBeingDismissed ? nil : top
+        guard var top = w.rootViewController?.presentedViewController, !top.isBeingDismissed else { return nil }
+        while let p = top.presentedViewController, !p.isBeingDismissed { top = p }
+        return top
     }
 
     // What Claude can't use, said in the list: system alerts and pickers are only for the user
@@ -200,6 +200,11 @@ final class AgentUI {
             let buttons = a.actions.map(\.title).compactMap { $0 }.joined(separator: " / ")
             return "A system alert is open: “\(a.title ?? "")” \(a.message ?? "") [\(buttons)]. Only the user can answer it: " +
                    "ask them, and wait."
+        }
+        // a question of the app that is only for the user (Questions.swift)
+        if let q = (p as? QuestionController)?.model.question, q.userOnly {
+            let buttons = [q.cancel, q.button].compactMap { $0 }.joined(separator: " / ")
+            return "Idle Pro is asking the user: “\(q.title)” \(q.message) [\(buttons)]. Only they can answer: ask them, and wait."
         }
         if let kind = systemController(p) {
             return "A system window is open (\(kind)): only the user can use it. Ask them, and wait."
@@ -229,6 +234,25 @@ final class AgentUI {
     private var lastShot: Shot?
 
     func add(_ v: AgentAnchorView) { anchors.add(v) }
+
+    // The smallest text that can be copied at a point (copyMenu, ContextMenus.swift). An AI doesn't see these anchors
+    func copyable(at p: CGPoint, in w: UIWindow) -> (info: AgentControlInfo, frame: CGRect)? {
+        var best: (info: AgentControlInfo, frame: CGRect)?
+        var layer = 0
+        var top = 0
+        for v in anchors.allObjects where v.window === w {
+            let copy = v.info.id == "__copy"
+            if v.info.id.hasPrefix("__") && !copy { continue }
+            guard let f = visibleFrame(v, w) else { continue }
+            if !copy { top = max(top, v.layer_); continue }
+            guard f.contains(p) else { continue }
+            if let b = best, layer > v.layer_ || (layer == v.layer_ && b.frame.width * b.frame.height <= f.width * f.height) { continue }
+            best = (v.info, f)
+            layer = v.layer_
+        }
+        // under Settings or a window the text can't be touched
+        return layer >= top ? best : nil
+    }
 
     // MARK: The window
 
@@ -497,8 +521,17 @@ final class AgentUI {
                                "Look for a tool that does the same (list_commands / run_command), or ask the user.", isError: true)
         }
         if info.sensitive {
-            let ok = await AgentConfirm.ask("\(AIAgent.current.name) wants to tap “\(info.label)”",
-                                            "This can't be undone easily.")
+            // "Delete" of a menu: of which file or folder
+            var detail = "This can't be undone easily."
+            if info.role == "menuitem", let from = menuCenter(in: w)?.source, from.hasSuffix("/menu") {
+                let of = from.dropLast(5)
+                if of.hasPrefix("explorer."), let i = of.firstIndex(of: ":") {
+                    detail = String(of[of.index(after: i)...]) + ": " + AgentTools.trashText
+                } else {
+                    detail = "In the menu of " + String(of) + ". " + detail
+                }
+            }
+            let ok = await AgentConfirm.ask("\(AIAgent.current.name) wants to tap “\(info.label)”", detail)
             if !ok { return AgentResult(text: "The user said no in Idle Pro: \"\(info.label)\" was not tapped.", isError: true) }
         }
         let before = Set(items(in: w).map(\.key))
@@ -762,6 +795,7 @@ final class AgentUI {
     static func kind(of v: UIView) -> String {
         if v is CodeTextView { return "the code editor" }
         if v is UITextField { return "a text field" }
+        if v is TerminalTextView { return "the terminal" }
         if v is UITextView { return "a text area" }
         return "the focused control"
     }
@@ -769,6 +803,10 @@ final class AgentUI {
     private func pressReturn(_ fr: UIView) -> String {
         if let tf = fr as? UITextField {
             _ = tf.delegate?.textFieldShouldReturn?(tf)
+            return "Pressed Return."
+        }
+        if let t = fr as? TerminalTextView {
+            t.submit()
             return "Pressed Return."
         }
         if let k = fr as? UIKeyInput {
@@ -1757,17 +1795,18 @@ enum AgentConfirm {
     private final class Pending {
         var done = false
         let c: CheckedContinuation<Bool, Never>
-        var alert: UIAlertController?
+        var card: QuestionController?
         init(_ c: CheckedContinuation<Bool, Never>) { self.c = c }
     }
     private static var pending: [String: Pending] = [:]
 
     // The alert in the app and, when Idle Pro isn't in front, a notification with Allow / Don't Allow
-    static func ask(_ title: String, _ detail: String) async -> Bool {
+    static func ask(_ title: String, _ detail: String, agent: AIAgent? = AIAgent.current) async -> Bool {
         let w = AgentUI.targetWindow()
         var top = w?.rootViewController
         while let p = top?.presentedViewController { top = p }
-        let canAlert = top != nil && !(top is UIAlertController)
+        // another question for the user is already open
+        let canAlert = top != nil && !(top is UIAlertController) && !(((top as? QuestionController)?.model.question.userOnly) ?? false)
         let inFront = UIApplication.shared.applicationState == .active
         if !canAlert && inFront { return false }
         AgentPointer.shared.hide()
@@ -1775,12 +1814,9 @@ enum AgentConfirm {
         return await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
             let p = Pending(c)
             pending[id] = p
-            if canAlert, let top = top {
-                let a = UIAlertController(title: title, message: detail, preferredStyle: .alert)
-                a.addAction(UIAlertAction(title: "Don't Allow", style: .cancel) { _ in answer(id, false) })
-                a.addAction(UIAlertAction(title: "Allow", style: .default) { _ in answer(id, true) })
-                p.alert = a
-                top.present(a, animated: true)
+            if canAlert {
+                p.card = AppQuestion(title: title, message: detail, button: "Allow", cancel: "Don't Allow", userOnly: true,
+                                     agent: agent, onCancel: { answer(id, false) }) { _ in answer(id, true) }.ask()
             }
             AgentNotifier.shared.post(id: id, title: title, body: detail)
             // no answer in 2 minutes: no
@@ -1788,12 +1824,12 @@ enum AgentConfirm {
         }
     }
 
-    // from the alert, the notification or the timeout: the first answer counts
+    // from the card, the notification or the timeout: the first answer counts
     static func answer(_ id: String, _ ok: Bool) {
         guard let p = pending[id], !p.done else { return }
         p.done = true
         pending[id] = nil
-        if let a = p.alert, a.presentingViewController != nil { a.dismiss(animated: true) }
+        p.card?.finish(ok)          // nothing if the answer came from the card
         AgentNotifier.shared.remove(id)
         p.c.resume(returning: ok)
     }
@@ -2076,6 +2112,16 @@ extension AgentTools {
         if let s = v as? String { return Double(s) }
         if let n = v as? NSNumber { return n.doubleValue }
         return nil
+    }
+
+    // what an AI deletes goes to the Trash, like what the user deletes
+    static let trashText = "It goes to the Trash of Idle: you can bring it back with Undo or File › Restore Last Deleted."
+    static let undoHint = " It is in the Trash of Idle: the user can undo it (notification.undo:<name> while the notification is shown, or File: Restore Last Deleted)."
+    static func notTrashed(_ path: String) -> String {
+        "\(path) couldn't be moved to the Trash: it wasn't deleted. Idle Pro is asking the user whether to delete it permanently."
+    }
+    static func goesToTrash(_ name: String, _ input: [String: Any]) -> Bool {
+        name == "delete_file" || (name == "folder" && input["action"] as? String == "delete")
     }
 
     // What a tool would do that can't be undone easily: Idle Pro asks the user first (nil: nothing to ask)

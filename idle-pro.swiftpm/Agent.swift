@@ -177,7 +177,7 @@ final class AgentTools {
         }
         // something that can't be undone easily: Idle Pro asks the user first
         if let what = AgentTools.confirmation(name, input) {
-            let ok = await AgentConfirm.ask(AIAgent.current.name + " wants to " + what, "Idle Pro asks before anything that can't be undone easily.")
+            let ok = await AgentConfirm.ask(AIAgent.current.name + " wants to " + what, AgentTools.goesToTrash(name, input) ? AgentTools.trashText : "Idle Pro asks before anything that can't be undone easily.")
             if !ok {
                 return AgentResult(text: "The user said no in Idle Pro: " + AIAgent.current.name + " may not " + what + ". Don't try again unless the user asks.",
                                    isError: true)
@@ -307,13 +307,12 @@ final class AgentTools {
 
         case "delete_file":
             if ws.documents.contains(path) {         // an image, a PDF…: nothing to show in the chat's Undo
-                ws.delete(path)
-                return ws.documents.contains(path) ? AgentResult(text: "Couldn't delete \(path).", isError: true) : AgentResult(text: "Deleted \(path).")
+                return ws.trashItem(path) ? AgentResult(text: "Deleted \(path)." + AgentTools.undoHint) : AgentResult(text: AgentTools.notTrashed(path), isError: true)
             }
             guard ws.names.contains(path) else { return AgentResult(text: "There is no file \(path).", isError: true) }
             let before = ws.readText(path)
-            ws.delete(path)
-            return AgentResult(text: "Deleted \(path).", undo: ChatUndo(path: path, before: before))
+            guard ws.trashItem(path) else { return AgentResult(text: AgentTools.notTrashed(path), isError: true) }
+            return AgentResult(text: "Deleted \(path)." + AgentTools.undoHint, undo: ChatUndo(path: path, before: before))
 
         case "run_file":
             guard let run = runFile else { return AgentResult(text: "Running isn't available.", isError: true) }

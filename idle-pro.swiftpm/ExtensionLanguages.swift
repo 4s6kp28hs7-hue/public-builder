@@ -254,7 +254,7 @@ struct ExtHoverCard: View {
         Text((try? AttributedString(markdown: hover.text,
                                     options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(hover.text))
             .font(.system(size: 13)).foregroundStyle(VS.fg)
-            .textSelection(.enabled)
+            .copyMenu { hover.text }
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
     }

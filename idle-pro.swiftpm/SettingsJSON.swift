@@ -30,6 +30,8 @@ enum SettingsJSON {
             ("idle.inlineProblems.enabled", b(s.inlineProblems)),
             ("editor.inlineSuggest.enabled", b(s.inlineSuggest)),
             ("idle.inlineSuggest.model", q(s.inlineModel.isEmpty ? "auto" : s.inlineModel)),
+            ("idle.undoDelete.enabled", b(s.undoDelete)),
+            ("idle.undoDelete.seconds", String(s.undoSeconds)),
             ("window.menuBarVisibility", s.showMenuBar ? "\"classic\"" : "\"compact\""),
             ("workbench.activityBar.visible", b(s.showActivityBar)),
             ("workbench.statusBar.visible", b(s.showStatusBar)),
@@ -110,6 +112,11 @@ enum SettingsJSON {
         // for the tests: how the code is given to the model
         if let v = obj["idle.localModels.pictureDetail"] as? Int, v == 0 || (128...2048).contains(v) { UserDefaults.standard.set(v, forKey: "localModels.detail") }
         if let v = obj["idle.inlineSuggest.style"] as? String, ["auto", "fim", "chat"].contains(v) { UserDefaults.standard.set(v, forKey: "set.inlineStyle") }
+        bool("idle.undoDelete.enabled") { s.undoDelete = $0 }
+        if let v = obj["idle.undoDelete.seconds"] {
+            if let n = v as? Int, (0...600).contains(n) { s.undoSeconds = n }
+            else { problems.append("idle.undoDelete.seconds must be a number from 0 (until you close it) to 600") }
+        }
         bool("workbench.activityBar.visible") { s.showActivityBar = $0 }
         if let v = obj["window.menuBarVisibility"] {
             if let m = v as? String, ["classic", "compact"].contains(m) { s.showMenuBar = m == "classic" }
@@ -134,7 +141,7 @@ enum SettingsJSON {
                                   "workbench.layout.modern", "editor.fontSize", "editor.minimap.enabled",
                                   "editor.stickyScroll.enabled", "editor.bracketPairColorization.enabled",
                                   "editor.inlineSuggest.enabled", "idle.inlineSuggest.model", "idle.inlineSuggest.style", "idle.localModels.pictureDetail",
-                                  "idle.inlineProblems.enabled", "window.menuBarVisibility",
+                                  "idle.inlineProblems.enabled", "window.menuBarVisibility", "idle.undoDelete.enabled", "idle.undoDelete.seconds",
                                   "workbench.activityBar.visible", "workbench.statusBar.visible",
                                   "editor.guides.indentation", "editor.quickSuggestions", "terminal.hideWhileTyping",
                                   "python.version", "idle.ai.cursor", "idle.visualize.enabled", "idle.cheatSheet.enabled", "idle.pdfPanel.enabled",

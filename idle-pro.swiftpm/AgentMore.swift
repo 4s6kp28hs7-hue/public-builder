@@ -141,8 +141,8 @@ extension AgentTools {
             return AgentTools.ok("Renamed the folder \(path) to \(n).")
         case "delete":
             guard ws.folders.contains(path) else { return AgentTools.fail("There is no folder \(path).") }
-            ws.deleteFolder(path)
-            return AgentTools.ok("Deleted the folder \(path).")
+            guard ws.trashItem(path) else { return AgentTools.fail(AgentTools.notTrashed(path)) }
+            return AgentTools.ok("Deleted the folder \(path)." + AgentTools.undoHint)
         case "use_local":
             ws.useLocal()
             return AgentTools.ok("Idle Pro is now on the Local folder.")

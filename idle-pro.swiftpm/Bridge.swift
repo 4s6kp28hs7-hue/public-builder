@@ -189,9 +189,11 @@ final class BridgeClient: ObservableObject {
     For a task of more than 3 steps call set_plan first (steps, one per line), then set_plan current N at each
     step and finished true at the end: the user follows it in the bar. After starting something long (a run, pip,
     the debugger) use wait_for instead of screenshots or get_output again and again. If a control you need isn't
-    in get_ui_tree, ui_coverage shows what has no id (red) and what you can use (green): tell the user what's missing. A system alert or picker,
+    in get_ui_tree, ui_coverage shows what has no id (red) and what you can use (green): tell the user what's missing. A question only for the user, a picker,
     or a window marked "only the user can answer", is for the user: ask them and wait.
     Prefer the direct tools when one does the job; use computer use for the rest, or to show the user how.
+    A question of Idle Pro or of a web page is a card: question.confirm, question.cancel, question.field. What is deleted goes to the
+    Trash, and a notification has Undo (notification.undo:<name>; settings.undoDelete, settings.undoSeconds).
     unsupported_action means that control can't be used yet. Deleting, discarding and publishing ask the user in
     Idle Pro: if the answer is no, don't insist. If a tool says the user pressed Stop, stop and wait.
     The user sees every change live in the editor (the changed lines are marked in orange) and can undo it.
@@ -419,7 +421,6 @@ struct ConnectorView: View {
     @ObservedObject private var activity = ClaudeActivity.shared
     @State private var showHelp = false
     @State private var copied = false
-    @State private var confirmReset = false
     @State private var showConnection = false
     @State private var showGuide = false
     @State private var guide: AIAgent?                   // connected: the guide of another AI
@@ -438,11 +439,12 @@ struct ConnectorView: View {
                 }
             }
         }
-        .confirmationDialog("Make a new secret address?", isPresented: $confirmReset, titleVisibility: .visible) {
-            Button("New Address", role: .destructive) { bridge.resetSecret() }
-        } message: {
-            Text("The connector you added to \(panelAI.name) stops working: you'll have to add it again with the new address.")
-        }
+    }
+
+    private func askReset() {
+        AppQuestion.delete("Make a new secret address?",
+                           "The connector you added to \(panelAI.name) stops working: you'll have to add it again with the new address.",
+                           button: "New Address", userOnly: true) { bridge.resetSecret() }
     }
 
     private var page: some View {
@@ -575,7 +577,7 @@ struct ConnectorView: View {
                 if let v = bridge.bridgeVersion {
                     Text("Bridge version \(v)").font(.system(size: 11)).foregroundStyle(VS.descFg)
                 }
-                Button("New Secret Address…") { confirmReset = true }
+                Button("New Secret Address…") { askReset() }
                     .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(VS.descFg)
             }
         }
@@ -616,7 +618,7 @@ struct ConnectorView: View {
         }
         choices
         activityList
-        Button("New Secret Address…") { confirmReset = true }
+        Button("New Secret Address…") { askReset() }
             .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(VS.descFg)
     }
 

@@ -357,7 +357,6 @@ struct FocusEditor: View {
     @ObservedObject var store = FocusStore.shared
     @ObservedObject var host = ExtensionHost.shared
     @State private var m = FocusMode(name: "", symbol: "moon.fill", color: 0x5E5CE6)
-    @State private var confirmDelete = false
 
     var body: some View {
         GeometryReader { geo in
@@ -377,9 +376,9 @@ struct FocusEditor: View {
                             card("While it's on") { options }
                             card("Extensions") { extensionList }
                             if original != nil {
-                                Button("Delete Focus", role: .destructive) { confirmDelete = true }
+                                Button("Delete Focus", role: .destructive) { askDelete() }
                                     .buttonStyle(.plain)
-                                    .agentControl("focusEditor.delete", "Delete Focus", sensitive: true) { confirmDelete = true }
+                                    .agentControl("focusEditor.delete", "Delete Focus") { askDelete() }
                                     .font(.system(size: 13)).foregroundStyle(Color(hex: 0xF14C4C))
                                     .padding(.top, 4)
                             }
@@ -398,11 +397,12 @@ struct FocusEditor: View {
             .frame(width: geo.size.width, height: geo.size.height)
         }
         .onAppear { if let o = original { m = o } }
-        .confirmationDialog("Delete the Focus \"\(m.displayName)\"?", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Delete", role: .destructive) {
-                store.delete(m.id)
-                onClose()
-            }
+    }
+
+    private func askDelete() {
+        AppQuestion.delete("Delete the Focus “\(m.displayName)”?") {
+            store.delete(m.id)
+            onClose()
         }
     }
 

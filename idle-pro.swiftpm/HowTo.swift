@@ -59,7 +59,7 @@ enum Guide {
                       text: "Touch and hold a file, or right-click it: rename, move, share, copy the path, open to the side, add to the chat. Files copied in the Files app can be pasted here.",
                       scene: GuideScene(back: [.code], target: .file("main.py"), after: [.menu(150, 160, 7)])),
             GuideStep(title: "Go back to an older version",
-                      text: "Timeline, at the bottom of Explorer, lists the saved versions of the open file: tap one to compare it. For a deleted file run `File: Restore Last Deleted` from the Command Palette.",
+                      text: "Timeline, at the bottom of Explorer, lists the saved versions of the open file: tap one to compare it. A deleted file comes back with Undo, in the notification that appears, or later with `File: Restore Last Deleted` in the Command Palette.",
                       scene: GuideScene(back: [.code], target: .timeline))
         ])
 

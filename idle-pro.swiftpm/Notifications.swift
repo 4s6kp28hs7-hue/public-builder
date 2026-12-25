@@ -11,6 +11,9 @@ struct AppNotification: Identifiable, Equatable {
     let message: String
     let kind: Kind
     let date = Date()
+    var undo: UndoDelete? = nil          // something deleted: the button brings it back
+
+    static func == (a: AppNotification, b: AppNotification) -> Bool { a.id == b.id }
 
     var icon: CI {
         switch kind {
@@ -37,6 +40,13 @@ struct AppNotification: Identifiable, Equatable {
     }
 }
 
+// The Undo of a file or folder that was deleted
+struct UndoDelete {
+    let stored: String                   // where it is in the Trash of Idle
+    let name: String
+    let run: () -> Void
+}
+
 final class AppNotifications: ObservableObject {
     static let shared = AppNotifications()
 
@@ -54,20 +64,31 @@ final class AppNotifications: ObservableObject {
         doNotDisturb = UserDefaults.standard.bool(forKey: "notifications.dnd")
     }
 
-    func post(_ message: String) {
-        let n = AppNotification(message: message, kind: AppNotification.kind(of: message))
+    // seconds: how long the toast stays (0: until it is closed)
+    func post(_ message: String, undo: UndoDelete? = nil, seconds: Double? = nil) {
+        // "Deleted error.py" isn't an error
+        let n = AppNotification(message: message, kind: undo == nil ? AppNotification.kind(of: message) : .info, undo: undo)
         items.insert(n, at: 0)
         if items.count > 100 { items.removeLast(items.count - 100) }
         if centerOpen { return }
         unread = true
         // Do Not Disturb: only the errors still pop up (like VS Code)
-        guard !doNotDisturb || n.kind == .error else { return }
+        // and the Undo of a deletion, which has its own switch in Settings
+        guard !doNotDisturb || n.kind == .error || undo != nil else { return }
         toasts.append(n)
         if toasts.count > 3 { toasts.removeFirst(toasts.count - 3) }
+        if let s = seconds, s <= 0 { return }
         let id = n.id
-        DispatchQueue.main.asyncAfter(deadline: .now() + (n.kind == .error ? 12 : 7)) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + (seconds ?? (n.kind == .error ? 12 : 7))) { [weak self] in
             self?.toasts.removeAll { $0.id == id }
         }
+    }
+
+    // the file came back, or the Trash was emptied (nil: all of them)
+    func clearUndo(_ stored: String? = nil) {
+        func gone(_ n: AppNotification) -> Bool { n.undo != nil && (stored == nil || n.undo?.stored == stored) }
+        items.removeAll(where: gone)
+        toasts.removeAll(where: gone)
     }
 
     func hideToast(_ id: UUID) { toasts.removeAll { $0.id == id } }
@@ -98,7 +119,7 @@ struct NotificationsLayer: View {
             } else {
                 ForEach(store.toasts) { n in
                     NotificationRow(n: n, toast: true) { store.hideToast(n.id) }
-                        .frame(width: 450)
+                        .frame(maxWidth: 450)
                         .background(VS.widget, in: RoundedRectangle(cornerRadius: 6))
                         .overlay(RoundedRectangle(cornerRadius: 6).stroke(VS.widgetBorder, lineWidth: 1))
                         .shadow(color: Color.black.opacity(0.36), radius: 8, y: 2)
@@ -109,7 +130,7 @@ struct NotificationsLayer: View {
                 }
             }
         }
-        .padding(.trailing, 10)
+        .padding(.horizontal, 10)
         .padding(.bottom, (settings.showStatusBar ? VS.statusBarHeight : 0) + 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
         .animation(.spring(response: 0.35, dampingFraction: 0.9), value: store.toasts)
@@ -177,11 +198,14 @@ struct NotificationRow: View {
                     .foregroundStyle(VS.fg)
                     .lineLimit(toast ? 5 : nil)
                     .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
+                    .copyMenu { n.message }
                 Text(RelativeTime.short(n.date) == "now" ? "Just now" : RelativeTime.short(n.date) + " ago")
                     .font(.system(size: 11)).foregroundStyle(VS.descFg)
             }
             Spacer(minLength: 4)
+            if let u = n.undo {
+                SettingsButton(title: "Undo", id: "notification.undo:" + u.name, label: "Undo: bring back " + u.name) { u.run() }
+            }
             ActionButton(icon: .close, help: toast ? "Hide" : "Clear Notification", action: onClose)
         }
         .padding(.leading, 12).padding(.trailing, 6).padding(.vertical, 10)

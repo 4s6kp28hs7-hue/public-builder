@@ -315,7 +315,7 @@ struct ExtensionDetailsOverlay: View {
                                         Text((e.line > 0 ? "Line \(e.line): " : "") + e.text)
                                             .font(.system(size: 12)).foregroundStyle(VS.fg)
                                             .fixedSize(horizontal: false, vertical: true)
-                                            .textSelection(.enabled)
+                                            .copyMenu { e.text }
                                     }
                                 }
                             }
@@ -343,7 +343,7 @@ struct ExtensionDetailsOverlay: View {
                         Text(m.source)
                             .font(MonoFont.font(12))
                             .foregroundStyle(Color(hex: SyntaxTheme.current.text))
-                            .textSelection(.enabled)
+                            .copyMenu { m.source }
                             .fixedSize()
                             .padding(.horizontal, 20).padding(.bottom, 16)
                             .frame(maxWidth: .infinity, alignment: .leading)

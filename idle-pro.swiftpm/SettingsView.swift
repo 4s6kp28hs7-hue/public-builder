@@ -5,7 +5,7 @@ enum AppInfo {
     static let version = "2.0.0 Pro"
     // The version of GitHub: the IPA gets it from the build workflow (Info.plist "IdleBuild"); a Swift
     // Playgrounds zip shows the build it will become and the commit it starts from
-    static let playgroundsBuild = "build-135 · f10ca64 (non-store)"
+    static let playgroundsBuild = "build-135 · ed54c9f (non-store)"
     static var build: String { (Bundle.main.object(forInfoDictionaryKey: "IdleBuild") as? String) ?? playgroundsBuild }
     // what the connected AI reads (get_state, the instructions of the connector and of the chats)
     static var forAI: String { "Idle Pro \(version), \(build)" }
@@ -69,14 +69,6 @@ struct SettingGroup: Identifiable {
     var id: String { title }
 }
 
-// The question before something is deleted
-struct SettingsQuestion {
-    let title: String
-    let message: String
-    let button: String
-    let action: () -> Void
-}
-
 // A button of the settings, with its own id (the same words are on many rows)
 struct SettingsButton: View {
     let title: String
@@ -135,7 +127,6 @@ struct SettingsOverlay: View {
     @State private var search = ""
     @State private var query = ""                                // the search of the Python libraries
     @State private var pipName = ""
-    @State private var question: SettingsQuestion?
     @State private var iconSearch = ""
     @State private var iconType: FileIconType?                   // the type whose icon is being chosen
     @State private var themeEditor: ThemeEditorTarget?           // the Custom theme window
@@ -202,11 +193,10 @@ struct SettingsOverlay: View {
         }
         .background(VS.editor)
         .overlay { if let t = iconType { FileIconCard(type: t) { iconType = nil }.id(t.id) } }
-        .overlay { questionCard }
         .background {
-            // Esc: first the question, then the window
+            // Esc: first the icons of a type, then the window
             Button("") {
-                if question != nil { question = nil } else if iconType != nil { iconType = nil } else { onClose() }
+                if iconType != nil { iconType = nil } else { onClose() }
             }
                 .keyboardShortcut(.cancelAction).opacity(0).allowsHitTesting(false)
         }
@@ -396,40 +386,6 @@ struct SettingsOverlay: View {
                     .fixedSize()
                     .agentToggle("settings." + id, title, isOn: on)
             )
-        }
-    }
-
-    // MARK: The question (before deleting)
-
-    @ViewBuilder private var questionCard: some View {
-        if let q = question {
-            ZStack {
-                // agent: skip the same as Cancel
-                Color.black.opacity(0.45).contentShape(Rectangle()).onTapGesture { question = nil }
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 8) {
-                        Codicon(.warning, size: 18, color: Color(hex: 0xCCA700))
-                        Text(q.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(VS.tabActiveFg)
-                    }
-                    Text(q.message).font(.system(size: 13)).foregroundStyle(VS.fg)
-                        .fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: 8) {
-                        Spacer(minLength: 0)
-                        SettingsButton(title: "Cancel", id: "settings.question.cancel", secondary: true) { question = nil }
-                        SettingsButton(title: q.button, id: "settings.question.confirm", label: q.button + ": " + q.title,
-                                       destructive: true, sensitive: true) {
-                            question = nil
-                            q.action()
-                        }
-                    }
-                }
-                .padding(18)
-                .frame(width: 420)
-                .background(VS.widget, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(VS.widgetBorder, lineWidth: 1))
-                .shadow(color: Color.black.opacity(0.45), radius: 18, y: 6)
-            }
-            .agentWindow("settings.question", q.title) { question = nil }
         }
     }
 
@@ -687,9 +643,8 @@ struct SettingsOverlay: View {
     }
 
     private func askResetIcons() {
-        question = SettingsQuestion(title: "Reset all the file icons?",
-                                    message: "Every type goes back to its default icon, and the pictures you added are deleted. The folder icons don't change.",
-                                    button: "Reset") { FileIcons.resetAll() }
+        AppQuestion.delete("Reset all the file icons?",
+                           "Every type goes back to its default icon, and the pictures you added are deleted. The folder icons don't change.", button: "Reset") { FileIcons.resetAll() }
     }
 
     // MARK: Editor
@@ -700,6 +655,9 @@ struct SettingsOverlay: View {
             toggle("autocompleteEnabled", "Autocomplete", "Suggests functions, list and string methods, keywords and the names in your file, with the description from the Cheat Sheet. Tab or Return accepts, ↑ ↓ choose, Esc closes.", $settings.autocompleteEnabled, keywords: "suggestions intellisense"),
             toggle("inlineProblems", "Problems at the end of the line", "Errors and warnings are written next to the code and the line is colored red or yellow. When it's off, you find them in PROBLEMS and in the status bar.", $settings.inlineProblems, keywords: "errors warnings error lens"),
             toggle("bracketColors", "Bracket pair colors", "( ) [ ] { } get a color for each nesting level; a bracket without its pair turns red.", $settings.bracketColors, keywords: "parentheses")]),
+         SettingGroup(title: "Files", items: [
+            toggle("undoDelete", "Undo after deleting", "When you delete a file or a folder, a notification with Undo appears in the bottom right corner. When it's off, File › Restore Last Deleted still brings it back.", $settings.undoDelete, keywords: "delete trash restore notification toast explorer"),
+            undoTimeItem]),
          SettingGroup(title: "View", items: [
             toggle("minimap", "Minimap", "The whole file in small on the right side of the editor: touch or drag it to jump.", $settings.minimap),
             toggle("stickyScroll", "Sticky Scroll", "While you scroll, the lines that open the blocks you're inside (def, class, for, if…) stay pinned at the top. Tap one to jump to it.", $settings.stickyScroll),
@@ -726,6 +684,22 @@ struct SettingsOverlay: View {
                 .padding(.horizontal, 2).frame(height: 28)
                 .background(VS.input, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(VS.inputBorder, lineWidth: 1))
+            )
+        }
+    }
+
+    private var undoTimeItem: SettingItem {
+        func name(_ s: Int) -> String { s == 0 ? "Until I close it" : "\(s) seconds" }
+        let now = settings.undoSeconds
+        return SettingItem(id: "undoSeconds", title: "How long Undo stays", keywords: "delete undo notification seconds time") {
+            AnyView(
+                VSMenuControl(id: "settings.undoSeconds", label: "How long the Undo of a deletion stays", value: name(now)) {
+                    SettingsStore.undoTimes.map { s in VSMenuItem.item(name(s), checked: s == now) { settings.undoSeconds = s } }
+                } content: {
+                    VSMenuValue(text: name(now))
+                }
+                .disabled(!settings.undoDelete)
+                .opacity(settings.undoDelete ? 1 : 0.45)
             )
         }
     }
@@ -877,9 +851,8 @@ struct SettingsOverlay: View {
         } else if installed {
             SettingsButton(title: "Use", id: "settings.python:\(v.id)/use", label: "Use " + v.title) { settings.pythonVersion = v.id }
             SettingsButton(title: "Delete", id: "settings.python:\(v.id)/delete", label: "Delete " + v.title, secondary: true) {
-                question = SettingsQuestion(title: "Delete \(v.title) from the iPad?",
-                                            message: "Its libraries are deleted too. You can download it again later.",
-                                            button: "Delete") { store.deleteVersion(v) }
+                AppQuestion.delete("Delete \(v.title) from the iPad?",
+                           "Its libraries are deleted too. You can download it again later.", button: "Delete") { store.deleteVersion(v) }
             }
         } else {
             downloadButton(v)
@@ -1014,8 +987,8 @@ struct SettingsOverlay: View {
             SettingItem(id: "browser.history", title: "History", detail: "The pages you visited, used for the suggestions of the address bar.",
                         keywords: "clear privacy") {
                 AnyView(SettingsButton(title: "Clear History", id: "settings.browser.clearHistory", secondary: true) {
-                    question = SettingsQuestion(title: "Clear the history of the browser?", message: "Favorites stay. This can't be undone.",
-                                                button: "Clear") { BrowserStore.shared.clearHistory() }
+                    AppQuestion.delete("Clear the history of the browser?",
+                           "Favorites stay. This can't be undone.", button: "Clear") { BrowserStore.shared.clearHistory() }
                 }) },
             SettingItem(id: "browser.data", title: "Cookies and website data", detail: "You will be signed out of the websites.",
                         keywords: "clear privacy cache") {
@@ -1034,7 +1007,8 @@ struct SettingsOverlay: View {
     }
 
     private func askToFree(_ k: StorageKind) {
-        question = SettingsQuestion(title: k.question, message: k.warning, button: k.button ?? "Clear") {
+        AppQuestion.delete(k.question,
+                           k.warning, button: k.button ?? "Clear") {
             StorageModel.shared.clear(k, deleteChats: onDeleteChats)
         }
     }
@@ -1188,7 +1162,7 @@ struct AboutOverlay: View {
                 VStack(spacing: 4) {
                     Text("Version \(AppInfo.version)").font(.callout).foregroundStyle(.secondary)
                     Text(AppInfo.build).font(.callout.monospaced()).foregroundStyle(.secondary)
-                        .textSelection(.enabled)
+                        .copyMenu { AppInfo.build }
                     Text("Developed by \(AppInfo.author)").font(.callout.weight(.semibold)).foregroundStyle(Color.white)
                     Text(AppInfo.year).font(.callout).foregroundStyle(.secondary)
                     Text("Icons: Codicons © Microsoft, CC BY 4.0 · Files: Material Icon Theme © Material Extensions and Devicon © konpa (MIT)")

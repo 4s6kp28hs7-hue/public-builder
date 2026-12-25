@@ -491,8 +491,12 @@ struct ChatListView: View {
     let onClose: () -> Void
     @State private var renaming: UUID?
     @State private var newTitle = ""
-    @State private var deleting: ChatConversation?
     @FocusState private var titleFocused: Bool
+
+    private func askDelete(_ c: ChatConversation) {
+        AppQuestion.delete("Delete “\(c.title)”?", "Its messages are deleted from this iPad. The files it changed stay as they are.",
+                           button: "Delete Chat", userOnly: true) { store.delete(c) }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -517,16 +521,6 @@ struct ChatListView: View {
                 }
                 .padding(.horizontal, 6).padding(.bottom, 12)
             }
-        }
-        .confirmationDialog("Delete “\(deleting?.title ?? "")”?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-                            titleVisibility: .visible) {
-            // agent: skip only the user confirms
-            Button("Delete Chat", role: .destructive) {
-                if let c = deleting { store.delete(c) }
-                deleting = nil
-            }
-        } message: {
-            Text("Its messages are deleted from this iPad. The files it changed stay as they are.")
         }
     }
 
@@ -558,7 +552,7 @@ struct ChatListView: View {
                 .overlay(RoundedRectangle(cornerRadius: 2).stroke(VS.accent, lineWidth: 1))
                 .padding(.vertical, 6)
         } else {
-            ChatListRow(chat: c, selected: c.id == store.current.id, onOpen: { store.open(c) }, onDelete: { deleting = c })
+            ChatListRow(chat: c, selected: c.id == store.current.id, onOpen: { store.open(c) }, onDelete: { askDelete(c) })
                 .vsContextMenu(agent: "chat.item:" + c.title) {
                     [.item("Open") { store.open(c) },
                      .item("Rename…") {
@@ -567,7 +561,7 @@ struct ChatListView: View {
                          DispatchQueue.main.async { titleFocused = true }
                      },
                      .separator,
-                     .item("Delete…", destructive: true) { deleting = c }]
+                     .item("Delete…", destructive: true) { askDelete(c) }]
                 }
         }
     }
@@ -1218,7 +1212,7 @@ struct ChatMarkdown: View {
                 switch p {
                 case .text(let t):
                     MarkdownBlock(text: t)
-                        .textSelection(.enabled)
+                        .copyMenu { t }
                 case .code(let lang, let code):
                     codeBlock(lang, code)
                 }
@@ -1240,7 +1234,7 @@ struct ChatMarkdown: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(code)
                     .font(.system(size: 12, design: .monospaced)).foregroundStyle(VS.fg)
-                    .textSelection(.enabled)
+                    .copyMenu { code }
                     .padding(.horizontal, 8).padding(.bottom, 8)
             }
         }

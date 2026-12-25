@@ -540,7 +540,7 @@ struct VisualizerOverlay: View {
                 .font(MonoFont.font(12))
                 .foregroundStyle(VS.fg)
                 .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
+                .copyMenu { msg }
             Spacer(minLength: 0)
         }
         .padding(10)
@@ -621,7 +621,7 @@ struct VisualizerOverlay: View {
                         .font(MonoFont.font(12))
                         .foregroundStyle(Color(hex: 0xCCCCCC))
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
+                        .copyMenu { shown }
                         .padding(.horizontal, 20).padding(.bottom, 8)
                     Color.clear.frame(height: 1).id("end")
                 }
