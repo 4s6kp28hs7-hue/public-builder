@@ -163,7 +163,7 @@ extension ContentView {
         let hasFile = hasFileOpen
         var m: [VSMenuItem] = []
         m.append(VSMenuItem.item("New File…", "⌘N") { perform(.newFile) })
-        m.append(VSMenuItem.item("New Jupyter Notebook") { ws.newNotebook() })
+        m.append(VSMenuItem.item("New Jupyter Notebook") { askNewFile("ipynb") })
         m.append(VSMenuItem.item("New Folder…", "⌥⌘N") { perform(.newFolder) })
         m.append(VSMenuItem.item("New Window", "⇧⌘N") { newWindow() })
         m.append(VSMenuItem.separator)

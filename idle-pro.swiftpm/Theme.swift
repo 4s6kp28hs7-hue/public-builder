@@ -349,6 +349,8 @@ final class SettingsStore: ObservableObject {
     @Published var clipboardHistory: Bool { didSet { UserDefaults.standard.set(clipboardHistory, forKey: "set.clipboardHistory") } }
     @Published var clipboardItems: Int { didSet { UserDefaults.standard.set(clipboardItems, forKey: "set.clipboardItems") } }
     @Published var undoSeconds: Int { didSet { UserDefaults.standard.set(undoSeconds, forKey: "set.undoSeconds") } }
+    // the order of the files in Explorer (ExplorerOrder.swift)
+    @Published var explorerSort: ExplorerSort { didSet { UserDefaults.standard.set(explorerSort.rawValue, forKey: "set.explorerSort") } }
     static let undoTimes = [5, 10, 20, 30, 60, 0]
     // Customize Layout (like VS Code): the parts of the window that can be hidden
     @Published var showMenuBar: Bool { didSet { UserDefaults.standard.set(showMenuBar, forKey: "set.showMenuBar") } }
@@ -385,6 +387,7 @@ final class SettingsStore: ObservableObject {
         inlineProblems = d.object(forKey: "set.inlineProblems") as? Bool ?? true
         inlineSuggest = d.object(forKey: "set.inlineSuggest") as? Bool ?? true
         inlineModel = d.string(forKey: "set.inlineModel") ?? ""
+        explorerSort = ExplorerSort(rawValue: d.string(forKey: "set.explorerSort") ?? "") ?? .name
         undoDelete = d.object(forKey: "set.undoDelete") as? Bool ?? true
         clipboardHistory = d.object(forKey: "set.clipboardHistory") as? Bool ?? true
         clipboardItems = d.object(forKey: "set.clipboardItems") as? Int ?? 50

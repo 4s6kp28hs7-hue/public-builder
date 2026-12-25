@@ -2,6 +2,7 @@ import SwiftUI
 import GameController
 import UIKit
 import Combine
+import UniformTypeIdentifiers
 
 // MARK: - Primary side bar: Explorer, Search, Run and Debug
 
@@ -78,6 +79,13 @@ extension ContentView {
             SectionHeader(title: ws.folderTitle.uppercased(), open: $explorerOpen, agentID: "explorer.section") {
                 ActionButton(icon: .newFile, help: "New File…", agentID: "explorer.newFile") { startInline(.newFile, in: currentFolder) }
                 ActionButton(icon: .newFolder, help: "New Folder…", agentID: "explorer.newFolder") { startInline(.newFolder, in: currentFolder) }
+                MenuButton(id: "explorer.sort", alignRight: true, agentLabel: "Order of the files in Explorer", items: explorerSortMenu) { open in
+                    Codicon(.sortPrecedence, size: 16)
+                        .frame(width: 22, height: 22)
+                        .background(open ? Color(hex: 0x5A5D5E).opacity(0.31) : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 5))
+                }
+                .help("Sort Files…")
                 ActionButton(icon: .refresh, help: "Refresh Explorer", agentID: "explorer.refresh") { ws.refresh() }
                 ActionButton(icon: .collapseAll, help: "Collapse Folders in Explorer", agentID: "explorer.collapseAll") { ws.collapseAll() }
             }
@@ -111,6 +119,7 @@ extension ContentView {
         if ws.isExternal { list.append(.item("Use Local Folder") { ws.useLocal() }) }
         list += [
             .separator,
+            .submenu("Sort By", explorerSortMenu()),
             .item("Refresh Explorer") { ws.refresh() },
             .item("Collapse Folders in Explorer") { ws.collapseAll() }
         ]
@@ -119,19 +128,14 @@ extension ContentView {
 
     private var explorerTree: some View {
         let gitMap = git.changeMap          // computed once for the whole tree
+        let lines = explorerLines
+        let target = inlineEdit?.folder ?? currentFolder
         return ScrollViewReader { proxy in ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                if let e = inlineEdit, e.kind != .rename, e.folder.isEmpty {
-                    inlineRow(depth: 0, folder: e.kind == .newFolder)
+                ForEach(lines) { line in
+                    explorerLine(line, gitMap, target)
                 }
-                ForEach(ws.tree) { row in
-                    treeRow(row, gitMap)
-                    if let e = inlineEdit, e.kind != .rename, row.isFolder, e.folder == row.path,
-                       ws.expanded.contains(row.path) {
-                        inlineRow(depth: row.depth + 1, folder: e.kind == .newFolder)
-                    }
-                }
-                if ws.tree.isEmpty && inlineEdit == nil {
+                if lines.isEmpty && inlineEdit == nil {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("You have not yet added any files.")
                             .font(.system(size: 13)).foregroundStyle(VS.fg)
@@ -148,11 +152,15 @@ extension ContentView {
                     .vsContextMenu(agent: "explorer.empty") { emptyMenu() }
                     .agentControl("explorer.empty", "Empty part of the Explorer (long press: New File, New Folder, Paste)",
                                   role: "area", action: nil)
+                    .onDrop(of: [UTType.plainText], delegate: ExplorerDrop(row: nil, isOpen: false, custom: false, perform: explorerDrop))
+                    .modifier(ExplorerDropMark(path: "", inset: 0))
             }
             .padding(.bottom, 12)
         }
         .scrollIndicators(.automatic)
-        .onAppear { scrollToRow(proxy) }
+        .onAppear { ws.loadDates(); scrollToRow(proxy); scrollToInput(proxy) }
+        .onChange(of: settings.explorerSort) { _, _ in ws.loadDates() }
+        .onChange(of: inlineEdit) { _, _ in scrollToInput(proxy) }
         .onChange(of: ws.revealRow) { _, _ in scrollToRow(proxy) }
         // another folder: a new list from the top (going from a long tree to a short one it stayed blank)
         .id(ws.folderTitle)
@@ -169,9 +177,58 @@ extension ContentView {
         }
     }
 
+    // the name being written is always in view (again a moment later: the keyboard may have taken some room)
+    private func scrollToInput(_ proxy: ScrollViewProxy) {
+        guard let e = inlineEdit, e.kind != .rename else { return }
+        for wait in [0.0, 0.4] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
+                if inlineEdit == e { proxy.scrollTo(ExplorerLine.inputID, anchor: .center) }
+            }
+        }
+    }
+
+    // a line of the list: a row with the lines of its folders, the name being written, or the end of a folder
+    @ViewBuilder private func explorerLine(_ line: ExplorerLine, _ gitMap: [String: GitChangeKind], _ target: String) -> some View {
+        switch line.kind {
+        case .item(let row) where inlineEdit?.kind == .rename && inlineEdit?.path == row.path:
+            // a name being changed isn't dragged: the pointer selects its text
+            treeRow(row, gitMap)
+                .overlay { ExplorerGuides(depth: line.depth, folder: line.folder, active: target) }
+        case .item(let row):
+            treeRow(row, gitMap)
+                .overlay { ExplorerGuides(depth: line.depth, folder: line.folder, active: target) }
+                .modifier(ExplorerDropMark(path: row.path, inset: indent(row.depth)))
+                .onDrag { ExplorerDrag.shared.provider(row.path) }
+                .onDrop(of: [UTType.plainText],
+                        delegate: ExplorerDrop(row: row, isOpen: ws.expanded.contains(row.path),
+                                               custom: settings.explorerSort == .custom, perform: explorerDrop))
+        case .input:
+            inlineRow(depth: line.depth, folder: inlineEdit?.kind == .newFolder)
+                .overlay { ExplorerGuides(depth: line.depth, folder: line.folder, active: target) }
+        case .end:
+            // a bit of space where an open folder ends: its menu creates in that folder
+            Color.clear
+                .frame(maxWidth: .infinity)
+                .frame(height: 10)
+                .contentShape(Rectangle())
+                .overlay { ExplorerGuides(depth: line.depth, folder: line.folder, active: target) }
+                .vsContextMenu(agent: "explorer.end:" + line.folder) { endMenu(line.folder) }
+        }
+    }
+
+    private func endMenu(_ folder: String) -> [VSMenuItem] {
+        let name = Workspace.displayName(folder)
+        return [.item("New File in \(name)…") { startInline(.newFile, in: folder) },
+                .item("New Folder in \(name)…") { startInline(.newFolder, in: folder) },
+                .separator,
+                .item("Paste", enabled: Workspace.clipboardHasItems) { paste(into: folder) }]
+    }
+
     private func emptyMenu() -> [VSMenuItem] {
-        [.item("New File…") { startInline(.newFile, in: "") },
-         .item("New Folder…") { startInline(.newFolder, in: "") },
+        [.item("New File…") { startInline(.newFile, in: "", atEnd: true) },
+         .item("New Folder…") { startInline(.newFolder, in: "", atEnd: true) },
+         .separator,
+         .submenu("Sort By", explorerSortMenu()),
          .separator,
          .item("Paste", enabled: Workspace.clipboardHasItems) { paste(into: "") }]
     }
@@ -201,8 +258,20 @@ extension ContentView {
         }
     }
 
-    // Indent of a tree level (VS Code: 8 pt per level + the 16 pt twistie)
-    private func indent(_ depth: Int) -> CGFloat { 8 + CGFloat(depth) * 8 }
+    // Indent of a tree level (wider than the 8 pt of VS Code, asked by Tommaso) + the 16 pt twistie
+    private func indent(_ depth: Int) -> CGFloat { ExplorerGuides.indent(depth) }
+
+    // computer use: with Custom Order, a file or folder dropped on a file goes just over it
+    private func agentRowDrop(_ path: String) -> ((String) -> Bool)? {
+        guard settings.explorerSort == .custom else { return nil }
+        return { payload in
+            guard payload.hasPrefix("file:") else { return false }
+            let from = String(payload.dropFirst(5))
+            guard from != path else { return false }
+            ws.arrange(from, next: path, after: false)
+            return true
+        }
+    }
 
     // A file that isn't text (PDFs, images, audio, archives, binaries…): it opens in a tab with its viewer,
     // like any other file (FileViewer.swift); "Open to the Side" puts it next to the code
@@ -225,7 +294,7 @@ extension ContentView {
         .listRow(selected: selected)
         .onTapGesture { openOther(row.path) }
         .agentControl(id, row.name + " (" + FileTypes.displayName(row.path) + ")", role: "file", selected: selected,
-                      drag: "file:" + row.path) {
+                      drag: "file:" + row.path, drop: agentRowDrop(row.path)) {
             openOther(row.path)
         }
         .vsContextMenu(agent: id) { fileMenu(row.path) }
@@ -294,7 +363,7 @@ extension ContentView {
         }
         .agentControl("explorer.file:" + path, label, role: "file",
                       value: errorFile(path) ? String("has an error") : gitKind.map { "Git: " + $0.rawValue },
-                      selected: selected, drag: "file:" + path) {
+                      selected: selected, drag: "file:" + path, drop: agentRowDrop(path)) {
             activate(path)
         }
         .vsContextMenu(agent: "explorer.file:" + path) { fileMenu(path) }
@@ -335,6 +404,7 @@ extension ContentView {
             .item("Rename…") { startInline(.rename, in: Workspace.parent(path), path: path) },
             .submenu("Move to…", moveMenu(path))
         ]
+        list += arrangeItems(path)
         list += extensionItems(path, folder: false)
         list += [.separator, .item("Delete", destructive: true) { ws.trashItem(path) }]
         return list
@@ -345,11 +415,7 @@ extension ContentView {
         let here = Workspace.parent(path)
         var list: [VSMenuItem] = [.item("Top Level", enabled: !here.isEmpty, checked: here.isEmpty) { ws.move(path, to: "") }]
         // a folder can't go inside itself
-        let folders: [String] = ws.folders.filter { $0 != path && !$0.hasPrefix(path + "/") }.sorted { (a: String, b: String) -> Bool in
-            let x: [String] = a.components(separatedBy: "/"), y: [String] = b.components(separatedBy: "/")
-            for i in 0..<min(x.count, y.count) where x[i] != y[i] { return x[i].localizedStandardCompare(y[i]) == .orderedAscending }
-            return x.count < y.count
-        }
+        let folders: [String] = ws.foldersInOrder.filter { $0 != path && !$0.hasPrefix(path + "/") }
         if !folders.isEmpty { list.append(.separator) }
         for f in folders {
             var it = VSMenuItem.item(f, enabled: f != here, checked: f == here) { ws.move(path, to: f) }
@@ -379,6 +445,7 @@ extension ContentView {
             .item("Rename…") { startInline(.rename, in: Workspace.parent(path), path: path) },
             .submenu("Move to…", moveMenu(path))
         ]
+        list += arrangeItems(path)
         list += extensionItems(path, folder: true)
         list += [.separator, .item("Delete", destructive: true) { ws.trashItem(path) }]
         return list

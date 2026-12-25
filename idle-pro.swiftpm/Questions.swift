@@ -18,6 +18,15 @@ struct AppQuestion {
     var userOnly = false                         // permissions, the connector: an AI never answers
     var agent: AIAgent? = nil                    // the AI that asks: its logo
     var field: String? = nil                     // the text of a field to fill in
+    var fieldLabel = ""                          // written over the field
+    var placeholder = ""
+    var caretAtStart = false                     // the field starts with an extension: the name is written before it
+    var icon: CI? = nil
+    var places: [String] = []                    // folders to choose from ("" = the top level, shown as rootName)
+    var place = ""
+    var rootName = ""
+    var problem: ((String, String) -> String?)? = nil   // (text, place) → why it can't be confirmed; the card stays
+    var onPlace: ((String, String) -> Void)? = nil      // with the text and the place, instead of action
     var checks: [QuestionCheck] = []             // things to choose (question.check:<id>), all on at the start
     var onChecks: ((Set<String>) -> Void)? = nil // with the ones left on, instead of action
     var onCancel: () -> Void = {}
@@ -47,13 +56,16 @@ struct QuestionCheck: Identifiable {
 
 final class QuestionModel: ObservableObject {
     let question: AppQuestion
-    @Published var text: String
+    @Published var text: String { didSet { if text != oldValue && problem != nil { problem = nil } } }
     @Published var checked: Set<String>
+    @Published var place: String
+    @Published var problem: String?
     var answer: (Bool) -> Void = { _ in }
 
     init(_ q: AppQuestion) {
         question = q
         text = q.field ?? ""
+        place = q.place
         checked = Set(q.checks.map(\.id))
     }
 }
@@ -132,8 +144,10 @@ final class QuestionController: UIViewController {
     func finish(_ ok: Bool) {
         guard !answered else { return }
         if ok && !model.question.checks.isEmpty && model.checked.isEmpty { return }      // nothing chosen
+        if ok, let why = model.question.problem?(model.text, model.place) { model.problem = why; return }
         answered = true
         let q = model.question
+        let place = model.place
         let text = model.text
         let checked = model.checked
         var done = false
@@ -145,6 +159,8 @@ final class QuestionController: UIViewController {
                 q.onCancel()
             } else if let f = q.onChecks {
                 f(checked)
+            } else if let f = q.onPlace {
+                f(text, place)
             } else {
                 q.action(text)
             }
@@ -160,6 +176,7 @@ final class QuestionController: UIViewController {
 struct QuestionCard: View {
     @ObservedObject var model: QuestionModel
     @FocusState private var typing: Bool
+    @State private var choosing = false          // the list of the folders is open
 
     private var q: AppQuestion { model.question }
 
@@ -191,7 +208,16 @@ struct QuestionCard: View {
                     ScrollView { message }
                 }
             }
-            if q.field != nil { field }
+            if q.field != nil {
+                VStack(alignment: .leading, spacing: 5) {
+                    if !q.fieldLabel.isEmpty { caption(q.fieldLabel) }
+                    field
+                    if let p = model.problem {
+                        Text(p).font(.system(size: 12)).foregroundStyle(VS.errorFg).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            if !q.places.isEmpty { places }
             if !q.checks.isEmpty { checks }
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
@@ -211,6 +237,8 @@ struct QuestionCard: View {
     @ViewBuilder private var mark: some View {
         if let a = q.agent {
             AIAgentMark(agent: a, size: 18)
+        } else if let i = q.icon {
+            Codicon(i, size: 18, color: VS.fg)
         } else {
             Codicon(q.destructive ? .warning : .info, size: 18, color: Color(hex: q.destructive ? 0xCCA700 : 0x3794FF))
         }
@@ -220,6 +248,77 @@ struct QuestionCard: View {
         Text(q.message).font(.system(size: 13)).foregroundStyle(VS.fg)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func caption(_ s: String) -> some View {
+        Text(s).font(.system(size: 12)).foregroundStyle(VS.descFg)
+    }
+
+    private func placeName(_ p: String) -> String { p.isEmpty ? q.rootName : p }
+
+    // the folder: a tap opens the list under it (the menus of the workbench can't be seen over a card)
+    private var places: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            caption("Folder")
+            Button { choosing.toggle() } label: {
+                HStack(spacing: 6) {
+                    FolderIcon()
+                    Text(placeName(model.place)).font(.system(size: 13)).foregroundStyle(VS.fg).lineLimit(1).truncationMode(.head)
+                    Spacer(minLength: 4)
+                    Codicon(choosing ? .chevronDown : .chevronRight, size: 14, color: VS.fg)
+                }
+                .padding(.horizontal, 8).frame(height: 28)
+                .background(VS.input)
+                .overlay(RoundedRectangle(cornerRadius: 2).stroke(VS.inputBorder, lineWidth: 1))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .agentControl("question.place", "Folder: " + placeName(model.place), value: choosing ? "expanded" : "collapsed") { choosing.toggle() }
+            if choosing {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(q.places, id: \.self) { p in placeRow(p) }
+                    }
+                }
+                .frame(height: min(CGFloat(q.places.count) * 26, 170))
+                .background(VS.input)
+                .overlay(RoundedRectangle(cornerRadius: 2).stroke(VS.inputBorder, lineWidth: 1))
+            }
+        }
+    }
+
+    private func placeRow(_ p: String) -> some View {
+        let level = p.isEmpty ? 0 : p.components(separatedBy: "/").count
+        return Button { choose(p) } label: {
+            HStack(spacing: 6) {
+                FolderIcon()
+                Text(p.isEmpty ? q.rootName : Workspace.displayName(p)).font(.system(size: 13)).foregroundStyle(VS.fg).lineLimit(1)
+                Spacer(minLength: 0)
+                if p == model.place { Codicon(.check, size: 14, color: VS.fg) }
+            }
+            .padding(.leading, 8 + CGFloat(level) * 14).padding(.trailing, 8)
+            .frame(height: 26)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .listRow(selected: p == model.place)
+        .agentControl("question.place:" + p, placeName(p), role: "option", selected: p == model.place) { choose(p) }
+    }
+
+    private func choose(_ p: String) {
+        model.place = p
+        model.problem = nil
+        choosing = false
+    }
+
+    // before the extension, so the name is written at once
+    private func focusField() {
+        typing = true
+        guard q.caretAtStart else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+            guard let w = AgentUI.targetWindow(), let f = AgentUI.firstResponder(in: w) as? UITextField, f.text == q.field else { return }
+            f.selectedTextRange = f.textRange(from: f.beginningOfDocument, to: f.beginningOfDocument)
+        }
     }
 
     private var checks: some View {
@@ -255,7 +354,7 @@ struct QuestionCard: View {
     }
 
     private var field: some View {
-        TextField("", text: $model.text)
+        TextField("", text: $model.text, prompt: Text(q.placeholder).foregroundStyle(VS.descFg))
             .font(.system(size: 13)).foregroundStyle(VS.fg)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
@@ -264,7 +363,8 @@ struct QuestionCard: View {
             .padding(.horizontal, 8).frame(height: 28)
             .background(VS.input)
             .overlay(RoundedRectangle(cornerRadius: 2).stroke(typing ? VS.accent : VS.inputBorder, lineWidth: 1))
-            .agentField("question.field", q.title, text: $model.text, submit: { model.answer(true) }, focus: { typing = true })
-            .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { typing = true } }
+            .onChange(of: model.problem) { _, p in if p != nil { typing = true } }
+            .agentField("question.field", model.problem.map { q.title + " — " + $0 } ?? q.title, text: $model.text, submit: { model.answer(true) }, focus: { typing = true })
+            .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { focusField() } }
     }
 }

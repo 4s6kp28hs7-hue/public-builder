@@ -671,7 +671,10 @@ struct PaletteHost: ViewModifier {
         if ts.isRunning {
             out.append(PaletteItem(id: "test.cancel", title: "Test: Cancel Test Run", shortcut: nil) { ts.stop() })
         }
-        out.append(PaletteItem(id: "newnb", title: "Create: New Jupyter Notebook", shortcut: nil) { v.ws.newNotebook() })
+        out.append(PaletteItem(id: "newnb", title: "Create: New Jupyter Notebook", shortcut: nil) { v.askNewFile("ipynb") })
+        for s in ExplorerSort.allCases {
+            out.append(PaletteItem(id: "explorerSort." + s.rawValue, title: "Explorer: Sort by " + s.title, shortcut: nil) { v.setExplorerSort(s) })
+        }
         out.append(PaletteItem(id: "saveas", title: "File: Save As…", shortcut: nil) { v.startSaveAs() })
         out.append(PaletteItem(id: "restoreDeleted", title: "File: Restore Last Deleted", shortcut: nil) { v.ws.restoreLastDeleted() })
         out.append(PaletteItem(id: "revert", title: "File: Revert File", shortcut: nil) {

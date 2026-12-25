@@ -196,6 +196,9 @@ final class BridgeClient: ObservableObject {
     bar closes when a file opens), split terminals and editors go one above the other, or only the active one is shown (editor.groups).
     Settings › Storage › Backup: settings.backup.save (the Share sheet is for the user), settings.backup.restore (the user picks the file), settings.backup.undo.
     The Shortcuts app of iPadOS and Siri have actions of Idle Pro (run a file or code, files, search, Git, local AI, commands): search "Idle" there. Only the user can make a shortcut.
+    Explorer: menu:explorer.sort orders the files (settings.json idle.explorer.sortOrder: name, nameDescending, newest, oldest, custom); with custom,
+    drag a file onto another one to put it just over it, or Move Up / Move Down in its menu. explorer.end:<folder>/menu creates in that folder.
+    The + of the tabs (menu:editor.new.<n>) asks name and folder in a card: question.field, question.place, question.place:<folder>, question.confirm.
     title.clipboard shows what was copied (clipboard.item:<n> copies it again, clipboard.pin:<n>, clipboard.delete:<n>, clipboard.clear);
     an editor without files has welcome.newFile, .openFolder, .goToFile, .guide, welcome.recent:<path>. cheatSheet.copy:<part>/<n> copies.
     A question of Idle Pro or of a web page is a card: question.confirm, question.cancel, question.field. What is deleted goes to the

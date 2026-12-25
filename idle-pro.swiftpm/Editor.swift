@@ -1904,7 +1904,7 @@ struct CodeEditor: UIViewRepresentable {
         // An editor tab dragged onto another group must not become text in the file
         func textDroppableView(_ textDroppableView: UIView & UITextDroppable,
                                proposalForDrop drop: UITextDropRequest) -> UITextDropProposal {
-            let isTab = drop.dropSession.items.contains { $0.itemProvider.suggestedName == EditorTabDrag.name }
+            let isTab = drop.dropSession.items.contains { [EditorTabDrag.name, ExplorerDrag.name].contains($0.itemProvider.suggestedName ?? "") }
             return isTab ? UITextDropProposal(operation: .forbidden) : drop.suggestedProposal
         }
 

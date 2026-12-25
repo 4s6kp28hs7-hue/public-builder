@@ -366,7 +366,18 @@ extension ContentView {
         guard let p = providers.first(where: { $0.suggestedName == EditorTabDrag.name })
                 ?? providers.first(where: { $0.canLoadObject(ofClass: NSString.self) }) else { return false }
         _ = p.loadObject(ofClass: NSString.self) { obj, _ in
-            guard let s = obj as? String, let tab = EditorTabDrag.parse(s) else { return }
+            guard let s = obj as? String else { return }
+            guard let tab = EditorTabDrag.parse(s) else {
+                // a file dragged from Explorer opens in this group
+                DispatchQueue.main.async {
+                    dropTarget = nil
+                    guard ExplorerDrag.shared.path == s, ws.isListed(s) else { return }
+                    ExplorerDrag.shared.finish()
+                    focusGroup(i)
+                    openOther(s)
+                }
+                return
+            }
             DispatchQueue.main.async {
                 dropTarget = nil
                 if tab.name.hasPrefix("special:"), let s = SpecialTab(rawValue: String(tab.name.dropFirst(8))) {
@@ -421,17 +432,13 @@ extension ContentView {
     }
 
     private func newTabMenu(_ i: Int) -> [VSMenuItem] {
-        let w = ws
-        let folder = ws.activeName.map(Workspace.parent) ?? ""
         var m: [VSMenuItem] = []
-        m.append(.item("Python File") { focusGroup(i); w.newUntitled("py", in: folder) })
-        m.append(.item("Markdown File") { focusGroup(i); w.newUntitled("md", text: "# Title\n\n", in: folder) })
-        m.append(.item("Jupyter Notebook") { focusGroup(i); w.newNotebook(in: folder) })
-        m.append(.item("Web Page (HTML)") {
-            focusGroup(i)
-            w.newUntitled("html", text: "<!DOCTYPE html>\n<html>\n<head>\n  <meta charset=\"utf-8\">\n  <title>Page</title>\n</head>\n<body>\n  \n</body>\n</html>\n", in: folder)
-        })
-        m.append(.item("Text File") { focusGroup(i); w.newUntitled("txt", in: folder) })
+        m.append(.item("Python File…") { askNewFile("py", group: i) })
+        m.append(.item("Markdown File…") { askNewFile("md", group: i) })
+        m.append(.item("Jupyter Notebook…") { askNewFile("ipynb", group: i) })
+        m.append(.item("Web Page (HTML)…") { askNewFile("html", group: i) })
+        m.append(.item("Text File…") { askNewFile("txt", group: i) })
+        m.append(.item("Other File…") { askNewFile(group: i) })
         m.append(.separator)
         m.append(.item("AI Chat") {
             chat.newChat()
@@ -442,8 +449,6 @@ extension ContentView {
             BrowserStore.shared.newPage()
             openSpecial(.browser)
         })
-        m.append(.separator)
-        m.append(.item("New File…", "⌘N") { perform(.newFile) })
         return m
     }
 
@@ -600,7 +605,7 @@ extension ContentView {
                 BrowserView(store: BrowserStore.shared, onAddToChat: { text in
                     chat.attach("Browser page", text)
                     openChat()
-                })
+                }, onCloseLast: { closeSpecial(.browser, in: i) })
             case .ext(let id):
                 AnyView(extEditorView(id))
             }

@@ -404,11 +404,12 @@ final class BrowserStore: ObservableObject {
 struct BrowserView: View {
     @ObservedObject var store: BrowserStore
     var onAddToChat: ((String) -> Void)?
+    var onCloseLast: (() -> Void)?          // the last page closes the tab of the browser too
 
     var body: some View {
         Group {
             if let p = store.active {
-                BrowserPageView(page: p, store: store, onAddToChat: onAddToChat).id(p.id)
+                BrowserPageView(page: p, store: store, onAddToChat: onAddToChat, onCloseLast: onCloseLast).id(p.id)
             } else {
                 Color.clear.onAppear { store.ensurePage() }
             }
@@ -421,6 +422,7 @@ struct BrowserPageView: View {
     @ObservedObject var page: BrowserPage
     @ObservedObject var store: BrowserStore
     var onAddToChat: ((String) -> Void)?
+    var onCloseLast: (() -> Void)?
     @State private var address = ""
     @State private var editing = false
     @State private var showConsole = false
@@ -431,7 +433,7 @@ struct BrowserPageView: View {
     var body: some View {
         VStack(spacing: 0) {
             toolbar
-            if store.pages.count > 1 { pageStrip }
+            pageStrip
             if devtools.isOpen(page) && devtools.dockRight {
                 // DevTools docked on the right: page and DevTools side by side
                 GeometryReader { g in
@@ -556,7 +558,7 @@ struct BrowserPageView: View {
         let s = store
         var m: [VSMenuItem] = []
         m.append(.item("New Tab") { s.newPage() })
-        m.append(.item("Close Tab") { s.close(p.id) })
+        m.append(.item("Close Tab") { closePage(p.id) })
         m.append(.separator)
         m.append(.item("Zoom In") { p.zoom = min(3, p.zoom + 0.1) })
         m.append(.item("Zoom Out") { p.zoom = max(0.3, p.zoom - 0.1) })
@@ -576,16 +578,20 @@ struct BrowserPageView: View {
         return m
     }
 
-    // more than one page: a small strip to switch between them
+    private func closePage(_ id: UUID) {
+        if store.pages.count == 1, let last = onCloseLast { last() } else { store.close(id) }
+    }
+
+    // the pages open in the browser, always shown (26 Dec, asked by Tommaso)
     private var pageStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
                 ForEach(store.pages) { p in
                     PageChip(page: p, active: p.id == page.id,
                              onSelect: { store.activeID = p.id },
-                             onClose: { store.close(p.id) })
+                             onClose: { closePage(p.id) })
                 }
-                ActionButton(icon: .add, help: "New Tab", size: 22, iconSize: 14) { store.newPage() }
+                ActionButton(icon: .add, help: "New Tab", size: 22, iconSize: 14, agentID: "browser.newTab") { store.newPage() }
             }
             .padding(.horizontal, 8)
         }

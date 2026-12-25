@@ -34,6 +34,10 @@ final class Workspace: ObservableObject {
     @Published var expanded: Set<String> = [] {
         didSet { UserDefaults.standard.set(Array(expanded), forKey: expandedKey) }
     }
+    // Explorer arranged by hand: folder → the names in it, in order (ExplorerOrder.swift)
+    @Published private(set) var customOrder: [String: [String]] = [:]
+    // when every file and folder was last changed (a folder: the newest thing in it); read only to sort by date
+    private var itemDates: [String: Date] = [:]
     @Published var openNames: [String] = [] {
         didSet { if openNames != oldValue { saveTabs() } }
     }
@@ -179,6 +183,7 @@ final class Workspace: ObservableObject {
     @Published private(set) var rootPath = ""
     
     private var expandedKey: String { "ws.expanded." + scopeKey }
+    private var orderKey: String { "ws.order." + scopeKey }
     
     init() {
         LaunchGuard.mark("folder")
@@ -217,6 +222,8 @@ final class Workspace: ObservableObject {
     
     private func loadExpanded() {
         expanded = Set(UserDefaults.standard.stringArray(forKey: expandedKey) ?? [])
+        customOrder = UserDefaults.standard.dictionary(forKey: orderKey) as? [String: [String]] ?? [:]
+        itemDates = [:]
     }
     
     // MARK: Folder
@@ -579,6 +586,7 @@ final class Workspace: ObservableObject {
         names = Workspace.sorted(found)
         folders = Workspace.sorted(dirs)
         setDocuments(docs)
+        loadDates()
         openNames.removeAll { !found.contains($0) && !docs.contains($0) }
         if let a = activeName, !found.contains(a) && !docs.contains(a) { activeName = openNames.last }
         for n in openNames where !dirty.contains(n) && !loading.contains(n) && Workspace.isText(n) {
@@ -596,7 +604,7 @@ final class Workspace: ObservableObject {
     
     // MARK: Explorer tree
     
-    // Visible rows: folders first, then files, each level sorted by name; closed folders hide their content
+    // Visible rows: folders first, then files, each level in the order chosen; closed folders hide their content
     var tree: [TreeRow] {
         var subdirs: [String: [String]] = [:]
         var files: [String: [String]] = [:]
@@ -605,21 +613,153 @@ final class Workspace: ObservableObject {
         var docs: [String: [String]] = [:]
         for f in documents { docs[Workspace.parent(f), default: []].append(f) }
         var rows: [TreeRow] = []
+        let sort = SettingsStore.shared.explorerSort
         func add(_ folder: String, _ depth: Int) {
-            for d in subdirs[folder] ?? [] {
+            for d in ordered(subdirs[folder] ?? [], in: folder, sort) {
                 rows.append(TreeRow(path: d, name: Workspace.displayName(d), depth: depth, isFolder: true))
                 if expanded.contains(d) { add(d, depth + 1) }
             }
-            // files and PDFs together, in name order
-            let here = (files[folder] ?? []).map { ($0, false) } + (docs[folder] ?? []).map { ($0, true) }
-            for (f, doc) in here.sorted(by: { $0.0.localizedCaseInsensitiveCompare($1.0) == .orderedAscending }) {
-                rows.append(TreeRow(path: f, name: Workspace.displayName(f), depth: depth, isFolder: false, isDocument: doc))
+            // files and PDFs together
+            let others = Set(docs[folder] ?? [])
+            for f in ordered((files[folder] ?? []) + (docs[folder] ?? []), in: folder, sort) {
+                rows.append(TreeRow(path: f, name: Workspace.displayName(f), depth: depth, isFolder: false, isDocument: others.contains(f)))
             }
         }
         add("", 0)
         return rows
     }
     
+    // the files, or the folders, of one folder
+    private func ordered(_ items: [String], in folder: String, _ sort: ExplorerSort) -> [String] {
+        let byName = items.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        switch sort {
+        case .name: return byName
+        case .nameDescending: return byName.reversed()
+        case .newest, .oldest:
+            let dated: [(path: String, date: Date, n: Int)] = byName.enumerated().map { i, p in
+                (path: p, date: itemDates[p] ?? .distantPast, n: i)
+            }
+            return dated.sorted { a, b in
+                if a.date == b.date { return a.n < b.n }
+                return sort == .newest ? a.date > b.date : a.date < b.date
+            }.map(\.path)
+        case .custom:
+            guard let list = customOrder[folder] else { return byName }
+            var place: [String: Int] = [:]
+            for (i, n) in list.enumerated() where place[n] == nil { place[n] = i }
+            // what was never placed goes at the end, by name
+            let placed: [(path: String, at: Int)] = byName.enumerated().map { i, p in
+                (path: p, at: place[Workspace.displayName(p)] ?? list.count + i)
+            }
+            return placed.sorted { $0.at < $1.at }.map(\.path)
+        }
+    }
+
+    // folders, then files, as Explorer shows them in one folder
+    private func shown(in folder: String) -> (folders: [String], files: [String]) {
+        let sort = SettingsStore.shared.explorerSort
+        return (ordered(folders.filter { Workspace.parent($0) == folder }, in: folder, sort),
+                ordered((names + documents).filter { Workspace.parent($0) == folder }, in: folder, sort))
+    }
+
+    // the ones of the same kind just over and under it
+    func neighbors(_ path: String) -> (above: String?, below: String?) {
+        let all = shown(in: Workspace.parent(path))
+        let list = folders.contains(path) ? all.folders : all.files
+        guard let i = list.firstIndex(of: path) else { return (nil, nil) }
+        return (i > 0 ? list[i - 1] : nil, i + 1 < list.count ? list[i + 1] : nil)
+    }
+
+    // Custom Order: a file or a folder goes next to another one (from another folder: it moves there first)
+    func arrange(_ path: String, next target: String, after: Bool) {
+        let folder = Workspace.parent(target)
+        guard path != target else { return }
+        if Workspace.parent(path) != folder {
+            move(path, to: folder)
+            let new = Workspace.join(folder, Workspace.displayName(path))
+            // it couldn't move (the notice says why)
+            guard new != path, !isListed(path), !folders.contains(path), isListed(new) || folders.contains(new) else { return }
+        }
+        let all = shown(in: folder)
+        var list = (all.folders + all.files).map(Workspace.displayName)
+        let name = Workspace.displayName(path)
+        list.removeAll { $0 == name }
+        guard let i = list.firstIndex(of: Workspace.displayName(target)) else { return }
+        list.insert(name, at: after ? i + 1 : i)
+        customOrder[folder] = list
+        saveOrder()
+    }
+
+    private func saveOrder() { UserDefaults.standard.set(customOrder, forKey: orderKey) }
+
+    // a new name or another place: the order made by hand follows
+    private func orderFollows(_ old: String, _ new: String) {
+        if let d = itemDates[old] { itemDates[new] = d }
+        guard !customOrder.isEmpty else { return }
+        var o = customOrder
+        let from = Workspace.parent(old), to = Workspace.parent(new)
+        if let i = o[from]?.firstIndex(of: Workspace.displayName(old)) {
+            if from == to { o[from]?[i] = Workspace.displayName(new) } else { o[from]?.remove(at: i) }
+        }
+        for (k, v) in o where k == old || k.hasPrefix(old + "/") {
+            o[k] = nil
+            o[new + String(k.dropFirst(old.count))] = v
+        }
+        if o != customOrder { customOrder = o; saveOrder() }
+    }
+
+    // the dates, read away from the interface
+    func loadDates() {
+        guard SettingsStore.shared.explorerSort.usesDates else { return }
+        let base = root
+        let files = names + documents
+        let dirs = folders
+        reader.async { [weak self] in
+            func date(_ p: String) -> Date? {
+                (try? base.appendingPathComponent(p).resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+            }
+            var out: [String: Date] = [:]
+            for f in files {
+                guard let d = date(f) else { continue }
+                out[f] = d
+                var p = Workspace.parent(f)
+                while !p.isEmpty {
+                    if let o = out[p], o >= d { break }
+                    out[p] = d
+                    p = Workspace.parent(p)
+                }
+            }
+            for d in dirs where out[d] == nil { out[d] = date(d) }
+            DispatchQueue.main.async {
+                guard let self = self, self.root == base, out != self.itemDates else { return }
+                self.objectWillChange.send()
+                self.itemDates = out
+            }
+        }
+    }
+
+    // written now: it goes with the newest, and so do the folders it is in
+    private func touched(_ paths: [String]) {
+        guard SettingsStore.shared.explorerSort.usesDates, !paths.isEmpty else { return }
+        // typing saves again and again: the interface is drawn again only when something changes place
+        let before = tree.map(\.path)
+        let now = Date()
+        for path in paths {
+            var p = path
+            while !p.isEmpty { itemDates[p] = now; p = Workspace.parent(p) }
+        }
+        if tree.map(\.path) != before { objectWillChange.send() }
+    }
+
+    // every folder, as in the tree with all of them open (the choice of a folder)
+    var foldersInOrder: [String] {
+        folders.sorted { a, b in
+            let x = a.components(separatedBy: "/"), y = b.components(separatedBy: "/")
+            for i in 0..<min(x.count, y.count) where x[i] != y[i] { return x[i].localizedStandardCompare(y[i]) == .orderedAscending }
+            return x.count < y.count
+        }
+    }
+
     func toggleExpanded(_ folder: String) {
         if expanded.contains(folder) { expanded.remove(folder) } else { expanded.insert(folder) }
     }
@@ -668,6 +808,7 @@ final class Workspace: ObservableObject {
             NotificationCenter.default.post(name: .workspaceSaved, object: nil, userInfo: ["files": pairs.map(\.0)])
         }
         dirty.removeAll()
+        touched(pairs.map(\.0))
         let work: () -> Void = { for (u, t) in jobs { Workspace.coordWrite(t, to: u) } }
         if sync { io.sync(execute: work) } else { io.async(execute: work) }
     }
@@ -843,6 +984,7 @@ final class Workspace: ObservableObject {
                 let sortedDirs = Workspace.sorted(dirs)
                 if sortedDirs != self.folders { self.folders = sortedDirs }
                 self.setDocuments(docs)
+                self.loadDates()
                 self.openNames.removeAll { !found.contains($0) && !docs.contains($0) }
                 if let a = self.activeName, !found.contains(a) && !docs.contains(a) { self.activeName = self.openNames.last }
                 for (n, c) in texts where !self.dirty.contains(n) && c != self.contents[n] {
@@ -1049,20 +1191,26 @@ final class Workspace: ObservableObject {
     }
     
     // The name is kept as it is written, also without an extension (like VS Code; asked by Tommaso on 24 Dec)
-    func newFile(named raw: String, in folder: String = "") {
-        let name = Workspace.clean(raw)
-        guard !name.isEmpty, name != "." else { notice = "Please enter a file name."; return }
-        guard Workspace.isText(name) else {
-            notice = "\(name) isn't a text file: only text files can be created here (code, .txt, .csv, .json, .md…)."; return
-        }
-        let path = Workspace.join(folder, name)
-        guard !exists(path) else { notice = "\(name) already exists."; return }
-        Workspace.coordWrite("", to: url(path))
-        remoteOps?(.write(path, ""))
-        contents[path] = ""
+    func newFile(named raw: String, in folder: String = "", text: String = "") {
+        if let p = newFileProblem(raw, in: folder) { notice = p; return }
+        let path = Workspace.join(folder, Workspace.clean(raw))
+        Workspace.coordWrite(text, to: url(path))
+        remoteOps?(.write(path, text))
+        contents[path] = text
         names.append(path)
         names = Workspace.sorted(Set(names))
+        touched([path])
         open(path)
+    }
+
+    // why a file with this name can't be created (nil: it can)
+    func newFileProblem(_ raw: String, in folder: String) -> String? {
+        let name = Workspace.clean(raw)
+        if name.isEmpty || name == "." { return "Please enter a file name." }
+        if !Workspace.isText(name) {
+            return "\(name) isn't a text file: only text files can be created here (code, .txt, .csv, .json, .md…)."
+        }
+        return exists(Workspace.join(folder, name)) ? "\(name) already exists." : nil
     }
     
     // A file written by Claude (Chat, Agent mode): the open editor shows it at once
@@ -1074,27 +1222,6 @@ final class Workspace: ObservableObject {
         } else {
             applyPythonWrites([path: text])
         }
-    }
-
-    // File › New Jupyter Notebook: Untitled-1.ipynb, Untitled-2.ipynb…
-    func newNotebook(in folder: String = "") {
-        newUntitled("ipynb", text: NotebookFile.empty, in: folder)
-    }
-
-    // The "+" of the tabs: Untitled-1.py, Untitled-2.md… with a first text (empty by default)
-    func newUntitled(_ ext: String, text: String = "", in folder: String = "") {
-        var k = 1
-        var path = Workspace.join(folder, "Untitled-1." + ext)
-        while exists(path) {
-            k += 1
-            path = Workspace.join(folder, "Untitled-\(k)." + ext)
-        }
-        Workspace.coordWrite(text, to: url(path))
-        remoteOps?(.write(path, text))
-        contents[path] = text
-        names.append(path)
-        names = Workspace.sorted(Set(names))
-        open(path)
     }
 
     func newFolder(named raw: String, in folder: String = "") {
@@ -1111,6 +1238,7 @@ final class Workspace: ObservableObject {
         folders = Workspace.sorted(Set(folders + [path]))
         if !folder.isEmpty { expanded.insert(folder) }
         expanded.insert(path)
+        touched([path])
     }
     
     // MARK: Deleting
@@ -1337,6 +1465,7 @@ final class Workspace: ObservableObject {
         flush(sync: true)
         guard moveItem(old, new) else { notice = "Couldn't rename the file."; return }
         remoteOps?(.rename(old, new))
+        orderFollows(old, new)
         remapFile(old, new)
         if other && Workspace.isText(n) { refresh() }    // it became a text file: from one list to the other
     }
@@ -1353,6 +1482,7 @@ final class Workspace: ObservableObject {
         flush(sync: true)
         guard moveItem(old, new) else { notice = "Couldn't move the file."; return }
         remoteOps?(.rename(old, new))
+        orderFollows(old, new)
         remapFile(old, new)
         reveal(new)
     }
@@ -1373,6 +1503,7 @@ final class Workspace: ObservableObject {
         flush(sync: true)
         guard moveItem(old, new) else { return false }
         remoteOps?(.rename(old, new))
+        orderFollows(old, new)
         let prefix = old + "/"
         for f in names where f.hasPrefix(prefix) {
             remapFile(f, new + "/" + String(f.dropFirst(prefix.count)))
@@ -1388,6 +1519,7 @@ final class Workspace: ObservableObject {
         setDocuments(Set(documents.map(mapped)))
         folders = Workspace.sorted(Set(folders.map(mapped)))
         expanded = Set(expanded.map(mapped))
+        loadDates()
         return true
     }
 }

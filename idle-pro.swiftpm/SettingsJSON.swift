@@ -30,6 +30,7 @@ enum SettingsJSON {
             ("idle.inlineProblems.enabled", b(s.inlineProblems)),
             ("editor.inlineSuggest.enabled", b(s.inlineSuggest)),
             ("idle.inlineSuggest.model", q(s.inlineModel.isEmpty ? "auto" : s.inlineModel)),
+            ("idle.explorer.sortOrder", q(s.explorerSort.rawValue)),
             ("idle.undoDelete.enabled", b(s.undoDelete)),
             ("idle.undoDelete.seconds", String(s.undoSeconds)),
             ("idle.clipboard.enabled", b(s.clipboardHistory)),
@@ -119,6 +120,10 @@ enum SettingsJSON {
             if let n = v as? Int, (5...500).contains(n) { s.clipboardItems = n; Clips.shared.limitChanged() }
             else { problems.append("idle.clipboard.items must be a number from 5 to 500") }
         }
+        if let v = obj["idle.explorer.sortOrder"] {
+            if let o = (v as? String).flatMap({ ExplorerSort(rawValue: $0) }) { s.explorerSort = o }
+            else { problems.append("idle.explorer.sortOrder must be " + ExplorerSort.allCases.map(\.rawValue).joined(separator: ", ")) }
+        }
         bool("idle.undoDelete.enabled") { s.undoDelete = $0 }
         if let v = obj["idle.undoDelete.seconds"] {
             if let n = v as? Int, (0...600).contains(n) { s.undoSeconds = n }
@@ -148,7 +153,7 @@ enum SettingsJSON {
                                   "workbench.layout.modern", "editor.fontSize", "editor.minimap.enabled",
                                   "editor.stickyScroll.enabled", "editor.bracketPairColorization.enabled",
                                   "editor.inlineSuggest.enabled", "idle.inlineSuggest.model", "idle.inlineSuggest.style", "idle.localModels.pictureDetail",
-                                  "idle.inlineProblems.enabled", "window.menuBarVisibility", "idle.undoDelete.enabled", "idle.undoDelete.seconds", "idle.clipboard.enabled", "idle.clipboard.items",
+                                  "idle.inlineProblems.enabled", "window.menuBarVisibility", "idle.explorer.sortOrder", "idle.undoDelete.enabled", "idle.undoDelete.seconds", "idle.clipboard.enabled", "idle.clipboard.items",
                                   "workbench.activityBar.visible", "workbench.statusBar.visible",
                                   "editor.guides.indentation", "editor.quickSuggestions", "terminal.hideWhileTyping",
                                   "python.version", "idle.ai.cursor", "idle.visualize.enabled", "idle.cheatSheet.enabled", "idle.pdfPanel.enabled",

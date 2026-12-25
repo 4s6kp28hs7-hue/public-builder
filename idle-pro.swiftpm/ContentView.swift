@@ -586,6 +586,7 @@ struct InlineEdit: Equatable {
     let kind: Kind
     let folder: String      // where the new item goes (or the parent of the renamed one)
     let path: String?       // the item being renamed
+    var atEnd = false       // written under the files (the menu of the empty part), not over them
 }
 
 struct ContentView: View {
@@ -1417,14 +1418,14 @@ struct ContentView: View {
     }
 
     // New file / folder / rename happen in a text field inside the tree, like in VS Code
-    func startInline(_ kind: InlineEdit.Kind, in folder: String, path: String? = nil) {
+    func startInline(_ kind: InlineEdit.Kind, in folder: String, path: String? = nil, atEnd: Bool = false) {
         sideView = .explorer
         explorerOpen = true
         withAnimation(.easeInOut(duration: 0.15)) { showSidebar = true }
         if !folder.isEmpty { ws.reveal(Workspace.join(folder, "x")) }
         if kind != .rename, !folder.isEmpty, !ws.expanded.contains(folder) { ws.toggleExpanded(folder) }
         inlineText = path.map { Workspace.displayName($0) } ?? ""
-        inlineEdit = InlineEdit(kind: kind, folder: folder, path: path)
+        inlineEdit = InlineEdit(kind: kind, folder: folder, path: path, atEnd: atEnd)
     }
 
     // View: Toggle Zen Mode — only the editor; again: everything back as it was
@@ -1464,8 +1465,10 @@ struct ContentView: View {
         inlineEdit = nil
         guard !name.isEmpty else { return }
         switch e.kind {
-        case .newFile: ws.newFile(named: name, in: e.folder)
-        case .newFolder: ws.newFolder(named: name, in: e.folder)
+        case .newFile, .newFolder:
+            if e.kind == .newFile { ws.newFile(named: name, in: e.folder) } else { ws.newFolder(named: name, in: e.folder) }
+            // the list goes where it is now
+            ws.revealRow = Workspace.RevealRow(path: Workspace.join(e.folder, name))
         case .saveAs:
             if let p = e.path { ws.saveAs(p, to: name) }
         case .rename:

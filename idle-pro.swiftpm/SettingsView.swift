@@ -5,7 +5,7 @@ enum AppInfo {
     static let version = "2.0.0 Pro"
     // The version of GitHub: the IPA gets it from the build workflow (Info.plist "IdleBuild"); a Swift
     // Playgrounds zip shows the build it will become and the commit it starts from
-    static let playgroundsBuild = "build-141 · 588b093 (non-store)"
+    static let playgroundsBuild = "build-142 · a9b3103 (non-store)"
     static var build: String { (Bundle.main.object(forInfoDictionaryKey: "IdleBuild") as? String) ?? playgroundsBuild }
     // what the connected AI reads (get_state, the instructions of the connector and of the chats)
     static var forAI: String { "Idle Pro \(version), \(build)" }
@@ -656,6 +656,7 @@ struct SettingsOverlay: View {
             toggle("inlineProblems", "Problems at the end of the line", "Errors and warnings are written next to the code and the line is colored red or yellow. When it's off, you find them in PROBLEMS and in the status bar.", $settings.inlineProblems, keywords: "errors warnings error lens"),
             toggle("bracketColors", "Bracket pair colors", "( ) [ ] { } get a color for each nesting level; a bracket without its pair turns red.", $settings.bracketColors, keywords: "parentheses")]),
          SettingGroup(title: "Files", items: [
+            explorerSortItem,
             toggle("undoDelete", "Undo after deleting", "When you delete a file or a folder, a notification with Undo appears in the bottom right corner. When it's off, File › Restore Last Deleted still brings it back.", $settings.undoDelete, keywords: "delete trash restore notification toast explorer"),
             undoTimeItem]),
          SettingGroup(title: "Clipboard", items: [
@@ -704,6 +705,19 @@ struct SettingsOverlay: View {
                 }
                 .disabled(!settings.clipboardHistory)
                 .opacity(settings.clipboardHistory ? 1 : 0.45)
+            )
+        }
+    }
+
+    private var explorerSortItem: SettingItem {
+        let now = settings.explorerSort
+        return SettingItem(id: "explorerSort", title: "Order of the files in Explorer", keywords: "explorer sort order name date custom arrange files folders") {
+            AnyView(
+                VSMenuControl(id: "settings.explorerSort", label: "Order of the files in Explorer", value: now.title) {
+                    ExplorerSort.allCases.map { s in VSMenuItem.item(s.title, checked: s == now) { settings.explorerSort = s } }
+                } content: {
+                    VSMenuValue(text: now.title)
+                }
             )
         }
     }

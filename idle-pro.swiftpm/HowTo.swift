@@ -58,6 +58,9 @@ enum Guide {
             GuideStep(title: "Everything about a file",
                       text: "Touch and hold a file, or right-click it: rename, move, share, copy the path, open to the side, add to the chat. Files copied in the Files app can be pasted here.",
                       scene: GuideScene(back: [.code], target: .file("main.py"), after: [.menu(150, 160, 7)])),
+            GuideStep(title: "Choose the order of the files",
+                      text: "The sort button over the files, or `…` › Sort By, orders them by name, by date, or with Custom Order. Then drag files and folders where you want them, or use Move Up and Move Down in their menu.",
+                      scene: GuideScene(back: [.code], target: .explorerMore, after: [.menu(206, 84, 6)])),
             GuideStep(title: "Go back to an older version",
                       text: "Timeline, at the bottom of Explorer, lists the saved versions of the open file: tap one to compare it. A deleted file comes back with Undo, in the notification that appears, or later with `File: Restore Last Deleted` in the Command Palette.",
                       scene: GuideScene(back: [.code], target: .timeline))
