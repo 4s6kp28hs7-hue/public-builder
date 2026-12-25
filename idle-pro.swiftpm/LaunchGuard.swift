@@ -44,12 +44,28 @@ enum LaunchGuard {
         // iOS can prepare the app before it is opened, and close it again: that isn't a launch
         if ProcessInfo.processInfo.environment["ActivePrewarm"] != "1" { arm() }
         watchLeaving()
+        noticeBackgroundStart()
         try? "".write(to: trailURL, atomically: false, encoding: .utf8)
         let before = Perf.processStart.map { Date().timeIntervalSince($0) } ?? 0
         mark(String(format: "starting (%.2f s after the tap on the icon)", before))
         installCrashCatcher()
         startHangWatch()
         if LaunchOptions.current.watchdogs { startLoopWatch() }
+    }
+
+    // Shortcuts can start the app without showing it (Ask Local AI, the list of files), and iOS closes it again: that isn't
+    // a launch either. The main thread answers here, so it isn't a frozen one; becoming active puts the mark back
+    private static func noticeBackgroundStart() {
+        for t in [0.3, 1.5] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + t) {
+                guard UIApplication.shared.applicationState == .background else { return }
+                lock.lock()
+                away = true
+                let clear = !done && !looping
+                lock.unlock()
+                if clear { try? FileManager.default.removeItem(at: pendingURL) }
+            }
+        }
     }
 
     // The mark "this launch isn't over"

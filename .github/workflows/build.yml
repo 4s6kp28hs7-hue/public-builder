@@ -110,6 +110,22 @@ jobs:
           otool -l "$BIN" | grep -A2 LC_RPATH | grep -q "@executable_path/Frameworks" \
             || install_name_tool -add_rpath "@executable_path/Frameworks" "$BIN"
 
+      # le azioni di Comandi Rapidi (ShortcutActions.swift): Xcode le scrive in Metadata.appintents dentro l'app
+      - name: Azioni di Comandi Rapidi
+        continue-on-error: true
+        working-directory: ${{ env.PROJ_DIR }}
+        run: |
+          APP=$(find build/Build/Products -name "*.app" -maxdepth 3 | head -1)
+          grep -i "appintentsmetadataprocessor\[.*\(warning\|error\)\|appintentsnltrainingprocessor\[" build.log | cut -c1-300 || true
+          ls -la "$APP/Metadata.appintents"
+          python3 - "$APP/Metadata.appintents/extract.actionsdata" <<'PY' | tee shortcuts.txt
+          import json, sys
+          d = json.load(open(sys.argv[1]))
+          print("Actions:", ", ".join(sorted(d.get("actions", {}))))
+          print("App Shortcuts:", len(d.get("autoShortcuts", [])))
+          PY
+          { echo '### Azioni di Comandi Rapidi'; echo '```'; cat shortcuts.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Errori di compilazione
         if: failure()
         working-directory: ${{ env.PROJ_DIR }}
