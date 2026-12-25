@@ -192,6 +192,8 @@ final class BridgeClient: ObservableObject {
     in get_ui_tree, ui_coverage shows what has no id (red) and what you can use (green): tell the user what's missing. A question only for the user, a picker,
     or a window marked "only the user can answer", is for the user: ask them and wait.
     Prefer the direct tools when one does the job; use computer use for the rest, or to show the user how.
+    In a narrow window the side bar and the chat open over the editor (floating.closeSideBar / floating.closeChat close them; the side
+    bar closes when a file opens), split terminals and editors go one above the other, or only the active one is shown (editor.groups).
     A question of Idle Pro or of a web page is a card: question.confirm, question.cancel, question.field. What is deleted goes to the
     Trash, and a notification has Undo (notification.undo:<name>; settings.undoDelete, settings.undoSeconds).
     unsupported_action means that control can't be used yet. Deleting, discarding and publishing ask the user in

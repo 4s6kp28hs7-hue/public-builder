@@ -148,7 +148,8 @@ struct TerminalOutputView: View {
                             .onTapGesture { NotificationCenter.default.post(name: .terminalFocusPrompt, object: focusKey) }
                     }
                 }
-                .padding(.leading, 20).padding(.trailing, 12).padding(.vertical, 4)
+                // on the right, the room of the Select Text button: the text went under it
+                .padding(.leading, 20).padding(.trailing, 40).padding(.vertical, 4)
             }
             .onChange(of: lines.count) { _, _ in scrollToEnd(proxy, lines) }
             .onChange(of: running) { _, _ in
@@ -296,8 +297,6 @@ struct ClaudeTerminalTag: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 1)
         .background(Color(hex: ClaudeActivity.color).opacity(0.16), in: Capsule())
-        // leaves room for the Select Text button in the top right corner of the terminal (it covered the name)
-        .padding(.trailing, 30)
         .allowsHitTesting(false)
     }
 }
@@ -646,7 +645,10 @@ struct ContentView: View {
     @State var specials: [SpecialTab] = []
     @State var activeSpecial: SpecialTab?
     @State var hiddenByTyping = false
-    @State var narrow = false
+    @State var narrow = false                // the side bar opens over the editor (WindowLayout.swift)
+    @State var sideWasOpen = false           // it was open when the room ended: it comes back
+    @State var winWidth: CGFloat = 1000
+    @State var simSize: CGSize?              // a smaller window, for the tests
     @State var showSettings = false              // Settings: a window over everything
     @State var showInterpreter = false           // the "Select Interpreter" quick pick
     @State var showAccount = false               // Accounts: profiles, photo, sync, statistics
@@ -752,6 +754,7 @@ struct ContentView: View {
             }
         }
         .environmentObject(menus)
+        .modifier(SimulatedWindow(size: simSize) { simSize = nil })
     }
 
     private var webHost: some View {
@@ -851,14 +854,14 @@ struct ContentView: View {
     private func workbench(_ size: CGSize) -> some View {
         LaunchGuard.mark("drawing: window")
         let w = size.width
-        let isNarrow = w < 700
+        let p = plan(w)
         return VStack(spacing: 0) {
             AnyView(titleBar(w))
             Group {
                 if settings.modernLayout {
-                    modernBody(size, isNarrow)
+                    modernBody(size, p)
                 } else {
-                    classicBody(size, isNarrow)
+                    classicBody(size, p)
                 }
             }
             .frame(maxHeight: .infinity)
@@ -874,32 +877,30 @@ struct ContentView: View {
         // .top: if something doesn't fit (keyboard on screen), the title bar and the tabs stay in sight
         .frame(width: size.width, height: size.height, alignment: .top)
         .onAppear {
-            narrow = isNarrow
-            if isNarrow { showSidebar = false }
+            winWidth = w
+            if p.sideFloats { sideFloatsChanged(true) }
         }
-        .onChange(of: isNarrow) { _, n in
-            narrow = n
-            withAnimation(.easeInOut(duration: 0.2)) { showSidebar = !n }
-        }
+        .onChange(of: w) { _, n in winWidth = n }
+        .onChange(of: p.sideFloats) { _, n in sideFloatsChanged(n) }
     }
     
     // The classic layout: the parts touch each other, separated by 1 px lines
-    private func classicBody(_ size: CGSize, _ isNarrow: Bool) -> some View {
+    private func classicBody(_ size: CGSize, _ p: WindowPlan) -> some View {
         let w = size.width
         return HStack(spacing: 0) {
             if settings.showActivityBar { activityBar }
-            if showSidebar && !isNarrow {
+            if showSidebar && !p.sideFloats {
                 sideBar
-                    .frame(width: clampedSidebar(w))
+                    .frame(width: p.side)
                     .overlay(alignment: .trailing) { sidebarSash(w).offset(x: 5) }
                     .zIndex(2)
             }
             centerColumn(size)
-                .overlay(alignment: .leading) { narrowSideBar(w, isNarrow) }
+                .overlay { floatingBars(p) }
                 .zIndex(1)
-            if secondaryOpen && !isNarrow {
+            if secondaryOpen && !p.chatFloats {
                 AnyView(secondarySideBar)
-                    .frame(width: clampedPDF(w))
+                    .frame(width: p.chat)
                     .overlay(alignment: .leading) { pdfSash(w).offset(x: -5) }
                     .zIndex(2)
             }
@@ -910,15 +911,15 @@ struct ContentView: View {
     
     // The modern UI of VS Code: activity bar + side bar, editor, panel and PDF are rounded cards
     // on the window background, 4 pt apart
-    private func modernBody(_ size: CGSize, _ isNarrow: Bool) -> some View {
+    private func modernBody(_ size: CGSize, _ p: WindowPlan) -> some View {
         let w = size.width
         let g = VS.cardGap
-        let sideOpen = showSidebar && !isNarrow
+        let sideOpen = showSidebar && !p.sideFloats
         return HStack(spacing: g) {
             HStack(spacing: 0) {
                 if settings.showActivityBar { activityBar }
                 if sideOpen {
-                    sideBar.frame(width: clampedSidebar(w))
+                    sideBar.frame(width: p.side)
                 }
             }
             .vsCard(VS.sideBar)
@@ -927,11 +928,11 @@ struct ContentView: View {
             }
             .zIndex(2)
             centerColumn(size)
-                .overlay(alignment: .leading) { narrowSideBar(w, isNarrow) }
+                .overlay { floatingBars(p) }
                 .zIndex(1)
-            if secondaryOpen && !isNarrow {
+            if secondaryOpen && !p.chatFloats {
                 AnyView(secondarySideBar)
-                    .frame(width: clampedPDF(w))
+                    .frame(width: p.chat)
                     .vsCard(VS.sideBar)
                     .overlay(alignment: .leading) { pdfSash(w).offset(x: -5 - g / 2) }
                     .zIndex(2)
@@ -942,46 +943,18 @@ struct ContentView: View {
         .background(VS.titleBar)
     }
     
-    // Narrow windows: the side bar opens over the editor
-    @ViewBuilder private func narrowSideBar(_ w: CGFloat, _ isNarrow: Bool) -> some View {
-        if showSidebar && isNarrow {
-            sideBar
-                .frame(width: min(300, w - 90))
-                .modifier(NarrowCard(modern: settings.modernLayout))
-                .shadow(color: Color.black.opacity(0.5), radius: 12)
-                .transition(.move(edge: .leading))
-        }
-    }
-
-    // the editor keeps at least this width: the side bars give up room first (like VS Code)
-    static let minEditorWidth: CGFloat = 300
-    
-    func clampedSidebar(_ w: CGFloat) -> CGFloat {
-        let wanted = min(max(CGFloat(sidebarWidth), 170), max(170, w * 0.5))
-        let other: CGFloat = secondaryOpen && !narrow ? 220 : 0
-        let room = w - VS.activityBarWidth - other - ContentView.minEditorWidth
-        return max(170, min(wanted, room))
-    }
-
-    func clampedPDF(_ w: CGFloat) -> CGFloat {
-        let wanted = min(max(CGFloat(pdfWidth), 220), max(220, w * 0.45))
-        let side: CGFloat = showSidebar && !narrow ? clampedSidebar(w) : 0
-        let room = w - VS.activityBarWidth - side - ContentView.minEditorWidth
-        return max(220, min(wanted, room))
-    }
-
     private func sidebarSash(_ w: CGFloat) -> some View {
         Sash(axis: .vertical, onChange: { dx in
-            if sidebarBase == nil { sidebarBase = Double(clampedSidebar(w)) }
-            sidebarWidth = min(max((sidebarBase ?? 260) + Double(dx), 170), Double(w) * 0.5)
+            if sidebarBase == nil { sidebarBase = Double(plan(w).side) }
+            sidebarWidth = min(max((sidebarBase ?? 260) + Double(dx), 170), Double(plan(w).sideRoom))
         }, onEnd: { sidebarBase = nil }, onDoubleTap: { sidebarWidth = 260 },
            agentID: "sash.sideBar", agentLabel: "Width of the side bar")
     }
 
     private func pdfSash(_ w: CGFloat) -> some View {
         Sash(axis: .vertical, onChange: { dx in
-            if pdfBase == nil { pdfBase = Double(clampedPDF(w)) }
-            pdfWidth = min(max((pdfBase ?? 360) - Double(dx), 220), Double(w) * 0.45)
+            if pdfBase == nil { pdfBase = Double(plan(w).chat) }
+            pdfWidth = min(max((pdfBase ?? 360) - Double(dx), 240), Double(plan(w).chatRoom))
         }, onEnd: { pdfBase = nil }, onDoubleTap: { pdfWidth = 360 },
            agentID: "sash.secondarySideBar", agentLabel: "Width of the secondary side bar")
     }
@@ -1079,7 +1052,7 @@ struct ContentView: View {
     }
 
     func showView(_ v: SideView) {
-        if showSidebar && sideView == v && !narrow {
+        if showSidebar && sideView == v {
             withAnimation(.easeInOut(duration: 0.15)) { showSidebar = false }
         } else {
             sideView = v
@@ -1089,7 +1062,7 @@ struct ContentView: View {
 
     // a view of an extension: tapping its icon again hides the side bar (like the others)
     func showExtView(_ id: String) {
-        if showSidebar && sideView == .ext && extensions.activeSide == id && !narrow {
+        if showSidebar && sideView == .ext && extensions.activeSide == id {
             withAnimation(.easeInOut(duration: 0.15)) { showSidebar = false }
         } else {
             extensions.activeSide = id
@@ -1237,6 +1210,7 @@ struct ContentView: View {
     }
 
     func activate(_ name: String) {
+        closeFloatingSide()
         activeSpecial = nil
         if ws.activeName != name { ws.open(name) }
         if Workspace.isPython(name) { lint.schedule(ws.fileKey(name), ws.content(of: name), py, delay: 0.4) }
@@ -1773,9 +1747,9 @@ struct ContentView: View {
             ConfettiOverlay(tick: extensions.confetti)
             SparksOverlay()
             ExtOverlayLayer(host: extensions,
-                            leadingInset: VS.activityBarWidth + (showSidebar && !narrow ? CGFloat(sidebarWidth) : 0))
+                            leadingInset: VS.activityBarWidth + (showSidebar && !narrow ? plan(winWidth).side : 0))
             PetOverlay(host: extensions,
-                       leadingInset: VS.activityBarWidth + (showSidebar && !narrow ? CGFloat(sidebarWidth) : 0))
+                       leadingInset: VS.activityBarWidth + (showSidebar && !narrow ? plan(winWidth).side : 0))
             if let input = extensions.inputBox {
                 ExtInputOverlay(input: input, onClose: { extensions.inputBox = nil })
                     .agentWindow("extInput", "Input box of an extension") { extensions.inputBox = nil }

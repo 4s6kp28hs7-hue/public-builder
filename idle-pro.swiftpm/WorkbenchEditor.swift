@@ -48,7 +48,7 @@ extension ContentView {
 
     private func splitGroups(_ size: CGSize) -> AnyView {
         let n = groups.count
-        if editorLayout == .grid && n == 4 {
+        if editorLayout == .grid && n == 4 && size.width >= 2 * ContentView.minGroup && size.height >= 2 * 130 {
             let cw = max(120, min(size.width - 121, (size.width - 1) * gridSplit.width))
             let rh = max(90, min(size.height - 91, (size.height - 1) * gridSplit.height))
             return AnyView(VStack(spacing: 0) {
@@ -66,26 +66,66 @@ extension ContentView {
                 }
             })
         }
-        let rows = editorLayout == .twoRows
-        let length = rows ? size.height : size.width
-        let ids = groups.map(\.id)
+        // side by side (or one above the other, if chosen); too narrow: the other way; no room at all: only the group in use
+        let way = SplitWay.choose(n, width: size.width, height: size.height, minWidth: ContentView.minGroup, minHeight: 130,
+                                  preferRows: editorLayout == .twoRows)
+        let rows = way == .rows
+        let all = Array(groups.enumerated())
+        let shown = way == .activeOnly ? all.filter { $0.offset == focusedGroup } : all
+        let bar: CGFloat = way == .activeOnly ? 26 : 0
+        let ids = shown.map(\.element.id)
         let total = max(0.001, ids.reduce(CGFloat(0)) { $0 + groupWeight($1) })
-        let usable = max(1, length - CGFloat(n - 1))
-        let minSize: CGFloat = rows ? 90 : 120
-        let panes = ForEach(Array(groups.enumerated()), id: \.element.id) { pair in
-            groupCell(pair.offset, ids: ids, rows: rows, total: total, usable: usable, minSize: minSize)
-        }
-        return rows ? AnyView(VStack(spacing: 0) { panes }) : AnyView(HStack(spacing: 0) { panes })
+        let usable = max(1, (rows ? size.height : size.width) - CGFloat(max(0, shown.count - 1)))
+        let sizes = SplitWay.shares(usable, ids.map { groupWeight($0) }, min: rows ? 90 : 120)
+        // the same views in every arrangement: the cursor and Undo stay when the iPad turns
+        let place = rows ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+        return AnyView(VStack(spacing: 0) {
+            place {
+                ForEach(Array(shown.enumerated()), id: \.element.element.id) { k, g in
+                    if k > 0 {
+                        AnyView(groupLine(ids[k - 1], ids[k], rows: rows, total: total, usable: usable, index: k))
+                    }
+                    groupPane(g.offset)
+                        .frame(width: rows ? nil : sizes[k], height: rows ? sizes[k] : nil)
+                        .clipped()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if way == .activeOnly { hiddenGroupsBar.frame(height: bar) }
+        })
     }
 
-    // a group with the line before it (from the second one): its size comes from its weight
-    private func groupCell(_ i: Int, ids: [UUID], rows: Bool, total: CGFloat, usable: CGFloat, minSize: CGFloat) -> AnyView {
-        let side = max(minSize, usable * groupWeight(ids[i]) / total)
-        let pane = groupPane(i).frame(width: rows ? nil : side, height: rows ? side : nil)
-        guard i > 0 else { return AnyView(pane) }
-        let line = groupLine(ids[i - 1], ids[i], rows: rows, total: total, usable: usable, index: i)
-        if rows { return AnyView(VStack(spacing: 0) { line; pane }) }
-        return AnyView(HStack(spacing: 0) { line; pane })
+    static let minGroup: CGFloat = 260           // an editor group: about 25 characters
+
+    private func groupTitle(_ i: Int) -> String {
+        let number = String(i + 1) + ". "
+        if let s = activeSpecial(of: i) { return number + s.title }
+        if let n = activeName(of: i) { return number + Workspace.displayName(n) }
+        return number + "Empty"
+    }
+
+    // only one group fits: which one, and the menu to see the others
+    private var hiddenGroupsBar: some View {
+        HStack(spacing: 6) {
+            MenuButton(id: "editor.groups", agentLabel: "Editor groups (only one fits in the window)", items: {
+                groups.indices.map { i in
+                    VSMenuItem.item(groupTitle(i), checked: i == focusedGroup) { focusGroup(i) }
+                }
+            }) { open in
+                HStack(spacing: 4) {
+                    Codicon(.splitHorizontal, size: 14)
+                    Text("Editor \(focusedGroup + 1) of \(groups.count)").font(.system(size: 12)).foregroundStyle(VS.fg)
+                    Codicon(.chevronDown, size: 12)
+                }
+                .padding(.horizontal, 8).frame(height: 22)
+                .background(open ? Color(hex: 0x5A5D5E).opacity(0.31) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 6)
+        .frame(maxWidth: .infinity)
+        .background(VS.tabsBar)
+        .overlay(alignment: .top) { VS.border.frame(height: 1) }
     }
 
     private func groupWeight(_ id: UUID) -> CGFloat { groupWeights[id] ?? 1 }
@@ -840,7 +880,7 @@ extension ContentView {
             switch panelTab {
             case .terminal:
                 // the active terminal, New (+), Split, Kill, Clear (like VS Code)
-                TerminalPanelActions(terms: terms, py: py, primaryTitle: terminalTitle,
+                TerminalPanelActions(terms: terms, py: py, primaryTitle: terminalTitle, compact: plan(winWidth).center < 420,
                                      onNew: { newTerminal() }, onSplit: { splitTerminal() },
                                      onKill: { killActiveTerminal() }, onClear: { clearActiveTerminal() })
             case .output:

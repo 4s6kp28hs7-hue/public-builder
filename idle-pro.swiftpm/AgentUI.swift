@@ -44,6 +44,7 @@ extension EnvironmentValues {
 }
 
 enum AgentLayer {
+    static let floating = 1        // the side bar and the chat over the editor: the rest of the window still works
     static let settings = 2
     static let palette = 3
     static let window = 4          // the windows over the workbench (Accounts, Python versions, Git, About…)
@@ -251,7 +252,7 @@ final class AgentUI {
             layer = v.layer_
         }
         // under Settings or a window the text can't be touched
-        return layer >= top ? best : nil
+        return layer >= top || top <= AgentLayer.floating ? best : nil
     }
 
     // MARK: The window
@@ -290,9 +291,18 @@ final class AgentUI {
             }
         }
         // only the top layer: under Settings, the palette, a window or an open menu the user can't tap either
-        list = list.filter { ($0.0 as? AgentAnchorView)?.layer_ == top }
+        list = list.filter { v in
+            let l = (v.0 as? AgentAnchorView)?.layer_ ?? 0
+            return top <= AgentLayer.floating ? l <= AgentLayer.floating : l == top
+        }
+        // what is under the side bar or the chat opened over the editor
+        for s in list where s.2.role == "scrim" {
+            list = list.filter { t in
+                ((t.0 as? AgentAnchorView)?.layer_ ?? 0) == AgentLayer.floating || !s.1.contains(CGPoint(x: t.1.midX, y: t.1.midY))
+            }
+        }
         // under a figure of plt.show(): the user can't reach them either
-        for c in covers where c.layer == top {
+        for c in covers where c.layer == top || top <= AgentLayer.floating {
             list = list.filter { t in
                 t.2.id.hasPrefix(c.id + ".") || !c.frame.contains(CGPoint(x: t.1.midX, y: t.1.midY))
                     || t.1.width * t.1.height > c.frame.width * c.frame.height

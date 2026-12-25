@@ -601,6 +601,9 @@ struct PaletteHost: ViewModifier {
         for c in AICursor.allCases {
             out.append(PaletteItem(id: "ai.cursor." + c.rawValue, title: "AI: Pointer · " + c.title, shortcut: nil) { SettingsStore.shared.aiCursor = c })
         }
+        for (name, size) in [("iPad in Portrait", "820"), ("Two Thirds", "782"), ("Half", "585"), ("One Third", "375"), ("Half, Low", "585x480"), ("Off", "off")] {
+            out.append(PaletteItem(id: "simulate." + size, title: "Developer: Simulate a Window · " + name, shortcut: nil) { v.ws.notice = v.simulateWindow(size) })
+        }
         out.append(PaletteItem(id: "howto", title: "Help: How to Use", shortcut: nil) { v.howTo.shown = true })
         if SettingsStore.shared.cheatEnabled {
             for e in CheatLibrary.entries {

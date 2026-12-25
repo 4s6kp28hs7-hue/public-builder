@@ -234,7 +234,7 @@ extension ContentView {
     func openOther(_ path: String) {
         activeSpecial = nil
         ws.open(path)
-        if narrow { withAnimation(.easeInOut(duration: 0.2)) { showSidebar = false } }
+        closeFloatingSide()
     }
     
     func shareOther(_ path: String) {
@@ -291,13 +291,11 @@ extension ContentView {
         .listRow(selected: selected)
         .onTapGesture {
             activate(path)
-            if narrow { withAnimation(.easeInOut(duration: 0.2)) { showSidebar = false } }
         }
         .agentControl("explorer.file:" + path, label, role: "file",
                       value: errorFile(path) ? String("has an error") : gitKind.map { "Git: " + $0.rawValue },
                       selected: selected, drag: "file:" + path) {
             activate(path)
-            if narrow { withAnimation(.easeInOut(duration: 0.2)) { showSidebar = false } }
         }
         .vsContextMenu(agent: "explorer.file:" + path) { fileMenu(path) }
     }

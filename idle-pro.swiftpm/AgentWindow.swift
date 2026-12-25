@@ -95,6 +95,8 @@ extension ContentView {
                 return AgentTools.fail("value must be chat, local_ai, preview or close (PDFs open in a tab: the pdf tool).")
             }
             return AgentTools.ok("Right side bar: \(value).")
+        case "simulate":
+            return AgentTools.ok(simulateWindow(value))
         case "new_window":
             newWindow()
             return AgentTools.ok("Asked iPadOS for a new window (it works in the installed app, not in Swift Playgrounds).")

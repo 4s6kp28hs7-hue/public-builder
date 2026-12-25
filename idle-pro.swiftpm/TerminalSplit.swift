@@ -213,41 +213,59 @@ struct TerminalArea: View {
     var body: some View {
         GeometryReader { geo in
             let showList = terms.sessions.count > 1
-            let listW = showList ? min(max(110, terms.listWidth), max(110, geo.size.width * 0.45)) : 0
+            let n = CGFloat(max(1, terms.activeGroup.count))
+            // the list gives up room first: when the terminals would get too narrow it shows only icons and numbers
+            let most = min(geo.size.width * 0.45, geo.size.width - n * TerminalArea.minPane)
+            let compact = most < 110
+            let listW: CGFloat = showList ? (compact ? 40 : min(max(110, terms.listWidth), most)) : 0
             HStack(spacing: 0) {
-                panes(width: geo.size.width - listW - (showList ? 1 : 0))
+                panes(CGSize(width: geo.size.width - listW - (showList ? 1 : 0), height: geo.size.height))
                 if showList {
                     Rectangle().fill(VS.border).frame(width: 1)
                         .overlay {
-                            Sash(axis: .vertical, onChange: { d in
-                                if listStart == nil { listStart = terms.listWidth }
-                                terms.listWidth = min(max(110, (listStart ?? 150) - d), max(110, geo.size.width * 0.45))
-                            }, onEnd: { listStart = nil },
-                            onDoubleTap: { terms.listWidth = 150 },
-                            agentID: "sash.terminalList", agentLabel: "Width of the list of terminals")
+                            if !compact {
+                                Sash(axis: .vertical, onChange: { d in
+                                    if listStart == nil { listStart = listW }
+                                    terms.listWidth = min(max(110, (listStart ?? 150) - d), most)
+                                }, onEnd: { listStart = nil },
+                                onDoubleTap: { terms.listWidth = 150 },
+                                agentID: "sash.terminalList", agentLabel: "Width of the list of terminals")
+                            }
                         }
                         .zIndex(1)
-                    TerminalTabsList(terms: terms, primaryTitle: primaryTitle)
+                    TerminalTabsList(terms: terms, primaryTitle: primaryTitle, compact: compact)
                         .frame(width: listW)
                 }
             }
         }
     }
 
-    private func panes(width: CGFloat) -> some View {
+    static let minPane: CGFloat = 220            // about 25 characters
+
+    // side by side, one above the other when they are too narrow, only the active one when they are too low as well
+    private func panes(_ size: CGSize) -> some View {
         let group = terms.activeGroup
-        let total = max(0.001, group.reduce(CGFloat(0)) { $0 + terms.weight($1.id) })
-        let usable = max(1, width - CGFloat(max(0, group.count - 1)))
-        return HStack(spacing: 0) {
-            ForEach(Array(group.enumerated()), id: \.element.id) { i, s in
+        let way = SplitWay.choose(group.count, width: size.width, height: size.height, minWidth: TerminalArea.minPane - 1, minHeight: 72)
+        let shown = way == .activeOnly ? group.filter { $0.id == terms.activeID } : group
+        let rows = way == .rows
+        let usable = max(1, (rows ? size.height : size.width) - CGFloat(max(0, shown.count - 1)))
+        let weights = shown.map { terms.weight($0.id) }
+        let total = max(0.001, weights.reduce(0, +))
+        let sizes = SplitWay.shares(usable, weights, min: rows ? 48 : 120)
+        // the same views in every arrangement: turning the iPad doesn't start them again
+        let place = rows ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+        return place {
+            ForEach(Array(shown.enumerated()), id: \.element.id) { i, s in
                 if i > 0 {
-                    divider(group[i - 1].id, s.id, total: total, usable: usable, index: i)
+                    divider(shown[i - 1].id, s.id, rows: rows, total: total, usable: usable, index: i)
                 }
                 paneView(s, split: group.count > 1)
-                    .frame(width: max(60, usable * terms.weight(s.id) / total))
+                    .frame(width: rows ? nil : sizes[i], height: rows ? sizes[i] : nil)
+                    .clipped()
             }
         }
-        .frame(width: max(1, width))
+        .frame(width: max(1, size.width), height: max(1, size.height))
+        .clipped()
     }
 
     private func paneView(_ s: TerminalSession, split: Bool) -> some View {
@@ -256,7 +274,7 @@ struct TerminalArea: View {
             .frame(maxHeight: .infinity)
             .overlay {
                 if split && active {
-                    Rectangle().stroke(VS.accent.opacity(0.7), lineWidth: 1)
+                    Rectangle().strokeBorder(VS.accent.opacity(0.7), lineWidth: 1)
                         .allowsHitTesting(false)
                 }
             }
@@ -265,10 +283,10 @@ struct TerminalArea: View {
     }
 
     // the line between two terminals of a group: drag to share the width
-    private func divider(_ left: UUID, _ right: UUID, total: CGFloat, usable: CGFloat, index: Int) -> some View {
-        Rectangle().fill(VS.border).frame(width: 1)
+    private func divider(_ left: UUID, _ right: UUID, rows: Bool, total: CGFloat, usable: CGFloat, index: Int) -> some View {
+        Rectangle().fill(VS.border).frame(width: rows ? nil : 1, height: rows ? 1 : nil)
             .overlay {
-                Sash(axis: .vertical, onChange: { d in
+                Sash(axis: rows ? .horizontal : .vertical, onChange: { d in
                     if sashStart == nil { sashStart = (terms.weight(left), terms.weight(right)) }
                     guard let st = sashStart else { return }
                     let l = st.0, r = st.1
@@ -293,6 +311,7 @@ struct TerminalArea: View {
 struct TerminalTabsList: View {
     @ObservedObject var terms: TerminalManager
     let primaryTitle: String
+    var compact = false                  // little room: only the icon and the number
 
     var body: some View {
         ScrollView {
@@ -300,7 +319,7 @@ struct TerminalTabsList: View {
                 ForEach(rows) { row in
                     let s = row.session
                     TerminalTabRow(session: s, primaryTitle: primaryTitle, tree: row.tree,
-                                   active: s.id == terms.activeID,
+                                   active: s.id == terms.activeID, compact: compact,
                                    onSelect: { terms.focus(s.id) },
                                    onSplit: { terms.focus(s.id); terms.split() },
                                    onKill: { terms.kill(s.id) })
@@ -336,6 +355,7 @@ struct TerminalTabRow: View {
     let primaryTitle: String
     let tree: String?
     let active: Bool
+    var compact = false
     let onSelect: () -> Void
     let onSplit: () -> Void
     let onKill: () -> Void
@@ -345,15 +365,17 @@ struct TerminalTabRow: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            Text(tree ?? " ")
-                .font(MonoFont.font(12)).foregroundStyle(VS.descFg)
-                .frame(width: 10)
+            if !compact {
+                Text(tree ?? " ")
+                    .font(MonoFont.font(12)).foregroundStyle(VS.descFg)
+                    .frame(width: 10)
+            }
             Codicon(.terminal, size: 13, color: active ? VS.fg : VS.descFg)
-            Text(title)
+            Text(compact ? "\(session.number)" : title)
                 .font(.system(size: 12)).foregroundStyle(active ? VS.fg : VS.descFg)
                 .lineLimit(1)
             Spacer(minLength: 2)
-            if hover || active {
+            if (hover || active) && !compact {
                 ActionButton(icon: .splitHorizontal, help: "Split Terminal", size: 20, iconSize: 13,
                              agentID: "terminal.tab:\(session.number)/split", action: onSplit)
                 ActionButton(icon: .trash, help: "Kill Terminal", size: 20, iconSize: 13,
@@ -425,6 +447,7 @@ struct TerminalPanelActions: View {
     @ObservedObject var py: PythonRunner
     @ObservedObject var remote = RemoteSession.shared
     let primaryTitle: String
+    var compact = false                  // little room: without the name and Clear (⌘K)
     let onNew: () -> Void
     let onSplit: () -> Void
     let onKill: () -> Void
@@ -432,7 +455,11 @@ struct TerminalPanelActions: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            if let s = terms.active, !s.primary {
+            if compact {
+                if py.running && terms.active?.primary != false {
+                    ActionButton(icon: .debugStop, help: "Kill Terminal Process (⌘.)", color: VS.debugRed, agentID: "panel.kill") { py.stop() }
+                }
+            } else if let s = terms.active, !s.primary {
                 ExtraTerminalStatus(session: s)
             } else if remote.isConnected {
                 status(title: "ssh", ready: remote.status == nil, running: remote.running) { remote.stop() }
@@ -442,7 +469,9 @@ struct TerminalPanelActions: View {
             ActionButton(icon: .add, help: "New Terminal (⌃⇧`)", agentID: "panel.newTerminal", action: onNew)
             ActionButton(icon: .splitHorizontal, help: "Split Terminal (⇧⌘5)", agentID: "panel.splitTerminal", action: onSplit)
             ActionButton(icon: .trash, help: "Kill Terminal", agentID: "panel.killTerminal", action: onKill)
-            ActionButton(icon: .clearAll, help: "Clear Terminal (⌘K in the terminal)", agentID: "panel.clearTerminal", action: onClear)
+            if !compact {
+                ActionButton(icon: .clearAll, help: "Clear Terminal (⌘K in the terminal)", agentID: "panel.clearTerminal", action: onClear)
+            }
         }
     }
 
