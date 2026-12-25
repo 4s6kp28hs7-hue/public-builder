@@ -1,0 +1,231 @@
+= Ruby | 3.4 · runs in the app
+@ Basics
+|name = "Ada"
+|puts "Hello #{name}"
+`# comment`: until the end of the line. `=begin` … `=end`: on more lines.
+`puts x`, `print x`, `p x`: write with a new line, without, as in code (useful to look for errors).
+`gets.chomp`: reads a line without the new line. `gets.to_i`: as a number.
+`x = 5`, `a, b = 1, 2`, `a, b = b, a`: variables have no declared type; two at once; swap.
+`MAX = 10`: a constant starts with a capital letter. `$x` global, `@x` of the object, `@@x` of the class.
+`+ - * /`, `%`, `**`: `7 / 2` is `3`, `7 / 2.0` is `3.5`, `7.fdiv(2)` is `3.5`. `x += 1`: there is no `x++`.
+`== != < <= > >= <=>`, `&&`, `||`, `!`: comparisons and logic. `<=>` gives `-1`, `0` or `1`.
+Only `false` and `nil` are false: `0` and `""` are true.
+`x ||= 5`: gives a value only if it is `nil` or `false`. `x&.size`: `nil` if `x` is `nil`.
+Brackets of a call can be left out. A name with `?` answers true or false, one with `!` changes the object.
+`x.class`, `x.is_a?(Integer)`, `x.nil?`, `x.respond_to?(:size)`, `x.methods`: type and checks.
+# Convert
+`"12abc".to_i`: `12`. `Integer("12")`: raises `ArgumentError` if it isn't a number. `.to_f`, `.to_s`, `.to_a`, `.to_sym`.
+@ Conditions and loops
+|if a > b
+|  puts "bigger"
+|elsif a == b
+|  puts "equal"
+|else
+|  puts "smaller"
+|end
+!
+!!skip fragment
+`puts "ok" if x > 0`, `puts "no" unless x > 0`: on one line. `cond ? x : y`: inside an expression.
+|3.times { |i| puts i }            # 0 1 2
+|1.upto(3) { |i| puts i }          # 1 2 3
+|(1..3).each { |i| puts i }
+|1.step(10, 3) { |i| puts i }      # 1 4 7 10
+|["a", "b"].each_with_index { |x, i| puts "#{i} #{x}" }
+|
+|n = 3
+|n -= 1 while n > 0
+|until n == 3
+|  n += 1
+|end
+`break`: leaves the loop. `next`: next round. `loop do … end`: without end.
+|kind = case 7
+|       when 0 then "zero"
+|       when 1..9 then "small"
+|       when Integer then "number"
+|       else "other"
+|       end
+|
+|case { name: "Ada", age: 36 }      # by the shape
+|in { name: String => who, age: 18.. }
+|  puts "#{who} is an adult"
+|in [first, *rest]
+|  puts first
+|end
+!raise unless kind == "small" && who == "Ada"
+@ Methods and blocks
+|def area(w, h = 1)
+|  w * h                            # the last value is returned
+|end
+|
+|def greet(name, title: "Ms.", **others)
+|  "#{title} #{name}"
+|end
+|def sum(*values) = values.sum      # on one line
+|
+|area 3                             # 3
+|greet "Ada", title: "Dr."
+!raise unless greet("Ada", title: "Dr.") == "Dr. Ada" && sum(1, 2) == 3 && area(3) == 3
+`f(*list)`, `f(**hash)`: pass the items as arguments.
+|def twice
+|  yield 1                          # calls the block
+|  yield 2
+|end
+|twice { |x| puts x }
+|
+|def each_pair_of(list, &block) = list.each_slice(2, &block)
+|
+|double = ->(x) { x * 2 }           # lambda
+|double.call(4)                     # also double.(4)
+|[1, 2].map(&double)
+!raise unless double.(4) == 8
+`{ |x| … }` on one line, `do |x| … end` on more lines. `it`: the item, without giving it a name (from 3.4).
+`&:upcase`: short for `{ |x| x.upcase }`. `block_given?`: is there a block?
+@ Numbers
+`x.round(2)`, `x.floor`, `x.ceil`, `x.to_i`, `x.abs`: round, below, above, without decimals, absolute value.
+`n.even?`, `n.odd?`, `n.zero?`, `n.positive?`, `n.between?(1, 6)`, `n.clamp(1, 6)`: checks, keeps it inside.
+`n.divmod(3)`, `n.gcd(m)`, `n.digits`, `n.to_s(2)`: quotient and remainder, common divisor, digits from the last, in base 2.
+`Math.sqrt(x)`, `Math.sin(x)`, `Math::PI`: functions and constants. `rand(1..6)`, `rand`: random.
+`1_000_000`, `0xff`, `3.14e2`, `1/3r`: ways to write numbers; `1/3r` is an exact fraction. Integers have no limit.
+!raise unless 123.digits == [3, 2, 1] && 7.divmod(3) == [2, 1] && 5.to_s(2) == "101" && 10.clamp(1, 6) == 6
+@ Strings
+`"a\n#{x}"`: reads `\n` and values. `'a\n'`: as it is. `s + t`, `s * 3`, `s << t`: joins, repeats, adds to `s`.
+`s.length`, `s[0]`, `s[-1]`, `s[1..3]`, `s[1, 3]`: length, characters, from 1 to 3, 3 from the second.
+`s.upcase`, `s.downcase`, `s.capitalize`, `s.swapcase`, `s.reverse`: new strings; with `!` they change `s`.
+`s.strip`, `s.chomp`, `s.delete("a")`, `s.squeeze`: without spaces at the ends, new line, a letter, doubles.
+`s.include?(t)`, `s.start_with?(t)`, `s.end_with?(t)`, `s.empty?`, `s.index(t)`, `s.count("a")`.
+`s.sub(t, u)`, `s.gsub(t, u)`: replaces the first one, all of them. `s.tr("a-y", "b-z")`: letter by letter.
+`s.split(",")`, `s.chars`, `s.lines`, `s.bytes`: arrays. `list.join(", ")`: the opposite.
+`s.center(10)`, `s.ljust(10)`, `s.rjust(5, "0")`: fills. `s.ord`, `97.chr`: code of a character and back.
+`format("%05.2f %s %d", x, s, n)` or `"%d%%" % n`: with a format.
+|text = <<~END
+|  Hello,
+|    more lines.
+|END
+!raise unless text == "Hello,\n  more lines.\n" && "hello"[1, 3] == "ell" && "7".rjust(3, "0") == "007" && "%d%%" % 5 == "5%"
+`:name`: a symbol, a fixed name used for keys and methods. `:name.to_s`, `"name".to_sym`.
+# Patterns
+`s =~ /\d+/`, `s.match?(/\d+/)`: position or `nil`, true or false.
+`s.match(/(?<day>\d+)-(\w+)/)`: the match, read with `m[1]` or `m[:day]`. After `=~` also `$1`, `$2`.
+`s.scan(/\d+/)`, `s.gsub(/\s+/, " ")`, `s[/\d+/]`: all, replace, the first one.
+!raise unless "a1b22".scan(/\d+/) == ["1", "22"] && "x 12"[/\d+/] == "12" && "12-a".match(/(?<day>\d+)-/)[:day] == "12"
+@ Arrays
+`[1, 2, 3]`, `Array.new(3, 0)`, `Array.new(3) { [] }`, `%w[a b c]`, `(1..5).to_a`: ways to create them.
+`a[0]`, `a[-1]`, `a.first(2)`, `a.last`, `a[1..]`, `a.dig(0, 1)`: read; `nil` if it isn't there.
+`a << x`, `a.push(x)`, `a.pop`, `a.unshift(x)`, `a.shift`: at the end, at the start.
+`a.insert(i, x)`, `a.delete(x)`, `a.delete_at(i)`, `a.delete_if { … }`: insert, remove by value, position, test.
+`a + b`, `a - b`, `a & b`, `a | b`, `a * ","`: join, remove, in both, without duplicates, join as text.
+`a.size`, `a.empty?`, `a.include?(x)`, `a.index(x)`, `a.count(x)`: size, empty, is it there, where, how many.
+`a.sort`, `a.reverse`, `a.uniq`, `a.flatten`, `a.compact`, `a.shuffle`, `a.sample`, `a.rotate`: new arrays (`sample` is a random item).
+`first, *rest = a`: the first and all the others.
+# For arrays and hashes, with a block
+`map`, `select`, `reject`, `find`, `partition`: change all, keep, remove, the first, two groups.
+`reduce(0) { |sum, x| sum + x }`, `sum`, `min`, `max`, `minmax`, `tally`: one value; `tally` counts the equal ones.
+`sort_by { |x| [-x.age, x.name] }`, `min_by`, `max_by`, `group_by`, `each_with_object([])`: by a value.
+`any?`, `all?`, `none?`, `each_slice(2)`, `each_cons(2)`, `zip(b)`, `take_while`, `flat_map`: checks, groups, pairs.
+|%w[Ada Bo Cleo]
+|  .select { |n| n.size > 2 }
+|  .map(&:upcase)
+|  .sort_by { |n| -n.size }         # ["CLEO", "ADA"]
+!r = %w[Ada Bo Cleo].select { |n| n.size > 2 }.map(&:upcase).sort_by { |n| -n.size }
+!raise unless r == ["CLEO", "ADA"] && "banana".chars.tally["a"] == 3 && [1,2,3,4].partition(&:even?) == [[2,4],[1,3]] && [1,2] * "," == "1,2"
+@ Hashes
+|user = { name: "Ada", "age" => 36 }
+|user[:name]                        # "Ada"
+|user["age"] = 37                   # adds or changes
+|user.each { |key, value| puts "#{key}: #{value}" }
+!raise unless user == { name: "Ada", "age" => 37 }
+`Hash.new(0)`: missing keys give `0`. `Hash.new { |h, k| h[k] = [] }`: missing keys are created.
+`h.fetch(k)`, `h.fetch(k, 0)`, `h.dig(:a, :b)`: raises `KeyError`, default, inside other hashes.
+`h.key?(k)`, `h.value?(v)`, `h.delete(k)`, `h.size`, `h.keys`, `h.values`: checks, remove, how many, keys, values.
+`h.merge(g)`, `h.merge(g) { |k, a, b| a + b }`: joins two. `h.to_a`, `pairs.to_h`: convert.
+`h.map`, `h.select`, `h.sort_by { |k, v| -v }`, `h.transform_values { |v| v * 2 }`, `h.sum { |k, v| v }`, `h.invert`.
+`{ x:, y: }`: short for `{ x: x, y: y }`. The items keep the order of insertion.
+`Set.new([1, 2])`: `add`, `include?`, `|`, `&`, `-`, `subset?`.
+@ Classes
+|class Animal
+|  attr_reader :name                # name can be read
+|  attr_accessor :age               # read and changed
+|  LEGS = 4
+|  @@count = 0
+|
+|  def initialize(name, age: 0)
+|    @name = name
+|    @age = age
+|    @@count += 1
+|  end
+|
+|  def self.count = @@count         # of the class
+|  def speak = "..."
+|  def to_s = @name
+|  def ==(other) = name == other.name
+|
+|  private
+|
+|  def secret = 42
+|end
+|
+|class Dog < Animal
+|  def speak = super + "Woof"
+|end
+|
+|d = Dog.new("Rex", age: 3)
+|d.age += 1
+!raise unless d.speak == "...Woof" && d.age == 4 && Animal.count == 1 && d == Dog.new("Rex") && Dog::LEGS == 4 && "#{d}" == "Rex"
+`private`, `protected`, `public`: from there on. `super`: the method of the parent, with the same arguments.
+|module Loud
+|  def shout = speak.upcase
+|end
+|class Cat
+|  include Loud, Comparable         # adds their methods
+|  attr_reader :age
+|  def initialize(age) = @age = age
+|  def speak = "meow"
+|  def <=>(other) = age <=> other.age    # gives < > == …
+|end
+|Point = Struct.new(:x, :y)
+|Place = Data.define(:name, :city)  # can't be changed
+!raise unless Cat.new(1).shout == "MEOW" && Cat.new(1) < Cat.new(2) && Point.new(1, 2).y == 2 && Place.new(name: "a", city: "b").city == "b"
+`include Enumerable` with a method `each`: gives `map`, `select`, `sort` and the others.
+`define_method`, `send(:name, x)`, `instance_variable_get(:@x)`, `method_missing`: methods made while the program runs.
+@ Errors
+|begin
+|  Integer("x")
+|rescue ArgumentError, TypeError => e
+|  puts e.message
+|else
+|  puts "no error"
+|ensure
+|  puts "always"
+|end
+`raise "message"`, `raise ArgumentError, "message"`: raises an error. `retry`, in `rescue`: tries again.
+`class MyError < StandardError; end`: your own error. In a method `rescue` can be written without `begin`.
+`undefined method 'x' for nil`: the object is `nil`. `undefined local variable or method`: a typo.
+`ZeroDivisionError`, `TypeError` (`"a" + 1`), `KeyError`, `FrozenError`: division by zero, wrong type, missing key, an object that can't change.
+`syntax error, unexpected end-of-input`: an `end` is missing.
+@ Files, JSON, time
+`File.read(p)`, `File.write(p, s)`, `File.readlines(p, chomp: true)`: everything, write, array of lines.
+|File.open("a.txt", "w") do |f|     # closes by itself
+|  f.puts "first", "second"
+|end
+|File.foreach("a.txt") { |line| puts line.chomp }
+!raise unless File.readlines("a.txt", chomp: true) == ["first", "second"]
+`"r"` reads, `"w"` writes a new file, `"a"` adds at the end. `ARGV`: the arguments. `exit`: ends.
+`File.exist?(p)`, `File.delete(p)`, `File.join(a, b)`, `File.extname(p)`, `Dir.glob("*.rb")`, `Dir.mkdir(p)`, `__dir__`.
+`require "json"`: `JSON.parse(s, symbolize_names: true)`, `x.to_json`, `JSON.pretty_generate(x)`.
+`require "csv"`, `require "date"`, `require_relative "file"`: a library, a file of yours.
+`Time.now`, `t.strftime("%d/%m/%Y %H:%M")`, `t + 60`, `Date.new(2026, 12, 25) + 7`, `Date.parse(s)`, `sleep 0.1`.
+!require "date"; require "json"; raise unless (Date.new(2026, 12, 25) + 7).strftime("%d/%m/%Y") == "01/01/2027" && JSON.parse('{"a":1}', symbolize_names: true)[:a] == 1
+% The main operations on containers
+%: Operation ¦ String ¦ Array ¦ Hash ¦ Set
+%- Create ¦ "abc" ¦ [1, 2] ¦ { a: 1 } ¦ Set[1, 2]
+%- How many ¦ s.size ¦ a.size ¦ h.size ¦ t.size
+%- Read ¦ s[i] ¦ a[i] ¦ h[k]¶h.fetch(k, x) ¦ 
+%- Change ¦ s[i] = "x" ¦ a[i] = x ¦ h[k] = x ¦ 
+%- Add ¦ s << "d" ¦ a << x ¦ h[k] = x ¦ t << x
+%- Remove by position or key ¦ s.slice!(i) ¦ a.delete_at(i) ¦ h.delete(k) ¦ 
+%- Remove by value ¦ s.delete("a") ¦ a.delete(x) ¦ h.reject { |k, v| v == x } ¦ t.delete(x)
+%- Contains? ¦ s.include?("a") ¦ a.include?(x) ¦ h.key?(k)¶h.value?(x) ¦ t.include?(x)
+%- Find the position ¦ s.index("a") ¦ a.index(x) ¦ h.key(x) ¦ 
+%- Join two ¦ s + t ¦ a + b ¦ h.merge(g) ¦ t | u
+%- Sort ¦ s.chars.sort.join ¦ a.sort ¦ h.sort.to_h ¦ t.sort
+%- Reverse ¦ s.reverse ¦ a.reverse ¦ h.to_a.reverse.to_h ¦ 

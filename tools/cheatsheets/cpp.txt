@@ -1,0 +1,207 @@
+= C++ | C++20 · runs in the app
+@ Basics
+Almost everything in the C sheet also works here, but C++ has easier ways for strings, lists and memory.
+|#include <iostream>
+|#include <string>
+|
+|int main() {
+|    std::string name = "Ada";
+|    std::cout << "Hello " << name << '\n';
+|}
+!
+!!raw
+`using namespace std;`: lets you write `cout` instead of `std::cout`. Handy in small programs; here `std::` is left out.
+`int x = 5;`, `auto y = 2.5;`: `auto` takes the type of the value. `const` can't be changed, `constexpr` is known while compiling.
+`int x{5};`: the same, but refuses a value that doesn't fit.
+`bool`, `char`, `int`, `long long`, `double`, `string`: the types used most.
+`static_cast<double>(x)`: changes the type. `7 / 2` is `3`, `7 / 2.0` is `3.5`.
+`int& r = x;`: a reference, another name for `x`. `nullptr`: a pointer to nothing.
+`namespace math { … }`, then `math::area()`: keeps names apart.
+@ Print and read
+`cout << a << " " << b << endl;`: writes. `cerr`: for errors.
+`cin >> n;`: reads a number or a word. `getline(cin, s);`: reads the whole line.
+`while (cin >> n)`: until the values end. After `cin >>`, use `cin.ignore();` before `getline`.
+`cout << fixed << setprecision(2) << x`: 2 decimals. `setw(8)`: at least 8 characters. With `#include <iomanip>`.
+`format("{} is {:.2f}", name, x)`: a string with values inside, with `#include <format>`. `{:>8}` right, `{:05}` zeros, `{:x}` hexadecimal.
+!assert(format("{} is {:.2f}", "a", 1.5) == "a is 1.50" && format("{:05}", 42) == "00042");
+@ Conditions and loops
+|if (a > b) cout << "bigger";
+|else if (a == b) cout << "equal";
+|else cout << "smaller";
+!
+!!skip fragment
+|vector<int> v{1, 2, 3};
+|for (int i = 0; i < 3; i++) cout << v[i];
+|for (int x : v) cout << x;             // a copy of every item
+|for (int& x : v) x *= 2;               // changes them
+|for (const auto& x : v) cout << x;     // no copy, no change
+!assert(v[2] == 6);
+|map<string, int> ages{{"Ada", 36}};
+|for (const auto& [name, age] : ages) cout << name << age;
+|if (auto it = ages.find("Bo"); it != ages.end()) cout << it->second;
+`while`, `do … while`, `switch`, `break`, `continue`, `cond ? x : y`: like in C.
+@ Functions
+|int area(int w, int h = 1) { return w * h; }
+|double area(double r) { return 3.14 * r * r; }   // same name
+|
+|void grow(vector<int>& v) { v.push_back(0); }    // the original
+|void show(const string& s) { cout << s; }        // no copy
+|
+|template <typename T>
+|T biggest(T a, T b) { return a > b ? a : b; }
+!void t() { static_assert(1); assert(area(2) == 2 && biggest(1.5, 2.5) == 2.5); }
+!!top
+Pass big objects as `const T&`, the ones to change as `T&`, small ones by copy.
+|int limit = 10;
+|auto small = [limit](int x) { return x < limit; };
+|auto add = [&limit](int x) { limit += x; };
+|function<int(int)> twice = [](int x) { return x * 2; };
+!add(5); assert(limit == 15 && small(9) && !small(12) && twice(4) == 8);
+`[=]` copies the variables around, `[&]` uses the originals, `[this]` the object.
+`auto f(auto x)`: a template in short. `template <integral T>`: only integers, with `#include <concepts>`.
+@ string
+`s.size()`, `s.empty()`: length, is it empty.
+`s[i]`, `s.at(i)`, `s.front()`, `s.back()`: a character; only `at` checks the index.
+`s + t`, `s += t`, `s == t`, `s < t`: joins, adds, compares.
+`s.substr(i, n)`: `n` characters from `i`. `s.find(t)`: position, or `string::npos`.
+`s.replace(i, n, t)`, `s.insert(i, t)`, `s.erase(i, n)`: replace, insert, remove.
+`s.starts_with(t)`, `s.ends_with(t)`: `true` or `false`.
+`stoi(s)`, `stod(s)`, `stoll(s)`: string to number. Throw `invalid_argument`. `to_string(n)`: number to string.
+`string(5, '*')`: 5 asterisks. `s.c_str()`: for functions of C. `R"(a\b)"`: backslashes stay as they are.
+|stringstream in("one,two,three");
+|string part;
+|while (getline(in, part, ',')) cout << part << ' ';
+!string s = "hello"; assert(s.substr(1, 3) == "ell" && s.find("z") == string::npos && s.ends_with("lo") && s.replace(0, 1, "J") == "Jello" && stoi("12") == 12);
+@ vector and array
+`vector<int> v;`, `vector<int> v{1, 2, 3};`, `vector<int> v(5, 0);`: empty, with values, five zeros.
+`v.push_back(x)`, `v.pop_back()`: adds at the end, removes the last one. `v.emplace_back(a, b)`: creates it there.
+`v[i]`, `v.at(i)`, `v.front()`, `v.back()`: an item; only `at` checks, and throws `out_of_range`.
+`v.size()`, `v.empty()`, `v.clear()`, `v.resize(n)`, `v.reserve(n)`: size, is it empty, empty it, change size, prepare the space.
+`v.insert(v.begin() + i, x)`, `v.erase(v.begin() + i)`: insert, remove at a position.
+`erase(v, x)`, `erase_if(v, f)`: remove by value, by a test.
+`vector<vector<int>> m(3, vector<int>(4));`: 3 rows and 4 columns, `m[i][j]`.
+`array<int, 3> a{1, 2, 3};`: fixed size, known while compiling. `span<int>`: a view of a list, without copying.
+!vector<int> v{1,2,3}; v.insert(v.begin() + 1, 9); erase(v, 3); assert((v == vector<int>{1, 9, 2})); vector<vector<int>> m(3, vector<int>(4)); assert(m[2].size() == 4);
+@ map, set and others
+`map<string, int> m;`: keys in order. `unordered_map<string, int>`: faster, without order.
+`m[k] = x`, `m.at(k)`: adds or changes; reads, throws `out_of_range`. `m[k]` creates the key if it isn't there.
+`m.contains(k)`, `m.count(k)`, `m.erase(k)`, `m.size()`: is it there, how many, remove, size.
+`set<int> s{3, 1, 2};`: different values, in order. `s.insert(x)`, `s.contains(x)`, `s.erase(x)`.
+`pair<string, int> p{"a", 1};`: `p.first`, `p.second`. `tuple<int, string, double> t;`: `get<0>(t)`, or `auto [a, b, c] = t;`.
+`stack<int>`: `push`, `top`, `pop`. `queue<int>`: `push`, `front`, `pop`. `deque<int>`: fast at both ends.
+`priority_queue<int>`: `top` is the biggest. `priority_queue<int, vector<int>, greater<int>>`: the smallest.
+|map<char, int> counts;
+|for (char c : string("banana")) counts[c]++;
+!assert(counts['a'] == 3); priority_queue<int, vector<int>, greater<int>> q; q.push(3); q.push(1); assert(q.top() == 1);
+`optional<int>`: a value or `nullopt`; `if (o) use(*o);`, `o.value_or(0)`. `variant<int, string>`: one of these types.
+@ Algorithms
+|vector<int> v{3, 1, 2};
+|sort(v.begin(), v.end());                      // 1 2 3
+|sort(v.begin(), v.end(), greater<int>());      // 3 2 1
+|ranges::sort(v, {}, [](int x) { return -x; }); // by a key
+|
+|auto it = find(v.begin(), v.end(), 2);
+|if (it != v.end()) cout << it - v.begin();     // position
+|int sum = accumulate(v.begin(), v.end(), 0);
+!assert(v[0] == 3 && it - v.begin() == 1 && sum == 6);
+`count`, `count_if`, `find_if`, `any_of`, `all_of`: count and search, with a test for the ones in `_if`.
+`max_element`, `min_element`: position of the biggest, of the smallest: `*max_element(v.begin(), v.end())`.
+`reverse`, `fill`, `iota`, `unique`, `next_permutation`: reverse, fill, 0 1 2…, remove equal neighbours, next order.
+`binary_search`, `lower_bound`: search in a sorted list.
+`transform(v.begin(), v.end(), v.begin(), f)`: applies a function. `min(a, b)`, `max({a, b, c})`, `swap(a, b)`, `clamp(x, lo, hi)`.
+In `<algorithm>`, but `accumulate`, `iota`, `gcd` and `lcm` are in `<numeric>`.
+|auto even = [](int x) { return x % 2 == 0; };
+|auto twice = [](int x) { return x * 2; };
+|for (int x : views::iota(1, 7) | views::filter(even) | views::transform(twice))
+|    cout << x << ' ';                          // 4 8 12
+@ Classes
+|class Animal {
+|public:
+|    explicit Animal(string name) : name(move(name)) { count++; }
+|    virtual ~Animal() = default;
+|    virtual string speak() const { return "..."; }
+|    const string& getName() const { return name; }
+|    static inline int count = 0;
+|private:
+|    string name;
+|};
+|
+|class Dog : public Animal {
+|public:
+|    Dog(string name, int age) : Animal(move(name)), age(age) {}
+|    string speak() const override { return "Woof"; }
+|private:
+|    int age;
+|};
+!void t() { Dog d("Rex", 3); Animal& a = d; assert(a.speak() == "Woof"); }
+!!top
+`public`, `protected`, `private`: everybody, this class and the ones that extend it, only this class. `struct` is a class where all is public.
+`virtual`: can be replaced. `override`: replaces it. `= 0`: must be written by the ones that extend the class (abstract).
+`const` after a method: doesn't change the object. `this->name`: the object itself.
+A base class needs a `virtual` destructor.
+|struct Point {
+|    int x = 0, y = 0;
+|    Point operator+(const Point& o) const { return {x + o.x, y + o.y}; }
+|    auto operator<=>(const Point&) const = default;  // == < > …
+|};
+|ostream& operator<<(ostream& out, const Point& p) {
+|    return out << p.x << ',' << p.y;
+|}
+|enum class Color { Red, Blue };                      // Color::Red
+!void t() { Point a{1, 2}; assert((a + a == Point{2, 4}) && a < a + a); cout << a; }
+!!top
+@ Memory
+`auto p = make_unique<Dog>("Rex", 3);`: one owner, freed by itself. `p->speak()`, `*p`.
+`auto p = make_shared<Dog>("Rex", 3);`: more owners, freed with the last one. `weak_ptr`: looks at it without owning it.
+`move(p)`: gives it to another owner. With these, `new` and `delete` are almost never needed.
+|vector<unique_ptr<string>> list;
+|list.push_back(make_unique<string>("a"));
+|unique_ptr<string> mine = move(list[0]);   // list[0] is empty now
+!assert(!list[0] && *mine == "a");
+@ Errors
+|try {
+|    throw runtime_error("broken");
+|} catch (const out_of_range& e) {
+|    cerr << "index: " << e.what();
+|} catch (const exception& e) {
+|    cerr << e.what();
+|}
+`invalid_argument`, `out_of_range`, `runtime_error`, `logic_error`: the ones used most, in `<stdexcept>`.
+`struct MyError : runtime_error { using runtime_error::runtime_error; };`: your own error.
+`noexcept`: the function throws nothing. `catch (...)`: everything.
+@ Files, time, random
+|ofstream out("a.txt");
+|out << "first line\n" << 42 << '\n';
+|out.close();
+|
+|ifstream in("a.txt");
+|if (!in) { cerr << "can't open"; return 1; }
+|string line;
+|while (getline(in, line)) cout << line << '\n';
+`ofstream("a.txt", ios::app)`: adds at the end. `ios::binary`: bytes.
+`filesystem::exists(p)`, `create_directory(p)`, `directory_iterator(p)`: files and folders, with `<filesystem>`.
+|mt19937 random(random_device{}());
+|uniform_int_distribution<int> dice(1, 6);
+|int n = dice(random);
+|
+|auto start = chrono::steady_clock::now();
+|chrono::duration<double> seconds = chrono::steady_clock::now() - start;
+!assert(n >= 1 && n <= 6);
+@ Common errors
+`undefined symbol` / `undefined reference`: the function is declared, but its code is missing.
+`no matching function for call`: wrong number or types of the arguments.
+`terminating due to uncaught exception`: an error without `catch`.
+`v[i]` outside the list: a wrong result or a crash; with `v.at(i)` there is an error.
+Adding to a `vector` while walking on it: its iterators and references are no longer valid.
+`unsigned` is never negative: `v.size() - 1` is huge if `v` is empty.
+% The main operations on containers
+%: Operation ¦ vector ¦ string ¦ map ¦ set
+%- Create ¦ vector<int> v{1, 2} ¦ string s = "ab" ¦ map<string, int> m¶{{"a", 1}} ¦ set<int> t{1, 2}
+%- Read ¦ v[i]¶v.at(i) ¦ s[i] ¦ m[k]¶m.at(k) ¦ 
+%- Add ¦ v.push_back(x) ¦ s += "c" ¦ m[k] = x ¦ t.insert(x)
+%- Insert at a position ¦ v.insert(v.begin() + i, x) ¦ s.insert(i, "x") ¦  ¦ 
+%- Remove ¦ v.pop_back()¶v.erase(v.begin() + i) ¦ s.erase(i, n) ¦ m.erase(k) ¦ t.erase(x)
+%- Contains? ¦ ranges::find(v, x)¶!= v.end() ¦ s.find("x")¶!= string::npos ¦ m.contains(k) ¦ t.contains(x)
+%- How many ¦ v.size() ¦ s.size() ¦ m.size() ¦ t.size()
+%- Sort ¦ ranges::sort(v) ¦ ranges::sort(s) ¦ ~always sorted~ ¦ ~always sorted~
+%- Reverse ¦ ranges::reverse(v) ¦ ranges::reverse(s) ¦  ¦ 

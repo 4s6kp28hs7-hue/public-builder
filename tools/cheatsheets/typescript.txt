@@ -1,0 +1,201 @@
+= TypeScript | 6.0 · runs in the app
+@ Basic types
+TypeScript is JavaScript with types: everything in the JavaScript sheet also works here.
+`let n: number = 5`: the type goes after the name. If there is a value the type can be left out: `let n = 5`.
+`string`, `number`, `boolean`, `bigint`: the simple types. `null` and `undefined` are types too.
+`number[]` or `Array<number>`: array. `readonly number[]`: an array that can't be changed.
+`[string, number]`: tuple, with a type for each position. `[x: number, y?: number]`: with names, the second optional.
+`any`: turns the checks off, avoid it. `unknown`: any value, to be checked before it is used.
+`void`: a function that returns nothing. `never`: a value that can't exist (a function that always throws).
+`object`, `Record<string, number>`: any object, an object with string keys and number values.
+|const scores: Record<string, number> = { ada: 10 };
+|const pair: [string, number] = ["ada", 10];
+|const names: readonly string[] = ["ada", "bo"];
+|let id: string | number = 7;
+|id = "A7";
+!if (scores.ada !== 10 || pair[1] !== 10 || names.length !== 2) throw 1;
+@ Functions
+|function area(width: number, height = 1): number {
+|  return width * height;
+|}
+|const greet = (name: string, title?: string): string =>
+|  title ? ˋ${title} ${name}ˋ : name;
+|
+|function sum(...values: number[]): number {
+|  return values.reduce((a, b) => a + b, 0);
+|}
+|type Compare = (a: number, b: number) => number;
+|const byValue: Compare = (a, b) => a - b;
+!if (area(3) !== 3 || greet("Ada", "Dr.") !== "Dr. Ada" || sum(1, 2) !== 3 || byValue(2, 1) !== 1) throw 1;
+`title?: string`: an optional parameter; inside it is `string | undefined`.
+|function parse(x: string): number;
+|function parse(x: number): string;
+|function parse(x: string | number) {     // the code for both
+|  return typeof x === "string" ? Number(x) : String(x);
+|}
+!const p1: number = parse("4"); const p2: string = parse(4); if (p1 !== 4 || p2 !== "4") throw 1;
+@ Interfaces and type names
+|interface User {
+|  readonly id: number;         // can't be changed later
+|  name: string;
+|  email?: string;              // optional
+|  greet(): string;
+|}
+|interface Admin extends User {
+|  level: number;
+|}
+|type Point = { x: number; y: number };
+|type Point3 = Point & { z: number };     // both together
+|type Dictionary = { [key: string]: number };
+!const a: Admin = { id: 1, name: "A", level: 2, greet() { return this.name; } }; const p: Point3 = { x: 1, y: 2, z: 3 }; if (a.greet() !== "A" || p.z !== 3) throw 1;
+What counts is the shape: an object with the right properties is accepted, whatever its class.
+`interface`: for objects, can be extended. `type`: a name for any type, also unions and tuples.
+@ Unions and checks
+`type Size = "small" | "large"`: only these values. `string | null`: a string or nothing.
+|function show(x: string | number | Date) {
+|  if (typeof x === "string") return x.toUpperCase();
+|  if (x instanceof Date) return x.toISOString();
+|  return x.toFixed(2);         // here x is a number
+|}
+!if (show("a") !== "A" || show(1) !== "1.00") throw 1;
+`"name" in x`: the check for a property. `x == null`: `null` or `undefined`.
+|type Shape =
+|  | { kind: "circle"; radius: number }
+|  | { kind: "square"; side: number };
+|
+|function size(s: Shape): number {
+|  switch (s.kind) {
+|    case "circle": return Math.PI * s.radius ** 2;
+|    case "square": return s.side ** 2;
+|    default: {
+|      const missing: never = s;  // error if a case is forgotten
+|      return missing;
+|    }
+|  }
+|}
+!if (size({ kind: "square", side: 3 }) !== 9) throw 1;
+|function isText(x: unknown): x is string {
+|  return typeof x === "string";
+|}
+|const texts = ["a", 1, "b"].filter(isText);   // string[]
+!const t: string[] = texts; if (t.length !== 2) throw 1;
+@ Say more about a value
+`x as string`: “trust me, it is a string”. There is no check when the program runs.
+`x!`: “it isn't `null` or `undefined`”.
+`["a", "b"] as const`: the exact values, read-only.
+`value satisfies Type`: checks the type but keeps the exact one.
+|const sizes = ["S", "M", "L"] as const;
+|type Size = (typeof sizes)[number];           // "S" | "M" | "L"
+|
+|const colors = {
+|  red: "#f00",
+|  blue: [0, 0, 255],
+|} satisfies Record<string, string | number[]>;
+|colors.red.toUpperCase();                     // still a string
+!const s: Size = "M"; if (s !== "M" || colors.blue.length !== 3) throw 1;
+@ Generics
+|function first<T>(items: T[]): T | undefined {
+|  return items[0];
+|}
+|first([1, 2]);                 // number | undefined
+|
+|function get<T, K extends keyof T>(obj: T, key: K): T[K] {
+|  return obj[key];
+|}
+|class Box<T> {
+|  constructor(public value: T) {}
+|}
+|interface Page<T = string> { items: T[]; next?: number }
+!const n: number = get({ a: 1, b: "x" }, "a"); const pg: Page = { items: ["a"] }; if (n !== 1 || new Box(3).value !== 3 || pg.items.length !== 1 || first([7]) !== 7) throw 1;
+`T extends { length: number }`: only the types with that property.
+`<const T>`: keeps the exact values that are passed.
+@ Classes
+|abstract class Animal {
+|  private secret = 42;         // only in this class
+|  protected legs = 4;          // also in the ones that extend it
+|  static count = 0;
+|
+|  constructor(public readonly name: string) {  // creates this.name
+|    Animal.count++;
+|  }
+|  abstract speak(): string;
+|}
+|
+|class Dog extends Animal {
+|  override speak() { return ˋ${this.name}: woof, ${this.legs} legsˋ; }
+|}
+!if (new Dog("Rex").speak() !== "Rex: woof, 4 legs" || Animal.count !== 1) throw 1;
+`class A implements B, C`: must have everything that the interfaces ask for.
+`#name`: private also when the program runs; `private` is checked only by TypeScript.
+@ Enums
+|enum Level { Low = 1, Medium, High }
+|enum Color { Red = "RED", Blue = "BLUE" }
+|
+|Level.High;                    // 3
+|Level[3];                      // "High"
+!if (Level.High !== 3 || Level[3] !== "High" || Color.Red !== "RED") throw 1;
+Often a union is simpler: `type Color = "red" | "blue"`.
+@ Types from other types
+`keyof T`: the names of the properties. `T["name"]`: the type of a property. `typeof x`: the type of a value.
+`Partial<T>`, `Required<T>`, `Readonly<T>`: all optional, all required, all read-only.
+`Pick<T, "a" | "b">`, `Omit<T, "a">`: only some properties, all but some.
+`Record<K, V>`: an object with keys `K` and values `V`.
+`Exclude<U, "a">`, `Extract<U, string>`, `NonNullable<T>`: remove or keep the parts of a union.
+`ReturnType<typeof f>`, `Parameters<typeof f>`: result and parameters of a function.
+`Awaited<Promise<T>>`: the value of a promise.
+|interface User { id: number; name: string; email?: string }
+|type NewUser = Omit<User, "id">;
+|type Flags = { [K in keyof User]: boolean };       // from every key
+|type Getters = {
+|  [K in keyof User as ˋget${Capitalize<K>}ˋ]: () => User[K];
+|};
+|type Item<T> = T extends (infer U)[] ? U : T;      // condition
+!const u: NewUser = { name: "a" }; const f: Flags = { id: true, name: false }; const g: Pick<Getters, "getId"> = { getId: () => 1 }; const i: Item<number[]> = 3; if (g.getId() !== 1 || i !== 3 || !f.id || !u.name) throw 1;
+@ Promises, errors and JSON
+|async function load(id: number): Promise<{ name: string }> {
+|  if (id < 0) throw new RangeError("id");
+|  return { name: "Ada" };
+|}
+|try {
+|  const user = await load(1);
+|  console.log(user.name);
+|} catch (e) {                  // e is unknown
+|  if (e instanceof Error) console.log(e.message);
+|}
+!export {};
+`JSON.parse(s) as User`: `JSON.parse` returns `any`, and nobody checks that the shape is right.
+@ Modules
+`export interface User {}`, `import type { User } from "./user"`: types are taken with `import type` and disappear from the JavaScript.
+`import { f, type User } from "./user"`: values and types together.
+`declare const VERSION: string`: exists at run time, TypeScript only needs to know its type.
+`file.d.ts`: only types, for a library written in JavaScript.
+@ tsconfig.json and tsc
+|{
+|  "compilerOptions": {
+|    "strict": true,
+|    "target": "es2022",
+|    "noUncheckedIndexedAccess": true
+|  }
+|}
+!
+!!skip json
+`strict`: all the main checks, always worth it. `noUncheckedIndexedAccess`: `a[i]` can be `undefined`.
+`tsc file.ts`: writes the JavaScript. `tsc --noEmit`: only checks.
+`// @ts-expect-error`: an error is expected on the next line. `// @ts-ignore`: hides it.
+# Common errors
+`Type 'x' is not assignable to type 'y'`: the value has another type.
+`Property 'x' does not exist on type 'y'`: a typo, or the union has to be checked first.
+`Object is possibly 'undefined'`: check it with `if`, `?.` or `??`.
+`Parameter 'x' implicitly has an 'any' type`: write the type of the parameter.
+% How to write a type
+%: What ¦ Type ¦ Example
+%- One of these values ¦ "a" | "b" ¦ let x: "a" | "b" = "a"
+%- Maybe missing ¦ T | undefined ¦ let x: string | undefined
+%- List ¦ T[] ¦ let x: number[] = [1, 2]
+%- Fixed positions ¦ [A, B] ¦ let x: [string, number] = ["a", 1]
+%- Object ¦ { a: A; b?: B } ¦ let x: { a: number } = { a: 1 }
+%- Object with free keys ¦ Record<string, T> ¦ let x: Record<string, number> = {}
+%- Function ¦ (a: A) => R ¦ let f: (n: number) => string = String
+%- Map, Set ¦ Map<K, V>¶Set<T> ¦ new Map<string, number>()
+%- Promise ¦ Promise<T> ¦ async (): Promise<number> => 1
+%- Two together ¦ A & B ¦ type C = { a: 1 } & { b: 2 }

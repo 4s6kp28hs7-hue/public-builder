@@ -1,0 +1,202 @@
+= Lua | 5.4 · runs in the app
+@ Basics
+|local name = "Ada"
+|print("Hello " .. name)
+`-- comment`, `--[[ comment ]]`: until the end of the line, on more lines. No `;` is needed.
+`local x = 5`: a variable of this block. Without `local` it is global: better to always write it.
+`local a, b = 1, 2`, `a, b = b, a`: two at once, swap. `local x <const> = 5`: can't be changed.
+`print(a, b)`, `io.write(a, b)`: write with tabs and a new line, without.
+`io.read()`, `io.read("n")`, `io.read("a")`: a line, a number, everything. `nil` at the end.
+`type(x)`: `"nil"`, `"boolean"`, `"number"`, `"string"`, `"table"`, `"function"`, `"thread"`, `"userdata"`.
+`+ - * /`, `//` (integer division), `%`, `^` (power): `7 / 2` is `3.5`, `7 // 2` is `3`. There is no `+=`.
+`==`, `~=` (different), `<`, `<=`, `>`, `>=`: comparisons. `&`, `|`, `~`, `<<`, `>>`: on bits.
+`and`, `or`, `not`: logic. Only `false` and `nil` are false: `0` and `""` are true.
+`x = x or 5`: a default value. `cond and a or b`: a condition inside an expression (`a` can't be false).
+`tostring(x)`, `tonumber(s)`, `tonumber("ff", 16)`: conversions; `nil` if it isn't a number.
+@ Conditions and loops
+|if a > b then
+|  print("bigger")
+|elseif a == b then
+|  print("equal")
+|else
+|  print("smaller")
+|end
+!
+!!skip fragment
+|for i = 1, 3 do print(i) end          -- 1 2 3
+|for i = 10, 1, -3 do print(i) end     -- 10 7 4 1
+|for i, x in ipairs({ "a", "b" }) do print(i, x) end
+|for k, v in pairs({ x = 1, y = 2 }) do print(k, v) end
+|
+|local n = 3
+|while n > 0 do n = n - 1 end
+|repeat n = n + 1 until n == 3
+`break`: leaves the loop. There is no `continue`: use `goto continue` with `::continue::` at the end of the loop.
+`ipairs`: the list, in order, until the first `nil`. `pairs`: all the keys, in any order.
+@ Functions
+|local function area(w, h)
+|  h = h or 1                          -- default
+|  return w * h
+|end
+|local function minmax(a, b)
+|  if a < b then return a, b end
+|  return b, a
+|end
+|local low, high = minmax(5, 2)
+|
+|local double = function(x) return x * 2 end
+!assert(low == 2 and high == 5 and area(3) == 3 and double(2) == 4)
+|local function sum(...)
+|  local total = 0
+|  for _, v in ipairs({ ... }) do total = total + v end
+|  return total, select("#", ...)      -- and how many
+|end
+|sum(table.unpack({ 1, 2, 3 }))
+!local s, n = sum(table.unpack({ 1, 2, 3 })); assert(s == 6 and n == 3)
+|local function counter()
+|  local n = 0
+|  return function()                   -- remembers n
+|    n = n + 1
+|    return n
+|  end
+|end
+!local c = counter(); c(); assert(c() == 2)
+`f{ x = 1 }`, `f"text"`: brackets can be left out with one table or one string.
+@ Strings
+`"a\n"`, `'a\n'`: the same. `[[text]]`: on more lines, as it is. A string never changes.
+`a .. b`, `#s`: joins, length in bytes. `("ab"):rep(3, "-")`: `ab-ab-ab`.
+`s:sub(i, j)`: from `i` to `j`, both included, from 1; `s:sub(-3)`: the last 3.
+`s:upper()`, `s:lower()`, `s:reverse()`, `s:len()`: uppercase, lowercase, reversed, length.
+`s:byte(i)`, `string.char(97)`: code of a character and back. `utf8.len(s)`, `utf8.char(8364)`: with accents and symbols.
+`string.format("%5.2f %s %d %q", x, s, n, t)`: with a format, like in C.
+`s:find(t, 1, true)`: start and end of `t`, or `nil`; `true` means plain text, not a pattern.
+# Patterns
+`%d` digit, `%a` letter, `%w` letter or digit, `%s` space, `%p` punctuation, `.` any; with a capital letter the opposite.
+`+` one or more, `*` zero or more, `-` as few as possible, `?` zero or one, `^` start, `$` end, `[abc]`, `[^abc]`, `%.` a dot.
+`s:match("(%d+)-(%d+)")`: the groups, or `nil`. `s:gsub("%s+", " ")`: the new string and how many changes.
+|for word in ("one two"):gmatch("%a+") do print(word) end
+|local text = ("  hi  "):match("^%s*(.-)%s*$")   -- trim
+|
+|local function split(s, sep)
+|  local out = {}
+|  for part in (s .. sep):gmatch("(.-)" .. sep) do
+|    out[#out + 1] = part
+|  end
+|  return out
+|end
+!assert(text == "hi" and #split("a,b,,c", ",") == 4); local a, b = ("12-34"):match("(%d+)-(%d+)"); assert(b == "34" and ("a  b"):gsub("%s+", " ") == "a b" and ("ab"):rep(3, "-") == "ab-ab-ab" and ("hello"):sub(2, 3) == "el")
+@ Tables: lists
+The table is the only structure of Lua: list, dictionary and object. Lists start from 1.
+`{ 1, 2, 3 }`, `{}`: with values, empty. `#t`: how many items (without holes in the middle).
+`t[1]`, `t[#t]`: first, last; `nil` if it isn't there.
+`t[#t + 1] = x`, `table.insert(t, x)`, `table.insert(t, i, x)`: add at the end, at a position.
+`table.remove(t)`, `table.remove(t, i)`: removes the last one or item `i`, and returns it.
+`table.concat(t, ", ")`: one string. `table.unpack(t)`: all the values. `table.pack(...)`: a table, with `n`.
+`table.sort(t)`, `table.sort(t, function(a, b) return a.age > b.age end)`: in place, by a rule.
+`table.move(a, 1, #a, #b + 1, b)`: adds all of `a` to `b`.
+`{ { 1, 2 }, { 3, 4 } }`: rows and columns, `m[i][j]`.
+!local b = { 1 }; local a = { 2, 3 }; table.move(a, 1, #a, #b + 1, b); assert(table.concat(b, ",") == "1,2,3")
+@ Tables: dictionaries
+|local user = { name = "Ada", ["home town"] = "Rome" }
+|user.age = 36                         -- adds or changes
+|user["age"] = 37                      -- the same key
+|user.name = nil                       -- removes
+|if user.name == nil then print("missing") end
+!assert(user.age == 37 and user["home town"] == "Rome")
+`t[k] = (t[k] or 0) + 1`: counts. `next(t) == nil`: is it empty?
+A variable contains a reference: `b = a` doesn't copy the table, and `==` asks if it is the same one.
+|local keys = {}                       -- keys in order
+|for k in pairs({ b = 1, a = 2 }) do keys[#keys + 1] = k end
+|table.sort(keys)
+!assert(keys[1] == "a")
+@ Classes with metatables
+|local Animal = {}
+|Animal.__index = Animal               -- where methods are
+|
+|function Animal.new(name)
+|  return setmetatable({ name = name }, Animal)
+|end
+|function Animal:speak()               -- : passes self
+|  return self.name .. " ..."
+|end
+|
+|local Dog = setmetatable({}, { __index = Animal })
+|Dog.__index = Dog
+|function Dog.new(name)
+|  return setmetatable(Animal.new(name), Dog)
+|end
+|function Dog:speak()
+|  return Animal.speak(self) .. " Woof"
+|end
+|
+|local d = Dog.new("Rex")
+|print(d:speak())                      -- same as d.speak(d)
+!assert(d:speak() == "Rex ... Woof")
+`__index`: where a missing key is looked for (a table or a function). `__newindex`: when a new key is written.
+`__add`, `__sub`, `__mul`, `__eq`, `__lt`, `__le`, `__concat`, `__len`, `__call`, `__tostring`: what the operators, `#`, `()` and `print` do.
+`getmetatable(t)`, `rawget(t, k)`, `rawset(t, k, v)`: the metatable, read and write without it.
+@ Errors
+|local ok, result = pcall(function()
+|  error("broken")
+|end)
+|if not ok then print(result) end      -- file:line: broken
+|
+|local ok, message = pcall(error, { code = 5 })
+|print(message.code)
+`error("message")`, `error("message", 0)`: raises an error, without the line. `assert(x, "message")`: if `x` is false.
+`xpcall(f, debug.traceback)`: also says where it came from.
+`attempt to index a nil value (local 'x')`: the table is missing. `attempt to call a nil value`: the function is missing.
+`attempt to perform arithmetic on a nil value`: a variable without a value, often a typo.
+`'end' expected`: an `end` is missing.
+@ Files
+|local f = assert(io.open("a.txt", "w"))
+|f:write("first\n", 42, "\n")
+|f:close()
+|
+|for line in io.lines("a.txt") do print(line) end
+|
+|local f = io.open("a.txt")            -- nil if missing
+|if f then
+|  local all = f:read("a")
+|  f:close()
+|end
+`"r"` reads, `"w"` writes a new file, `"a"` adds at the end, `"rb"` bytes. `f:read("l")`: a line, `f:read("n")`: a number.
+`os.remove(p)`, `os.rename(a, b)`: delete, rename. `arg[1]`: first argument of the program.
+@ Coroutines
+|local numbers = coroutine.wrap(function()
+|  for i = 1, 3 do coroutine.yield(i) end
+|end)
+|print(numbers(), numbers())           -- 1 2
+|
+|local co = coroutine.create(function(x)
+|  local y = coroutine.yield(x * 2)
+|  return x + y
+|end)
+|print(coroutine.resume(co, 5))        -- true 10
+|print(coroutine.resume(co, 1))        -- true 6
+|print(coroutine.status(co))           -- dead
+!assert(coroutine.status(co) == "dead" and numbers() == 3)
+@ Math, time, modules
+`math.floor(x)`, `math.ceil(x)`, `math.abs(x)`, `math.sqrt(x)`, `math.max(a, b)`, `math.min(a, b)`, `math.pi`, `math.huge`.
+`math.floor(x + 0.5)`: rounds. `math.tointeger(x)`, `math.type(x)`: integer or `nil`, `"integer"` or `"float"`.
+`math.random()`, `math.random(6)`, `math.random(5, 10)`: in [0, 1), from 1 to 6, from 5 to 10.
+`os.time()`, `os.clock()`, `os.date("%d/%m/%Y %H:%M")`, `os.date("*t").year`: seconds, time used, text, parts.
+|local M = {}                          -- file shape.lua
+|function M.area(w, h) return w * h end
+|return M
+!
+!!skip module
+`local shape = require("shape")`: runs `shape.lua` once and gives what it returns.
+`load("return 1 + 1")()`: runs a string. `dofile("a.lua")`: runs a file.
+% The main operations on tables
+%: Operation ¦ List ¦ Dictionary ¦ String
+%- Create ¦ { 1, 2 } ¦ { a = 1, ["b c"] = 2 } ¦ "abc"
+%- How many ¦ #t ¦ ~count with `pairs`~ ¦ #s
+%- Read ¦ t[i] ¦ t.a¶t[k] ¦ s:sub(i, i)
+%- Change ¦ t[i] = x ¦ t[k] = x ¦ 
+%- Add ¦ t[#t + 1] = x¶table.insert(t, i, x) ¦ t[k] = x ¦ s .. "d"
+%- Remove ¦ table.remove(t, i) ¦ t[k] = nil ¦ s:gsub("a", "")
+%- Contains? ¦ ~walk with `ipairs`~ ¦ t[k] ~= nil ¦ s:find("a", 1, true)
+%- Sort ¦ table.sort(t) ¦ ~sort a list of the keys~ ¦ 
+%- Walk ¦ for i, x in ipairs(t) ¦ for k, v in pairs(t) ¦ for c in s:gmatch(".")
+%- To string ¦ table.concat(t, ",") ¦  ¦ 

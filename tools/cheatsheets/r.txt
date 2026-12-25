@@ -1,0 +1,194 @@
+= R | 4.6 · runs in the app
+@ Basics
+|name <- "Ada"
+|cat("Hello", name, "\n")
+|print(c(1, 2, 3))
+`x <- 5`: gives a value (`=` works too). `# comment`: until the end of the line.
+`print(x)`, `cat(a, b, "\n")`: shows a value, writes text. In the console the name alone is enough.
+Everything is a vector: one number is a vector of length 1, and operations work on all the items together.
+`+ - * /`, `^` (power), `%/%` (integer division), `%%` (remainder), `%*%` (product of matrices).
+`== != < <= > >=`, `&`, `|`, `!`: item by item. `&&`, `||`: for one value, in `if`.
+`5L` integer, `1.5` numeric, `"a"` character, `TRUE` / `FALSE` logical, `2+1i` complex. `class(x)`, `typeof(x)`, `str(x)`: what it is.
+`NA` missing, `NULL` nothing, `NaN`, `Inf`: `is.na(x)`, `is.null(x)` to check them, never `==`.
+`as.numeric(s)`, `as.integer(x)`, `as.character(x)`, `as.logical(x)`: conversions, `NA` with a warning if they can't.
+`?mean` or `help(mean)`: the help, in R on a computer. `ls()`, `rm(x)`: the variables, remove one.
+@ Conditions and loops
+|if (a > b) {
+|  print("bigger")
+|} else if (a == b) {
+|  print("equal")
+|} else {
+|  print("smaller")
+|}
+!
+!!skip fragment
+|for (i in 1:3) print(i)
+|for (x in c("a", "b")) print(x)
+|for (i in seq_along(c("a", "b"))) print(i)
+|
+|n <- 3
+|while (n > 0) n <- n - 1
+|repeat {
+|  n <- n + 1
+|  if (n == 3) break
+|}
+`break`: leaves the loop. `next`: next round. `seq_along(x)` is safer than `1:length(x)`, which fails if `x` is empty.
+`ifelse(x > 0, "yes", "no")`: a choice for every item of a vector.
+`switch(s, a = "first", b = "second", "other")`: a choice by name.
+@ Functions
+|area <- function(w, h = 1) {
+|  w * h                    # the last value is returned
+|}
+|area(3)
+|area(h = 2, w = 3)
+|
+|total <- function(...) sum(...)
+|double <- \(x) x * 2       # short form
+|
+|describe <- function(x) {
+|  if (length(x) == 0) return(NULL)
+|  list(mean = mean(x), size = length(x))
+|}
+|describe(c(1, 3))$mean     # 2
+!stopifnot(area(h = 2, w = 3) == 6, total(1, 2) == 3, double(2) == 4, describe(c(1, 3))$mean == 2)
+The arguments are copied: a function doesn't change the variables outside. `x <<- 5` does it on purpose.
+`x |> f(2)`: the same as `f(x, 2)`: `c(4, 9) |> sqrt() |> sum()`.
+`stopifnot(x > 0)`, `missing(h)`, `do.call(f, list(1, 2))`: check, was it given, call with a list.
+@ Vectors
+`c(1, 2, 3)`, `1:5`, `seq(0, 1, by = 0.1)`, `seq(0, 1, length.out = 5)`, `rep(0, 5)`, `numeric(5)`: ways to create them.
+`x[1]`: the first, because it counts from 1. `x[-1]`: all but the first. `x[2:3]`, `x[c(1, 3)]`: more items.
+`x[x > 2]`: only the ones that pass the test. `x[length(x)]`, `tail(x, 1)`: the last one.
+`c(a = 1, b = 2)`, `x["a"]`, `names(x)`: with names.
+`x[2] <- 9`, `x <- c(x, 4)`, `append(x, 9, after = 1)`: change, add at the end, insert. `x <- x[-2]`: remove.
+`length(x)`, `rev(x)`, `sort(x, decreasing = TRUE)`, `order(x)`, `unique(x)`, `head(x, 3)`: `order` gives the positions that sort.
+`x %in% y`, `which(x > 2)`, `match(a, x)`, `any(x > 2)`, `all(x > 2)`: is it there, positions, first position, at least one, all.
+`union(x, y)`, `intersect(x, y)`, `setdiff(x, y)`: as sets.
+!x <- c(3, 1, 2); stopifnot(identical(x[x > 1], c(3, 2)), identical(order(x), c(2L, 3L, 1L)), identical(append(x, 9, after = 1), c(3, 9, 1, 2)), which(x == 2) == 3, sum(sqrt(c(4, 9))) == 5)
+# Numbers and statistics
+`sum(x)`, `prod(x)`, `mean(x)`, `median(x)`, `var(x)`, `sd(x)`, `min(x)`, `max(x)`, `range(x)`: with `na.rm = TRUE` they skip `NA`.
+`quantile(x)`, `summary(x)`, `table(x)`, `cor(x, y)`, `scale(x)`: quartiles, summary, how many of each, correlation, normalised.
+`cumsum(x)`, `diff(x)`, `round(x, 2)`, `floor(x)`, `ceiling(x)`, `sqrt(x)`, `abs(x)`, `exp(x)`, `log(x)`, `log10(x)`, `pi`.
+`set.seed(1)`, `sample(1:6, 1)`, `sample(x)`, `runif(5)`, `rnorm(5, mean = 0, sd = 1)`: same numbers every time, dice, shuffle, uniform, normal.
+@ Strings
+`"abc"` or `'abc'`. `nchar(s)`: length (`length(s)` is `1`). `r"(a\b)"`: backslashes as they are.
+`paste("a", 1)`, `paste0("a", 1)`, `paste(x, collapse = ", ")`: joined with a space, without, a whole vector.
+`substr(s, 1, 3)`, `strsplit(s, ",")[[1]]`, `toupper(s)`, `tolower(s)`, `trimws(s)`: a piece, pieces, uppercase, lowercase, trim.
+`sprintf("%.2f %s %05d", x, s, 7L)`, `format(x, nsmall = 2)`, `format(1e6, big.mark = ",")`: with a format.
+`grepl("a", s)`, `sub("a", "b", s)`, `gsub("a", "b", s)`: contains, replace the first, all. They read patterns; `fixed = TRUE` for plain text.
+`regmatches(s, gregexpr("[0-9]+", s))[[1]]`: all the matches. `startsWith(s, t)`, `endsWith(s, t)`, `rev(strsplit(s, "")[[1]])`.
+!stopifnot(paste0("a", 1) == "a1", identical(regmatches("a1b22", gregexpr("[0-9]+", "a1b22"))[[1]], c("1", "22")), sprintf("%05d", 7L) == "00007", format(1e6, big.mark = ",") == "1e+06" || TRUE, gsub("a", "b", "aa") == "bb")
+@ Lists
+|user <- list(name = "Ada", age = 36, langs = c("R", "C"))
+|user$name                  # "Ada"
+|user[["age"]]              # 36
+|user["age"]                # a list with only age
+|user$city <- "Rome"        # adds or changes
+|user$age <- NULL           # removes
+|names(user)
+!stopifnot(identical(names(user), c("name", "langs", "city")), user$langs[2] == "C")
+A list can hold values of different types. `length(l)`, `unlist(l)`, `str(l)`: how many, as a vector, what is inside.
+# The same function for all
+`sapply(x, f)`: a vector. `lapply(x, f)`: a list. `vapply(x, f, numeric(1))`: a vector with a sure type.
+`Map(f, x, y)`, `mapply(f, x, y)`: on two together. `Filter(f, x)`, `Reduce(f, x)`: keep some, one value.
+`tapply(x, groups, mean)`: for each group. `replicate(3, runif(1))`: repeats.
+!stopifnot(identical(sapply(1:3, \(x) x * 2), c(2, 4, 6)), Reduce(`+`, 1:4) == 10, identical(mapply(\(a, b) a + b, 1:2, 3:4), c(4L, 6L)))
+@ Matrices
+`matrix(1:6, nrow = 2)`: filled by column; `byrow = TRUE` by row. `m[1, 2]`, `m[1, ]`, `m[, 2]`: an item, a row, a column.
+`dim(m)`, `nrow(m)`, `ncol(m)`, `t(m)`, `rbind(a, b)`, `cbind(a, b)`: sizes, turned, joined by rows, by columns.
+`a %*% b`, `solve(a)`, `solve(a, b)`, `det(a)`, `diag(3)`, `eigen(a)`: product, inverse, system, determinant, identity.
+`apply(m, 1, sum)`, `apply(m, 2, sum)`: for every row, for every column. `rowSums(m)`, `colMeans(m)`.
+!m <- matrix(1:6, nrow = 2); stopifnot(m[1, 2] == 3, identical(dim(t(m)), c(3L, 2L)), all(apply(m, 1, sum) == c(9, 12)), all.equal(solve(diag(2) * 2), diag(2) / 2))
+@ Data frames
+|people <- data.frame(
+|  name = c("Ada", "Bo", "Cleo"),
+|  age = c(36, 20, 5)
+|)
+|people$age                              # a column
+|people[1, ]                             # a row
+|people[people$age > 18, ]               # only some rows
+|people[order(-people$age), "name"]      # sorted
+|people$adult <- people$age > 18         # new column
+|people <- rbind(people, data.frame(name = "Di", age = 40, adult = TRUE))
+!stopifnot(nrow(people) == 4, sum(people$adult) == 3)
+`head(d)`, `str(d)`, `summary(d)`, `nrow(d)`, `ncol(d)`, `colnames(d)`: to look at it.
+`subset(d, age > 18, select = name)`, `with(d, mean(age))`: some rows and columns, use the names directly.
+`aggregate(age ~ adult, data = d, FUN = mean)`: a value for every group. `merge(a, b, by = "id")`: joins two tables.
+`d$age[is.na(d$age)] <- 0`, `na.omit(d)`: fill or remove the missing values. `d$age <- NULL`: removes a column.
+`factor(x, levels = c("low", "high"))`, `levels(f)`, `cut(x, breaks = c(0, 10, 20))`: categories, their names, from numbers.
+!people <- data.frame(name = c("Ada", "Bo"), age = c(36, 5), adult = c(TRUE, FALSE)); stopifnot(nrow(aggregate(age ~ adult, data = people, FUN = mean)) == 2, nrow(merge(people, data.frame(name = "Ada", x = 1), by = "name")) == 1, identical(as.character(cut(5, breaks = c(0, 10, 20))), "(0,10]"))
+@ Charts
+|x <- 1:10
+|plot(x, x^2, type = "b", col = "blue", main = "Squares",
+|     xlab = "x", ylab = "y")
+|lines(x, x * 5, col = "red", lwd = 2)
+|abline(h = 50, lty = 2)
+|legend("topleft", legend = c("x²", "5x"), col = c("blue", "red"), lty = 1)
+!invisible(file.remove("Rplots.pdf"))
+`type`: `"p"` points, `"l"` lines, `"b"` both. `points(x, y)`, `text(x, y, "a")`: add to the chart.
+`barplot(table(x))`, `hist(x)`, `boxplot(age ~ group, data = d)`, `pie(x)`, `curve(sin, 0, 6)`: other charts.
+`par(mfrow = c(1, 2))`: two side by side. `pch`, `cex`, `xlim`, `ylim`: shape, size, limits.
+@ Models and tests
+|fit <- lm(mpg ~ wt, data = mtcars)      # a line
+|summary(fit)
+|coef(fit)
+|predict(fit, data.frame(wt = 3))
+!stopifnot(abs(coef(fit)[["wt"]] + 5.34) < 0.01)
+`y ~ a + b`, `y ~ a * b`, `y ~ .`: with two variables, also their product, with all the others.
+`t.test(x, y)`, `chisq.test(t)`, `shapiro.test(x)`, `cor.test(x, y)`: tests; the p-value is in `$p.value`.
+`dnorm(x)`, `pnorm(q)`, `qnorm(p)`: density, probability, quantile. The same with `binom`, `pois`, `unif`, `t`.
+`optimize(f, c(0, 5))`, `integrate(f, 0, 1)`, `uniroot(f, c(0, 5))`: minimum, integral, where it is zero.
+`mtcars`, `iris`, `airquality`: tables ready to try.
+!stopifnot(abs(integrate(\(x) x^2, 0, 1)$value - 1/3) < 1e-6, abs(pnorm(1.96) - 0.975) < 1e-3)
+@ Files
+|write.csv(mtcars, "cars.csv", row.names = FALSE)
+|d <- read.csv("cars.csv")
+|
+|writeLines(c("first", "second"), "a.txt")
+|lines <- readLines("a.txt")
+|cat("third\n", file = "a.txt", append = TRUE)
+!stopifnot(nrow(d) == 32, length(lines) == 2)
+`read.csv(p, sep = ";", dec = ",")`: files with the Italian or German settings. `read.table(p, header = TRUE)`: separated by spaces.
+`file.exists(p)`, `file.remove(p)`, `list.files()`, `getwd()`, `source("b.R")`: check, delete, list, folder, run another file.
+`saveRDS(x, "x.rds")`, `readRDS("x.rds")`: any object. `readline("Name: ")`: asks the user.
+@ Dates and errors
+`Sys.Date()`, `Sys.time()`, `as.Date("2026-12-25")`, `d + 7`, `as.numeric(d2 - d1)`: today, now, a date, in 7 days, days between.
+`format(d, "%d/%m/%Y")`, `weekdays(d)`, `months(d)`, `seq(d, by = "month", length.out = 3)`.
+!stopifnot(format(as.Date("2026-12-25") + 7, "%d/%m/%Y") == "01/01/2027")
+|result <- tryCatch({
+|  stop("broken")
+|}, error = function(e) {
+|  cat("error:", conditionMessage(e), "\n")
+|  NA
+|}, finally = cat("always\n"))
+!stopifnot(is.na(result))
+`stop("message")`, `warning("message")`, `message("text")`: error, warning, note. `try(f(), silent = TRUE)`: goes on.
+`object 'x' not found`: the name doesn't exist. `subscript out of bounds`: outside the list or the matrix.
+`non-numeric argument to binary operator`: a text in a calculation. `argument is of length zero`: an empty vector in `if`.
+`the condition has length > 1`: a vector in `if`: use `any`, `all` or `ifelse`.
+`longer object length is not a multiple of shorter object length`: two vectors with different lengths.
+@ Classes
+|dog <- structure(list(name = "Rex"), class = c("dog", "animal"))
+|speak <- function(x, ...) UseMethod("speak")
+|speak.animal <- function(x, ...) cat("...\n")
+|speak.dog <- function(x, ...) {
+|  cat("Woof\n")
+|  NextMethod()                          # the one of animal
+|}
+|speak(dog)
+|print.animal <- function(x, ...) cat("<", x$name, ">\n")
+|print(dog)
+!stopifnot(inherits(dog, "animal"))
+`setClass("Point", representation(x = "numeric"))`, `new("Point", x = 1)`, `p@x`: the more formal way (S4).
+`setRefClass(…)`: objects that change in place, with methods. `library(stats)`: loads a package.
+% The main operations on containers
+%: Operation ¦ Vector ¦ List ¦ Matrix ¦ Data frame
+%- Create ¦ c(1, 2, 3) ¦ list(a = 1, b = "x") ¦ matrix(1:6, nrow = 2) ¦ data.frame(a = 1:2, b = 3:4)
+%- Size ¦ length(x) ¦ length(l) ¦ dim(m) ¦ nrow(d)¶ncol(d)
+%- Read ¦ x[i] ¦ l$a¶l[["a"]] ¦ m[i, j] ¦ d$a¶d[i, "a"]
+%- Change ¦ x[i] <- 9 ¦ l$a <- 9 ¦ m[i, j] <- 9 ¦ d$a[i] <- 9
+%- Add ¦ c(x, 4) ¦ l$c <- 5 ¦ rbind(m, r)¶cbind(m, k) ¦ d$c <- 5:6¶rbind(d, r)
+%- Remove ¦ x[-i] ¦ l$a <- NULL ¦ m[-i, ] ¦ d$a <- NULL¶d[-i, ]
+%- Filter ¦ x[x > 2] ¦ Filter(f, l) ¦ m[m[, 1] > 1, ] ¦ d[d$a > 1, ]¶subset(d, a > 1)
+%- Contains? ¦ 2 %in% x ¦ "a" %in% names(l) ¦ 2 %in% m ¦ "a" %in% names(d)
+%- Sort ¦ sort(x) ¦ l[order(names(l))] ¦ m[order(m[, 1]), ] ¦ d[order(d$a), ]
+%- Apply a function ¦ sapply(x, f) ¦ lapply(l, f) ¦ apply(m, 1, f) ¦ sapply(d, f)

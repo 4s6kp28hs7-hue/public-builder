@@ -1,0 +1,202 @@
+= C | C17 · runs in the app
+@ Basics
+|#include <stdio.h>
+|
+|int main(void) {
+|    int age = 36;
+|    printf("I am %d\n", age);
+|    return 0;               // 0 = all right
+|}
+!
+!!raw
+`// comment`, `/* comment */`: until the end of the line, on more lines. Every command ends with `;`.
+`#include <stdio.h>`: takes a library. `#include "mine.h"`: takes a file of yours.
+`int x = 5, y;`: variables. Without a value they contain anything: always give them one.
+`const int MAX = 10;`: can't be changed. `#define MAX 10`: replaces the word before compiling.
+`+ - * /`, `%` (remainder of integers), `x += 1`, `x++`. `7 / 2` is `3`, `7 / 2.0` is `3.5`.
+`== != < <= > >=`, `&&`, `||`, `!`: comparisons and logic. `0` is false, everything else is true.
+`(double) x`: changes the type. `sizeof(x)`: size in bytes.
+`& | ^ ~ << >>`: operations on bits.
+@ Types
+`char` (1 byte), `short` (2), `int` (4), `long long` (8), `float` (4), `double` (8). `unsigned`: only positive.
+`bool`, `true`, `false`: with `#include <stdbool.h>`.
+`int32_t`, `uint8_t`, `int64_t`: exact sizes, with `#include <stdint.h>`. `size_t`: the type of sizes and indexes.
+`INT_MAX`, `INT_MIN`, `DBL_MAX`: the limits, in `limits.h` and `float.h`.
+`0x1F`, `017`, `'a'`, `1.5f`, `10LL`: hexadecimal, octal, character, float, long long.
+`enum Color { RED, BLUE };`: names for the numbers 0, 1… `typedef unsigned char byte;`: a new name for a type.
+@ Print and read
+`printf("%d %s\n", n, s)`: writes; every `%` takes the next value.
+`%d` int, `%u` unsigned, `%lld` long long, `%zu` size_t, `%f` double, `%e` scientific, `%c` character, `%s` string, `%p` address, `%x` hexadecimal, `%%` a percent sign.
+`%5d`, `%-5d`, `%05d`, `%.2f`, `%8.2f`: at least 5 characters, on the left, with zeros, 2 decimals, both.
+`scanf("%d", &n)`: reads a number; note the `&`. For a `double` use `%lf`. It returns how many values it read.
+|char line[100];
+|int n;
+|if (fgets(line, sizeof line, stdin)) {     // a whole line
+|    line[strcspn(line, "\n")] = '\0';      // without the \n
+|    if (sscanf(line, "%d", &n) == 1) printf("%d\n", n);
+|}
+!assert(n == 42);
+!!in 42\n
+`puts(s)`: writes a string and goes on a new line. `getchar()`, `putchar(c)`: one character.
+@ Conditions and loops
+|if (a > b) {
+|    puts("bigger");
+|} else if (a == b) {
+|    puts("equal");
+|} else {
+|    puts("smaller");
+|}
+!
+!!skip fragment
+|for (int i = 0; i < 3; i++) printf("%d ", i);
+|
+|int n = 3;
+|while (n > 0) n--;
+|do { n++; } while (n < 3);
+|
+|switch (n) {
+|    case 1:
+|    case 2: puts("few"); break;   // without break it goes on
+|    default: puts("many");
+|}
+`cond ? x : y`: a condition inside an expression. `break`: leaves the loop. `continue`: next round.
+@ Functions
+|double area(double w, double h);     // prototype
+|
+|double area(double w, double h) {
+|    return w * h;
+|}
+|void swap(int *a, int *b) {          // changes the originals
+|    int t = *a;
+|    *a = *b;
+|    *b = t;
+|}
+!int t(void) { int a = 1, b = 2; swap(&a, &b); return a; }
+!!top
+The arguments are copied: to change a variable of the caller, pass its address: `swap(&x, &y)`.
+`void`: returns nothing, or has no parameters. `static`: seen only in this file; inside a function, a variable that keeps its value.
+`int (*f)(int, int) = add;`: a pointer to a function, called with `f(1, 2)`.
+`int main(int argc, char *argv[])`: the arguments of the program; `argv[0]` is its name.
+@ Arrays
+`int a[5] = {1, 2, 3};`: 5 integers, the missing ones are `0`. `int a[] = {1, 2, 3};`: as many as the values.
+`a[i]`: from `0` to size − 1. C doesn't check the index: outside there is a wrong result or a crash.
+`sizeof a / sizeof a[0]`: how many items; it doesn't work on an array received by a function, so pass its size too.
+`int m[2][3] = {{1, 2, 3}, {4, 5, 6}};`: rows and columns, read with `m[i][j]`.
+`memcpy(b, a, sizeof a)`: copies an array. `=` doesn't work, and `==` compares the addresses.
+|int compare(const void *x, const void *y) {
+|    int a = *(const int *)x, b = *(const int *)y;
+|    return (a > b) - (a < b);
+|}
+|void sort(int *v, size_t n) {
+|    qsort(v, n, sizeof v[0], compare);
+|}
+!int t(void) { int v[] = {3,1,2}; sort(v, 3); return v[0]; }
+!!top
+@ Strings
+A string is an array of `char` that ends with `'\0'`: `"abc"` takes 4 bytes.
+`char s[20] = "abc";`: can be changed. `const char *s = "abc";`: can't be changed.
+# `#include <string.h>` ↘
+`strlen(s)`: length, without the final zero.
+`strcmp(a, b)`: `0` if they are equal, otherwise negative or positive. Never `a == b`. `strncmp(a, b, n)`: only the first `n`.
+`strcpy(d, s)`, `strcat(d, s)`: copy, add at the end. `d` must be big enough.
+`snprintf(d, sizeof d, "%s-%d", s, n)`: writes in a string without going over its size: the safest way to build one.
+`strchr(s, 'a')`, `strstr(s, "ab")`: address of the first character or piece found, or `NULL`.
+`strtok(s, ",")`, then `strtok(NULL, ",")`: one piece at a time; it changes `s`.
+# `#include <ctype.h>` and `<stdlib.h>` ↘
+`isdigit(c)`, `isalpha(c)`, `isalnum(c)`, `isspace(c)`, `isupper(c)`: checks on a character.
+`toupper(c)`, `tolower(c)`: uppercase, lowercase.
+`atoi(s)`, `atof(s)`: string to number, `0` if it can't. `strtol(s, &end, 10)`: the same, with a way to see the errors.
+!char d[8]; snprintf(d, sizeof d, "%s-%d", "ab", 5); assert(strcmp(d, "ab-5") == 0 && strstr(d, "-5") == d + 2 && toupper('a') == 'A');
+!char *end; assert(strtol("12x", &end, 10) == 12 && *end == 'x'); char q[] = "a,b"; assert(!strcmp(strtok(q, ","), "a") && !strcmp(strtok(NULL, ","), "b"));
+@ Pointers and memory
+`int *p = &x;`: the address of `x`. `*p`: the value there. `p->name`: short for `(*p).name`.
+`NULL`: points to nothing; `*p` on it is a crash. `p + 1`: the next item, not the next byte.
+`a[i]` is `*(a + i)`: the name of an array is the address of its first item.
+|int *v = malloc(10 * sizeof *v);
+|if (v == NULL) return 1;
+|v[0] = 7;
+|int *bigger = realloc(v, 20 * sizeof *v);
+|if (bigger) v = bigger;
+|free(v);
+|v = NULL;
+`malloc(n)`: `n` bytes, not cleaned. `calloc(n, size)`: cleaned with zeros. `realloc(p, n)`: changes the size. `free(p)`: gives them back, once.
+`memset(p, 0, n)`, `memcpy(d, s, n)`, `memmove(d, s, n)`: fill, copy, copy when the two parts overlap.
+@ Structures
+|typedef struct {
+|    char name[20];
+|    int age;
+|} Person;
+|
+|Person p = { .name = "Ada", .age = 36 };
+|Person *q = &p;
+|q->age++;                       // same as p.age++
+|Person copy = p;                // copies everything
+!assert(copy.age == 37);
+--
+|typedef struct Node {           // linked list
+|    int value;
+|    struct Node *next;
+|} Node;
+|
+|Node *push(Node *head, int value) {
+|    Node *n = malloc(sizeof *n);
+|    n->value = value;
+|    n->next = head;
+|    return n;
+|}
+!int t(void) { return push(NULL, 1)->value; }
+!!top
+`union`: its fields share the same memory, only one is valid at a time.
+Two structures can't be compared with `==`: compare their fields.
+@ Files
+|FILE *f = fopen("a.txt", "w");
+|if (f == NULL) {
+|    perror("a.txt");           // says why
+|    return 1;
+|}
+|fprintf(f, "%d\n", 42);
+|fclose(f);
+!f = fopen("a.txt", "r"); int n; assert(fscanf(f, "%d", &n) == 1 && n == 42); fclose(f);
+`"r"` reads, `"w"` writes a new file, `"a"` adds at the end, `"rb"` / `"wb"` bytes.
+`fgets(s, n, f)`: a line, `NULL` at the end of the file. `fscanf(f, "%d", &n)`: values. `fgetc(f)`: a character or `EOF`.
+`fputs(s, f)`, `fprintf(f, …)`: write. `fread(p, size, n, f)`, `fwrite(p, size, n, f)`: blocks of bytes.
+`fseek(f, 0, SEEK_END)`, `ftell(f)`, `rewind(f)`: move, current position, back to the start.
+`remove(s)`, `rename(a, b)`: delete, rename a file.
+@ Numbers and other libraries
+# `#include <math.h>` ↘
+`sqrt(x)`, `pow(x, y)`, `fabs(x)`, `hypot(x, y)`: root, power, absolute value, hypotenuse. For integers `abs(n)`.
+`floor(x)`, `ceil(x)`, `round(x)`, `trunc(x)`, `fmod(x, y)`: below, above, nearest, without decimals, remainder.
+`sin(x)`, `cos(x)`, `tan(x)`, `atan2(y, x)`, `exp(x)`, `log(x)`, `log10(x)`: angles in radians, `log` is natural.
+# `#include <stdlib.h>` and `<time.h>` ↘
+`srand(time(NULL))` once, then `rand() % 6 + 1`: a random number from 1 to 6.
+`time(NULL)`: seconds since 1970. `clock() / (double) CLOCKS_PER_SEC`: seconds used by the program.
+`exit(1)`: ends the program. `assert(x > 0)`: stops it if false, with `assert.h`.
+@ More files and the preprocessor
+|#ifndef SHAPE_H                 // shape.h
+|#define SHAPE_H
+|double area(double w, double h);
+|#endif
+!
+!!top
+`.h` contains prototypes and types, `.c` the code. `extern int n;`: the variable is in another file.
+`#define SQUARE(x) ((x) * (x))`: a macro; keep all the brackets.
+`#ifdef DEBUG` … `#else` … `#endif`: compiles only one part.
+`gcc main.c shape.c -o app && ./app`: compiles more files and runs. `-Wall`: shows the warnings. `-lm`: the math library.
+@ Common errors
+`Segmentation fault` or `memory access out of bounds`: a wrong pointer, or an index outside the array.
+`undefined reference` / `undefined symbol`: the function has a prototype but its code is missing.
+`implicit declaration of function`: an `#include` is missing.
+`if (x = 5)` assigns instead of comparing. `;` right after `for (…)` makes an empty loop.
+A returned pointer to a local variable is no longer valid: use `malloc`.
+More than `INT_MAX` in an `int`: the result isn't defined.
+% What to use for each type
+%: Type ¦ printf ¦ scanf ¦ From a string
+%- int ¦ %d ¦ %d ¦ atoi(s)
+%- unsigned ¦ %u ¦ %u ¦ strtoul(s, &e, 10)
+%- long long ¦ %lld ¦ %lld ¦ strtoll(s, &e, 10)
+%- size_t ¦ %zu ¦ %zu ¦ strtoull(s, &e, 10)
+%- float ¦ %f ¦ %f ¦ strtof(s, &e)
+%- double ¦ %f ¦ %lf ¦ atof(s)
+%- char ¦ %c ¦ " %c" ¦ s[0]
+%- char[] ¦ %s ¦ %19s ¦ strcpy(d, s)
+%- pointer ¦ %p ¦  ¦ 

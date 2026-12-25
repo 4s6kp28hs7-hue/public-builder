@@ -577,7 +577,7 @@ enum SpecialTab: RawRepresentable, Identifiable, Hashable {
     var title: String {
         switch self {
         case .settings: return "Settings"
-        case .cheatSheet: return "Python Cheat Sheet"
+        case .cheatSheet: return "Cheat Sheet"
         case .keybindings: return "Keyboard Shortcuts"
         case .settingsJSON: return "settings.json"
         case .keybindingsJSON: return "keybindings.json"
@@ -1191,6 +1191,7 @@ struct ContentView: View {
         if !specials.contains(t), let j = groups.indices.first(where: { $0 != focusedGroup && groups[$0].specials.contains(t) }) {
             focusGroup(j)
         }
+        if t == .cheatSheet && activeSpecial != t { CheatSheetStore.shared.follow(ws.activeName) }
         if !specials.contains(t) { specials.append(t) }
         activeSpecial = t
         editor.dismissKeyboard()

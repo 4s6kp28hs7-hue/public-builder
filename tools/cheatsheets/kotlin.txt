@@ -1,0 +1,231 @@
+= Kotlin | 2.2 · runs over SSH
+@ Basics
+|fun main() {
+|    val name = "Ada"
+|    println("Hello $name")
+|}
+!
+!!raw
+`// comment`, `/* comment */`: until the end of the line, on more lines. No `;` is needed.
+`val x = 5`: can't be assigned again. `var x = 5`: can be. `val x: Long = 5`: with the type. `const val MAX = 10`: outside functions.
+`println(x)`, `print(x)`: write with and without a new line. `readln()`, `readlnOrNull()`: read a line.
+`"$name is ${age + 1}"`: values inside a string.
+`+ - * /`, `%`, `x += 1`, `x++`: `7 / 2` is `3`, `7 / 2.0` is `3.5`.
+`==`: same value (it calls `equals`). `===`: the same object. `&&`, `||`, `!`: logic. `a to b`: a pair.
+@ Types
+`Int`, `Long` (`5L`), `Double`, `Float` (`1.5f`), `Boolean`, `Char` (`'a'`), `String`, `Any`, `Unit` (nothing).
+`x.toInt()`, `x.toDouble()`, `x.toString()`: always written, there are no automatic changes. `3.9.toInt()` is `3`.
+`"12".toInt()`, `"x".toIntOrNull()`: string to number: `NumberFormatException`, or `null`.
+`x is String`, `x !is Int`, `x as String`, `x as? String`: checks; after `is`, `x` already has that type. `as?` gives `null`.
+`Int.MAX_VALUE`, `1_000_000`, `0xff`, `0b101`, `x and y`, `x shl 2`: limit, ways to write numbers, operations on bits.
+# Null
+`String?`: can be `null`; without `?` it can't.
+`s?.length`: `null` if `s` is `null`. `s ?: "none"`: a default. `s!!`: stops if it is `null`. `s?.let { println(it) }`: only if there is one.
+!val z: String? = null; check((z?.length ?: 0) == 0 && "x".toIntOrNull() == null && 3.9.toInt() == 3 && (5 as Any as? String) == null)
+@ Conditions and loops
+|val a = 2
+|if (a > 1) {
+|    println("bigger")
+|} else {
+|    println("smaller")
+|}
+|val kind = if (a > 1) "many" else "one"       // gives a value
+|
+|for (i in 0..<3) println(i)                   // 0 1 2
+|for (i in 1..3) println(i)                    // 1 2 3
+|for (i in 10 downTo 1 step 3) println(i)
+|for (x in listOf("a", "b")) println(x)
+|for ((i, x) in listOf("a", "b").withIndex()) println("$i $x")
+|repeat(3) { println(it) }
+|
+|var n = 3
+|while (n > 0) n--
+|do { n++ } while (n < 3)
+!check(kind == "many" && n == 3)
+|val x: Any = 7
+|val text = when (x) {
+|    0 -> "zero"
+|    in 1..9 -> "small"
+|    is String -> "text of ${x.length}"
+|    else -> "other"
+|}
+|val sign = when {                             // instead of many if
+|    n < 0 -> "negative"
+|    else -> "positive"
+|}
+!val n2 = n; check(text == "small" && sign == "positive")
+`break`, `continue`, `break@outer` with `outer@ for (…)`: leaves, next round, leaves the outside loop.
+@ Functions
+|fun area(w: Double, h: Double = 1.0): Double {
+|    return w * h
+|}
+|fun double(x: Int) = x * 2                    // on one line
+|fun sum(vararg values: Int) = values.sum()
+|fun <T> first(list: List<T>): T = list[0]
+|fun String.shout() = uppercase() + "!"        // new method
+|infix fun Int.plusTwice(x: Int) = this + x * 2
+!val t1 = run { check(area(h = 2.0, w = 3.0) == 6.0 && sum(1, 2) == 3 && "a".shout() == "A!" && (1 plusTwice 2) == 5 && sum(*intArrayOf(1, 2)) == 3) }
+!!top
+`area(h = 2.0, w = 3.0)`: with the names. `sum(*array)`: the items of an array.
+|val twice: (Int) -> Int = { x -> x * 2 }
+|val add = { a: Int, b: Int -> a + b }
+|fun apply(x: Int, f: (Int) -> Int) = f(x)
+|apply(5) { it * 3 }                           // it = the only one
+|apply(5, twice)
+|listOf("a").map(String::uppercase)            // existing method
+!check(apply(5) { it * 3 } == 15 && add(1, 2) == 3)
+`x.let { … }`, `x.also { … }`: with `it`; result of the block, or `x`. `x.apply { … }`, `x.run { … }`: with `this`; `x`, or the result. `with(x) { … }`.
+@ Strings
+`s.length`, `s[0]`, `s.first()`, `s.last()`, `s.isEmpty()`, `s.isBlank()`: length, characters, empty, only spaces.
+`s.substring(1, 3)`, `s.take(3)`, `s.drop(1)`, `s.takeLast(2)`: pieces; the end is excluded.
+`s.uppercase()`, `s.lowercase()`, `s.trim()`, `s.reversed()`, `s.repeat(3)`, `s.replaceFirstChar { it.uppercase() }`.
+`"a" in s`, `s.startsWith(t)`, `s.endsWith(t)`, `s.indexOf(t)`, `s.count { it == 'a' }`: `-1` if it isn't there.
+`s.replace("a", "b")`, `s.split(",")`, `s.lines()`, `list.joinToString(", ")`: replace, pieces, lines, joined.
+`s.padStart(5, '0')`, `"%.2f %05d".format(x, n)`: fill, with a format. `c.isDigit()`, `c.digitToInt()`, `c.code`: for a character.
+`s.removePrefix("a")`, `s.substringBefore("=")`, `s.substringAfter("=")`: parts of a text.
+|val text = """
+|    More lines,
+|      with their spaces
+|""".trimIndent()
+|val b = StringBuilder()
+|for (i in 1..3) b.append(i).append(' ')
+|val made = buildString { append("a"); append(1) }
+!check(text.startsWith("More") && b.toString() == "1 2 3 " && made == "a1" && "k=v".substringAfter("=") == "v" && "7".padStart(3, '0') == "007")
+`Regex("\\d+").findAll(s)`, `s.matches(Regex("[a-z]+"))`, `s.replace(Regex("\\s+"), " ")`: patterns.
+!check(Regex("\\d+").findAll("a1b22").map { it.value }.toList() == listOf("1", "22"))
+@ Lists, maps and sets
+`listOf(1, 2)`: can't be changed. `mutableListOf(1, 2)`: can be. The same with `mapOf`, `setOf`. `emptyList<Int>()`.
+`arrayOf(1, 2)`, `intArrayOf(1, 2)`, `IntArray(5)`, `Array(3) { it * 2 }`: arrays, five zeros, from a function.
+`l[0]`, `l.getOrNull(9)`, `l.first()`, `l.last()`, `l.size`, `l.indices`: read, without errors, first, last, how many, positions.
+`l.add(x)`, `l.add(i, x)`, `l[i] = x`, `l.remove(x)`, `l.removeAt(i)`, `l.removeAll { it < 0 }`, `l += x`: only for the ones that can change.
+`x in l`, `l.indexOf(x)`, `l + x`, `l - x`, `l.subList(1, 3)`: is it there, where, new lists.
+`val (a, b) = l`: takes the values apart. `List(3) { MutableList(4) { 0 } }`: rows and columns.
+|val ages = mutableMapOf("Ada" to 36)
+|ages["Bo"] = 20                               // adds or changes
+|ages["Bo"]                                    // Int?
+|ages.getOrDefault("Cy", 0)
+|for ((name, age) in ages) println("$name $age")
+|
+|val counts = mutableMapOf<Char, Int>()
+|for (c in "banana") counts[c] = (counts[c] ?: 0) + 1
+!check(counts['a'] == 3 && ages.size == 2)
+`m.containsKey(k)` or `k in m`, `m.remove(k)`, `m.keys`, `m.values`, `m.getOrPut(k) { mutableListOf() }.add(v)`.
+`s union t`, `s intersect t`, `s subtract t`: sets. `ArrayDeque<Int>()`: `addLast`, `removeFirst`, for stacks and queues.
+# With a function for every item
+|data class Person(val name: String, val age: Int)
+|val people = listOf(Person("Ada", 36), Person("Bo", 20))
+|
+|people.filter { it.age > 30 }.map { it.name }   // [Ada]
+|people.sortedBy { it.age }
+|people.sortedWith(compareBy({ -it.age }, { it.name }))
+|people.groupBy { it.age > 30 }
+|people.maxBy { it.age }.name
+|people.associate { it.name to it.age }          // a map
+!check(people.sortedBy { it.age }[0].name == "Bo" && people.associate { it.name to it.age }["Ada"] == 36)
+`any`, `all`, `none`, `count`, `find`, `partition`: checks, how many, first or `null`, two lists.
+`sum`, `sumOf { it.age }`, `average`, `min`, `max`, `minOrNull`, `fold(0) { a, x -> a + x }`, `reduce`: one value.
+`sorted`, `sortedDescending`, `reversed`, `distinct`, `take`, `drop`, `zip`, `flatten`, `flatMap`, `chunked(2)`, `windowed(2)`, `shuffled`, `random`.
+`l.asSequence()`: one item at a time, for long lists. `generateSequence(1) { it * 2 }.take(5).toList()`.
+@ Classes
+|open class Animal(val name: String, var age: Int = 0) {
+|    init { require(name.isNotEmpty()) }
+|
+|    val isOld: Boolean get() = age > 10       // calculated
+|    var nick = name
+|        set(value) { field = value.trim() }
+|
+|    open fun speak() = "..."
+|    override fun toString() = name
+|
+|    companion object {                        // of the class
+|        var count = 0
+|        fun create() = Animal("New")
+|    }
+|}
+|class Dog(name: String, private val breed: String) : Animal(name) {
+|    override fun speak() = super.speak() + "Woof"
+|}
+!val t2 = run { val d = Dog("Rex", "x"); d.nick = " R "; check(d.speak() == "...Woof" && d.nick == "R" && !d.isOld && Animal.create().name == "New") }
+!!top
+`Dog("Rex", "pug")`: no `new`. Classes and methods can be extended only if they are `open`. `private`, `protected`, `internal`, `public` (the default).
+`abstract class`, `interface`: to be completed by others. `lateinit var x: T`, `val x by lazy { … }`: given later, calculated the first time.
+|data class Point(val x: Int, val y: Int) {     // ==, toString…
+|    operator fun plus(o: Point) = Point(x + o.x, y + o.y)
+|}
+|val p = Point(1, 2).copy(y = 5)
+|
+|enum class Color(val code: String) { RED("#f00"), BLUE("#00f") }
+|object Settings { var dark = true }            // only one
+|
+|sealed interface Shape
+|data class Circle(val r: Double) : Shape
+|data class Box(val w: Double, val h: Double) : Shape
+|fun size(s: Shape) = when (s) {                // no else needed
+|    is Circle -> 3.14 * s.r * s.r
+|    is Box -> s.w * s.h
+|}
+!val t3 = run { check(p + p == Point(2, 10) && size(Box(2.0, 3.0)) == 6.0 && Color.valueOf("RED").code == "#f00" && Color.entries.size == 2) }
+!!top
+`val (x, y) = p`: takes the fields apart, inside a function. `Color.entries`, `Color.valueOf("RED")`, `c.name`, `c.ordinal`: all, from the name, name, position.
+@ Errors
+|try {
+|    "x".toInt()
+|} catch (e: NumberFormatException) {
+|    println(e.message)
+|} finally {
+|    println("always")
+|}
+|val n = try { "x".toInt() } catch (e: Exception) { 0 }
+!check(n == 0)
+`throw IllegalArgumentException("message")`: raises an error. `require(x > 0) { "message" }`, `check(ok)`, `error("message")`: in short.
+`runCatching { f() }.getOrElse { 0 }`: the result or a default. `class MyError(m: String) : Exception(m)`: your own error.
+`NullPointerException`: from `!!`. `IndexOutOfBoundsException`, `NoSuchElementException`: outside the list, `first()` of an empty one.
+`Unresolved reference`: the name doesn't exist. `Type mismatch`: a conversion is missing. `Only safe (?.) … calls are allowed`: it may be `null`.
+`Val cannot be reassigned`: use `var`.
+@ Files, numbers, time
+|import java.io.File
+|
+|val f = File("a.txt")
+|f.writeText("first\nsecond\n")
+|f.appendText("third\n")
+|f.readText()
+|f.readLines()                                 // List<String>
+|f.forEachLine { println(it) }
+|f.bufferedReader().use { println(it.readLine()) }  // closes
+!
+!!skip import and code
+`f.exists()`, `f.delete()`, `File(dir, "a.txt")`, `f.name`, `f.extension`, `f.listFiles()`: files and folders.
+`kotlin.math.sqrt(x)`, `abs(x)`, `x.pow(2)`, `round(x)`, `x.roundToInt()`, `maxOf(a, b)`, `x.coerceIn(1, 6)`, `PI`: with `import kotlin.math.*`.
+`(1..6).random()`, `Random.nextDouble()`: random. `System.currentTimeMillis()`, `measureTimeMillis { … }`: time.
+`java.time.LocalDate.of(2026, 12, 25).plusDays(7)`: dates, as in Java: all its classes can be used.
+!check((1..6).random() in 1..6 && 10.coerceIn(1, 6) == 6 && java.time.LocalDate.of(2026, 12, 25).plusDays(7).year == 2027)
+@ Coroutines
+|import kotlinx.coroutines.*
+|
+|suspend fun load(): Int {
+|    delay(100)                                // waits, no block
+|    return 42
+|}
+|fun main() = runBlocking {
+|    val a = async { load() }
+|    val b = async { load() }                  // together
+|    println(a.await() + b.await())
+|    launch { println("no result") }
+|}
+!
+!!skip needs a library
+They need the library `kotlinx-coroutines-core`. `withContext(Dispatchers.IO) { … }`: on another thread. `flow { emit(1) }`: values one at a time.
+`sequence { yield(1) }`: values one at a time, without libraries.
+`kotlinc main.kt -include-runtime -d main.jar && java -jar main.jar`: compiles and runs.
+% The main operations on containers
+%: Operation ¦ List ¦ MutableList ¦ Map ¦ Set
+%- Create ¦ listOf(1, 2) ¦ mutableListOf(1, 2) ¦ mapOf("a" to 1)¶mutableMapOf("a" to 1) ¦ setOf(1, 2)¶mutableSetOf(1, 2)
+%- How many ¦ l.size ¦ l.size ¦ m.size ¦ s.size
+%- Read ¦ l[i]¶l.getOrNull(i) ¦ l[i] ¦ m[k]¶m.getValue(k) ¦ 
+%- Change ¦  ¦ l[i] = x ¦ m[k] = x ¦ 
+%- Add ¦ l + x ¦ l.add(x)¶l.add(i, x) ¦ m[k] = x ¦ s.add(x)
+%- Remove ¦ l - x ¦ l.remove(x)¶l.removeAt(i) ¦ m.remove(k) ¦ s.remove(x)
+%- Contains? ¦ x in l ¦ x in l ¦ k in m¶m.containsValue(x) ¦ x in s
+%- Join two ¦ a + b ¦ l.addAll(b) ¦ m + n ¦ a union b
+%- Sort ¦ l.sorted() ¦ l.sort() ¦ m.toSortedMap() ¦ s.sorted()
+%- Walk ¦ for (x in l) ¦ for (x in l) ¦ for ((k, v) in m) ¦ for (x in s)

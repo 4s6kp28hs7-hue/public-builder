@@ -1,0 +1,298 @@
+= Swift | 6 · runs over SSH
+@ Basics
+|let name = "Ada"
+|print("Hello \(name)")
+`// comment`, `/* comment */`: until the end of the line, on more lines. No `;` is needed. `/// text` documents what follows.
+`let x = 5`: can't be changed. `var x = 5`: can be. `let x: Double = 5`: with the type.
+`import Foundation`: dates, files, formats, JSON.
+`print(a, b, separator: ", ", terminator: "")`: writes. `readLine()`: a line, or `nil` at the end.
+`"\(name) is \(age + 1)"`: values inside a string.
+`+ - * /`, `%`, `x += 1`: there is no `x++`. `7 / 2` is `3`, `7.0 / 2` is `3.5`; the types must be the same.
+`== != < <= > >=`, `&&`, `||`, `!`: comparisons and logic. `===`: the same object.
+`(name: "Ada", age: 36)`: a tuple: `p.name`, or `let (n, a) = p`. `typealias ID = Int`: another name.
+@ Types and optionals
+`Int`, `Double`, `Float`, `Bool`, `String`, `Character`, `UInt8`, `Int64`, `Any`, `Void`.
+`Double(n)`, `Int(3.9)` (`3`), `String(n)`: conversions, always written. `Int("12")`: optional, `nil` if it can't.
+`Int.max`, `1_000_000`, `0xff`, `0b101`: limit, ways to write numbers. `x &+ y`: goes over the limit without stopping.
+`x.rounded()`, `x.squareRoot()`, `abs(x)`, `min(a, b)`, `max(a, b)`, `pow(x, 2)`, `Double.pi`: numbers.
+`Int.random(in: 1...6)`, `Double.random(in: 0..<1)`, `Bool.random()`: random.
+# Optionals
+`var s: String?`: a value or `nil`. `s ?? "none"`: a default. `s?.count`: `nil` if `s` is `nil`. `s!`: stops if it is `nil`.
+|let text: String? = "12"
+|if let text {                       // only if there is one
+|    print(text.count)
+|}
+|func half(_ s: String?) -> Int? {
+|    guard let s, let n = Int(s) else { return nil }
+|    return n / 2                    // s and n can be used here
+|}
+!precondition(half(text) == 6 && half("x") == nil && Int(3.9) == 3)
+`x as? Dog`, `x as! Dog`, `x is Dog`: tries, forces, checks the type.
+@ Conditions and loops
+|let a = 2
+|if a > 1 {
+|    print("bigger")
+|} else if a == 1 {
+|    print("equal")
+|} else {
+|    print("smaller")
+|}
+|let kind = if a > 1 { "many" } else { "one" }    // a value
+|
+|for i in 0..<3 { print(i) }                      // 0 1 2
+|for i in 1...3 { print(i) }                      // 1 2 3
+|for i in stride(from: 10, to: 0, by: -3) { print(i) }
+|for x in ["a", "b"] where x != "a" { print(x) }
+|for (i, x) in ["a", "b"].enumerated() { print(i, x) }
+|
+|var n = 3
+|while n > 0 { n -= 1 }
+|repeat { n += 1 } while n < 3
+!precondition(kind == "many" && n == 3)
+`cond ? x : y`: a condition inside an expression. `break`, `continue`, `break outer` with `outer: for …`.
+|let point = (2, 0)
+|switch point {
+|case (0, 0): print("origin")
+|case (let x, 0): print("on the x axis at \(x)")
+|case let (x, y) where x == y: print("diagonal")
+|default: print("elsewhere")
+|}
+|let size = switch n {
+|case ..<0: "negative"
+|case 0, 1: "small"
+|case 2...9: "medium"
+|default: "big"
+|}
+!precondition(size == "medium")
+`switch` must cover every case and doesn't go on to the next one; `fallthrough` does it on purpose.
+@ Functions and closures
+|func area(width: Double, height: Double = 1) -> Double {
+|    width * height                  // one line: no return
+|}
+|area(width: 3)
+|
+|func move(_ x: Int, by amount: Int) -> Int { x + amount }
+|move(5, by: 2)                      // names outside and inside
+|
+|func sum(_ values: Int...) -> Int { values.reduce(0, +) }
+|func swapThem(_ a: inout Int, _ b: inout Int) { (a, b) = (b, a) }
+|var p = 1, q = 2
+|swapThem(&p, &q)
+!precondition(p == 2 && sum(1, 2, 3) == 6 && move(5, by: 2) == 7 && area(width: 3) == 3)
+|let double = { (x: Int) -> Int in x * 2 }
+|let add: (Int, Int) -> Int = { $0 + $1 }
+|func apply(_ x: Int, _ f: (Int) -> Int) -> Int { f(x) }
+|apply(5) { $0 * 3 }                 // the closure goes outside
+!precondition(apply(5, double) == 10 && add(1, 2) == 3)
+`@escaping`: the closure is kept for later. `[weak self] in`: doesn't keep the object alive. `defer { … }`: at the end of the block.
+|func biggest<T: Comparable>(_ list: [T]) -> T? {
+|    var best = list.first
+|    for x in list where x > best! { best = x }
+|    return best
+|}
+!precondition(biggest([1, 3, 2]) == 3 && biggest([Int]()) == nil)
+@ Strings
+`s.count`, `s.isEmpty`, `s.first`, `s.last`: length, empty, first and last character (optional).
+`s.uppercased()`, `s.lowercased()`, `s.capitalized`, `String(s.reversed())`: changes.
+`s.contains("a")`, `s.hasPrefix("a")`, `s.hasSuffix("a")`: is it there, starts, ends.
+`s + t`, `s += "a"`, `s.append("a")`, `String(repeating: "-", count: 5)`: join, add, repeat.
+`s.split(separator: ",")`, `s.components(separatedBy: ", ")`, `list.joined(separator: ", ")`: pieces, joined.
+`s.prefix(3)`, `s.suffix(3)`, `s.dropFirst()`, `s.dropLast(2)`: pieces; `String(…)` makes a string from them.
+`s.replacingOccurrences(of: "a", with: "b")`, `s.trimmingCharacters(in: .whitespacesAndNewlines)`: with Foundation.
+`Array(s)[2]`: the third character; `s[2]` doesn't exist. `s[s.index(s.startIndex, offsetBy: 2)]`: the same.
+`String(format: "%.2f %05d", x, n)`, `c.isNumber`, `c.isLetter`, `c.asciiValue`: with a format; for a character.
+|let long = """
+|    More lines,
+|      with their spaces
+|    """
+!import Foundation
+!precondition(long.hasPrefix("More") && Array("hello")[2] == "l" && String("hello".prefix(3)) == "hel" && String(format: "%.2f %05d", 1.5, 7) == "1.50 00007")
+`s.matches(of: /\d+/)`, `s.firstMatch(of: /(\d+)-(\w+)/)`, `s.replacing(/\s+/, with: " ")`: patterns; the groups are `m.1`, `m.2`.
+@ Arrays, dictionaries, sets
+`[1, 2, 3]`, `[Int]()`, `Array(repeating: 0, count: 5)`, `Array(1...5)`: ways to create them.
+`a[0]`, `a.first`, `a.last`, `a[1...]`, `a.count`, `a.isEmpty`: outside the program stops; `first` and `last` are optional.
+`a.append(x)`, `a += [x, y]`, `a.insert(x, at: 0)`, `a[0] = x`: add, more than one, at a position, change.
+`a.remove(at: i)`, `a.removeLast()`, `a.removeAll { $0 < 0 }`: remove.
+`a.contains(x)`, `a.firstIndex(of: x)`, `a.contains { $0 > 2 }`: is it there, where (optional), by a test.
+`a.sort()`, `a.sorted(by: >)`, `a.reversed()`, `a.shuffled()`, `a.randomElement()`, `a.swapAt(0, 1)`.
+Arrays, dictionaries and strings are copied when they are assigned.
+|struct Person { let name: String; let age: Int }
+|let people = [Person(name: "Ada", age: 36), Person(name: "Bo", age: 20)]
+|
+|let names = people.filter { $0.age > 30 }.map(\.name)
+|let byAge = people.sorted { $0.age < $1.age }
+|let total = people.reduce(0) { $0 + $1.age }
+|let groups = Dictionary(grouping: people) { $0.age > 30 }
+|let oldest = people.max { $0.age < $1.age }
+!precondition(names == ["Ada"] && byAge[0].name == "Bo" && total == 56 && groups[true]!.count == 1 && oldest!.age == 36)
+`compactMap { Int($0) }`, `flatMap`, `forEach`, `allSatisfy`, `zip(a, b)`, `prefix(while:)`: without `nil`, one list from many, for each, all, pairs.
+|var ages = ["Ada": 36, "Bo": 20]
+|ages["Cleo"] = 5                    // adds or changes
+|ages["Bo"] = nil                    // removes
+|ages["Zed", default: 0] += 1        // counts
+|for (name, age) in ages.sorted(by: { $0.key < $1.key }) {
+|    print(name, age)
+|}
+!precondition(ages.count == 3 && ages["Zed"] == 1 && ages["Bo"] == nil)
+`d[k]`: optional. `d.keys`, `d.values`, `d.count`, `d.removeValue(forKey: k)`, `d.mapValues { $0 * 2 }`.
+`Set([1, 2])`: `insert`, `contains`, `remove`, `union`, `intersection`, `subtracting`, `isSubset(of:)`.
+@ Structs and classes
+|struct Point {                      // copied
+|    var x = 0.0, y = 0.0
+|    static let origin = Point()
+|
+|    var length: Double { (x * x + y * y).squareRoot() }
+|    mutating func shift(by dx: Double) { x += dx }
+|    static func + (a: Point, b: Point) -> Point {
+|        Point(x: a.x + b.x, y: a.y + b.y)
+|    }
+|}
+!var pt = Point(x: 3, y: 4); precondition(pt.length == 5); pt.shift(by: 1); precondition((pt + Point.origin).x == 4)
+--
+|class Animal {                      // shared
+|    let name: String
+|    private(set) var age = 0 {
+|        didSet { print("age is now \(age)") }
+|    }
+|    init(name: String) { self.name = name }
+|    deinit { print("freed") }
+|    func grow() { age += 1 }
+|    func speak() -> String { "..." }
+|}
+|final class Dog: Animal {
+|    let breed: String
+|    init(name: String, breed: String) {
+|        self.breed = breed          // first its own values
+|        super.init(name: name)
+|    }
+|    override func speak() -> String { super.speak() + "Woof" }
+|}
+!let d = Dog(name: "Rex", breed: "x"); d.grow(); precondition(d.speak() == "...Woof" && d.age == 1)
+`private`, `fileprivate`, `internal` (the default), `public`: only here, in the file, in the module, everybody.
+`lazy var`: calculated the first time. `weak var`: doesn't keep the object alive. `convenience init`, `required init`, `init?`: may give `nil`.
+`subscript(i: Int) -> T { … }`: what `x[i]` does. `extension String { … }`: adds methods to a type.
+@ Enums and protocols
+|enum Shape {
+|    case circle(radius: Double)
+|    case box(Double, Double)
+|    case none
+|
+|    var area: Double {
+|        switch self {
+|        case .circle(let r): 3.14 * r * r
+|        case let .box(w, h): w * h
+|        case .none: 0
+|        }
+|    }
+|}
+|enum Color: String, CaseIterable { case red, blue }
+|Color(rawValue: "red")              // optional
+|Color.allCases.count                // 2
+|if case .box(let w, _) = Shape.box(2, 3) { print(w) }
+!precondition(Shape.box(2, 3).area == 6 && Color(rawValue: "x") == nil && Color.blue.rawValue == "blue")
+|protocol Named {
+|    var name: String { get }
+|    func hello() -> String
+|}
+|extension Named {
+|    func hello() -> String { "I am \(name)" }    // default
+|}
+|struct User: Named, Codable, Hashable, Comparable {
+|    var name: String
+|    static func < (a: User, b: User) -> Bool { a.name < b.name }
+|}
+|let anyone: [any Named] = [User(name: "Ada")]
+|func show(_ x: some Named) { print(x.hello()) }
+!show(User(name: "Bo")); precondition(User(name: "A") < User(name: "B") && anyone[0].hello() == "I am Ada")
+`Equatable` (`==`), `Hashable` (keys), `Comparable` (`<`), `Identifiable` (`id`), `Codable` (JSON), `CustomStringConvertible` (`description`), `Sendable`.
+`some P`: one type that isn't named. `any P`: different types together. `associatedtype Item`: a type to be chosen.
+@ Errors
+|enum LoadError: Error { case missing, broken(code: Int) }
+|
+|func load(_ n: Int) throws -> String {
+|    if n == 0 { throw LoadError.missing }
+|    if n < 0 { throw LoadError.broken(code: n) }
+|    return "ok"
+|}
+|do {
+|    print(try load(1))
+|    _ = try load(-5)
+|} catch LoadError.missing {
+|    print("missing")
+|} catch {
+|    print("error:", error)
+|}
+|let maybe = try? load(0)            // nil
+!precondition(maybe == nil)
+`try!`: stops if there is an error. `Result<T, Error>`: `.success(x)`, `.failure(e)`, `try r.get()`.
+`fatalError("message")`, `precondition(x > 0)`, `assert(x > 0)`: stop the program; the last one only in tests.
+`Unexpectedly found nil`: a `!` on a missing value. `Index out of range`: outside the array.
+`Value of optional type must be unwrapped`: use `if let`, `guard let` or `??`. `Cannot find 'x' in scope`: a typo.
+@ async and await
+|func load(_ n: Int) async throws -> Int {
+|    try await Task.sleep(for: .milliseconds(10))
+|    return n * 2
+|}
+|async let a = load(1)
+|async let b = load(2)               // together
+|print(try await a + b)
+|
+|let all = try await withThrowingTaskGroup(of: Int.self) { group in
+|    for i in 1...3 { group.addTask { try await load(i) } }
+|    return try await group.reduce(0, +)
+|}
+|actor Counter {                     // one at a time
+|    var value = 0
+|    func add() { value += 1 }
+|}
+|let c = Counter()
+|await c.add()
+!let v = await c.value; precondition(all == 12 && v == 1)
+`Task { await f() }`: starts it from normal code. `@MainActor`: on the main thread, for the interface. `for await x in stream`.
+@ Files, JSON, dates
+|import Foundation
+|
+|let url = URL(fileURLWithPath: "a.txt")
+|try "first\nsecond\n".write(to: url, atomically: true, encoding: .utf8)
+|let text = try String(contentsOf: url, encoding: .utf8)
+|for line in text.split(separator: "\n") { print(line) }
+|
+|struct User: Codable { var name: String; var age: Int? }
+|let data = try JSONEncoder().encode(User(name: "Ada"))
+|let user = try JSONDecoder().decode(User.self, from: data)
+!precondition(user.name == "Ada" && text.count == 13)
+`FileManager.default.fileExists(atPath: p)`, `.removeItem(at: url)`, `.contentsOfDirectory(atPath: p)`: files and folders.
+`Date()`, `Date().addingTimeInterval(3600)`, `Calendar.current.date(byAdding: .day, value: 7, to: d)`: now, in an hour, in 7 days.
+`d.formatted(date: .numeric, time: .shortened)`, `DateFormatter()` with `dateFormat = "dd/MM/yyyy"`: to text.
+`CommandLine.arguments`, `exit(1)`: arguments, ends. `swift a.swift`, `swiftc a.swift -o a`: run, compile.
+@ SwiftUI in short
+|struct CounterView: View {
+|    @State private var count = 0
+|
+|    var body: some View {
+|        VStack(spacing: 12) {
+|            Text("Count: \(count)").font(.title)
+|            Button("Add") { count += 1 }
+|        }
+|        .padding()
+|    }
+|}
+!
+!!skip needs an Apple system
+`@State`: a value of the view. `@Binding`: one of the parent, passed with `$count`. `@Observable class`: data shared by views.
+`HStack`, `VStack`, `ZStack`, `List`, `ForEach(items) { … }`, `NavigationStack`, `TextField("Name", text: $name)`, `Toggle`, `Image(systemName: "star")`.
+`.task { await load() }`, `.onAppear { }`, `.onChange(of: x) { }`, `.sheet(isPresented: $show) { }`: when something happens.
+% The main operations on containers
+%: Operation ¦ Array ¦ Dictionary ¦ Set ¦ String
+%- Create ¦ [1, 2] ¦ ["a": 1] ¦ Set([1, 2]) ¦ "abc"
+%- Create empty ¦ [Int]() ¦ [String: Int]() ¦ Set<Int>() ¦ ""
+%- How many ¦ a.count ¦ d.count ¦ s.count ¦ t.count
+%- Read ¦ a[i]¶a.first ¦ d[k]¶d[k, default: 0] ¦  ¦ Array(t)[i]
+%- Change ¦ a[i] = x ¦ d[k] = x ¦  ¦ 
+%- Add ¦ a.append(x)¶a.insert(x, at: i) ¦ d[k] = x ¦ s.insert(x) ¦ t.append("d")
+%- Remove ¦ a.remove(at: i)¶a.removeLast() ¦ d[k] = nil ¦ s.remove(x) ¦ t.removeLast()
+%- Contains? ¦ a.contains(x) ¦ d[k] != nil ¦ s.contains(x) ¦ t.contains("a")
+%- Join two ¦ a + b ¦ d.merging(e) { $1 } ¦ s.union(r) ¦ t + u
+%- Sort ¦ a.sorted() ¦ d.sorted { $0.key < $1.key } ¦ s.sorted() ¦ String(t.sorted())
+%- Reverse ¦ Array(a.reversed()) ¦  ¦  ¦ String(t.reversed())
+%- Walk ¦ for x in a ¦ for (k, v) in d ¦ for x in s ¦ for c in t

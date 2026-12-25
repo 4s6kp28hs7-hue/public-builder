@@ -1,0 +1,233 @@
+= PHP | 8.5 · runs in the app
+@ Basics
+|<?php
+|declare(strict_types=1);      // no automatic changes of type
+|
+|$name = "Ada";
+|echo "Hello $name\n";
+!
+!!raw
+Every variable starts with `$`, every command ends with `;`. A file with only PHP doesn't need `?>` at the end.
+`// comment`, `# comment`, `/* comment */`: until the end of the line, on more lines.
+`echo $a, $b;`: writes. `print_r($x)`, `var_dump($x)`: show an array, a value with its type.
+`const MAX = 10;`, `define('MAX', 10);`: can't be changed; used without `$`.
+`===`, `!==`: same value and type. Avoid `==`, which converts: `"1" == 1` is true. `<=>`: `-1`, `0` or `1`.
+`&&`, `||`, `!`: and, or, not. `+ - * /`, `%`, `**` (power), `intdiv(7, 2)`: `7 / 2` is `3.5`.
+`.`: joins strings. `$s .= "x"`, `$n += 1`, `$n++`: change a variable from its value.
+`$a ?? $b`: `$b` if `$a` is missing or `null`. `$a ??= 1`: gives a value only then. `$o?->name`: `null` if `$o` is `null`.
+False in a condition: `false`, `0`, `0.0`, `""`, `"0"`, `[]`, `null`.
+# Types
+`int`, `float`, `string`, `bool`, `array`, `object`, `null`: `gettype($x)` or `get_debug_type($x)` says which.
+`(int) "12abc"`: `12`. `(float)`, `(string)`, `(bool)`, `(array)`: conversions.
+`is_int($x)`, `is_string($x)`, `is_array($x)`, `is_numeric($x)`, `is_null($x)`: checks.
+`isset($x)`: exists and isn't `null`. `empty($x)`: missing or false. `unset($x)`: removes it.
+@ Conditions and loops
+|if ($a > $b) {
+|    echo "bigger";
+|} elseif ($a === $b) {
+|    echo "equal";
+|} else {
+|    echo "smaller";
+|}
+!
+!!skip fragment
+|for ($i = 0; $i < 3; $i++) echo $i;
+|foreach (["a", "b"] as $x) echo $x;
+|foreach (["Ada" => 36] as $name => $age) echo "$name $age";
+|
+|$n = 3;
+|while ($n > 0) $n--;
+|do { $n++; } while ($n < 3);
+`$cond ? $x : $y`, `$x ?: $y`: a condition inside an expression, `$y` if `$x` is false.
+`break`: leaves the loop (`break 2` leaves two). `continue`: next round.
+|$kind = match (true) {
+|    $n < 0 => "negative",
+|    $n === 0, $n === 1 => "small",
+|    default => "big",
+|};
+!
+!!skip fragment
+`match` compares with `===` and gives a value; without a case that fits it throws an error. `switch` compares with `==` and needs `break`.
+`foreach ($list as &$x)`: changes the items; then `unset($x)`.
+@ Functions
+|function area(float $w, float $h = 1): float {
+|    return $w * $h;
+|}
+|function sum(int ...$values): int {
+|    return array_sum($values);
+|}
+|function find(int $id): ?string { return null; }   // or null
+|function show(int|string $x): void { echo $x; }
+|
+|area(3);
+|area(h: 2, w: 3);             // with the names
+|sum(...[1, 2, 3]);            // the items of an array
+!assert(area(h: 2, w: 3) === 6.0 && sum(...[1, 2, 3]) === 6);
+|$limit = 10;
+|$small = fn($x) => $x < $limit;             // sees $limit
+|$add = function ($x) use (&$limit) { $limit += $x; };
+|$upper = strtoupper(...);                   // an existing one
+!$add(5); assert($limit === 15 && $upper("a") === "A" && $small(3));
+A function doesn't see the variables outside: pass them, or use `global $x;`. `static $n = 0;`: keeps its value.
+`$s |> trim(...) |> strtoupper(...)`: passes the value from one function to the next (from 8.5).
+`function f(array &$list)`: changes the original.
+|function countdown(int $n) {
+|    while ($n > 0) yield $n--;
+|}
+|foreach (countdown(3) as $n) echo $n;       // 321
+@ Strings
+`"Hi $name {$a['key']} \n"`: double quotes read variables and `\n`. `'$x'`: single quotes don't.
+|$text = <<<END
+|    Hello $name,
+|      more lines.
+|    END;
+!
+!!skip fragment
+`strlen($s)`, `mb_strlen($s)`: bytes, characters. For accents use the functions with `mb_`: `mb_strtoupper`, `mb_substr`, `mb_str_split`.
+`$s[0]`, `$s[-1]`: first and last byte.
+`substr($s, 1, 3)`: 3 characters from the second. `strpos($s, $t)`: position, or `false`: check it with `===`.
+`str_contains($s, $t)`, `str_starts_with($s, $t)`, `str_ends_with($s, $t)`: `true` or `false`.
+`str_replace($a, $b, $s)`: replaces all. `substr_count($s, $t)`: how many.
+`strtoupper($s)`, `strtolower($s)`, `ucfirst($s)`, `ucwords($s)`: uppercase, lowercase, first letter, of every word.
+`trim($s)`, `ltrim($s)`, `rtrim($s, "/")`: without spaces, or without those characters.
+`explode(",", $s)`, `implode(", ", $list)`: pieces, joined. `str_split($s, 2)`: pieces of 2.
+`str_pad($s, 5, "0", STR_PAD_LEFT)`, `str_repeat($s, 3)`, `strrev($s)`: fill, repeat, reverse.
+`sprintf("%05.2f %s %d", $x, $s, $n)`, `printf(…)`: with a format. `number_format($x, 2, ",", ".")`: `1.234,50`.
+`htmlspecialchars($s)`: always, for text shown in a web page.
+!assert(number_format(1234.5, 2, ",", ".") === "1.234,50" && substr("hello", 1, 3) === "ell" && str_pad("7", 3, "0", STR_PAD_LEFT) === "007" && mb_strlen("è") === 1 && strpos("abc", "z") === false);
+# Patterns
+`preg_match('/(\d+)-(\w+)/', $s, $m)`: `1` if it matches; the groups are in `$m[1]`, `$m[2]`.
+`preg_match_all('/\d+/', $s, $m)`: all, in `$m[0]`. `preg_replace('/\s+/', ' ', $s)`: replaces. `preg_split('/[,;]/', $s)`.
+!assert(preg_match('/(\d+)-(\w+)/', "12-ab", $m) === 1 && $m[2] === "ab" && preg_replace('/\s+/', ' ', "a   b") === "a b");
+@ Arrays
+`[1, 2, 3]`: a list. `["name" => "Ada", "age" => 36]`: with keys. They are the same type and keep the order.
+`$a[] = $x;`: adds at the end. `$a["k"] = $x;`: adds or changes. `unset($a["k"]);`: removes.
+`$a[0]`, `$a["k"]`, `$a[array_key_last($a)]`: read. If the key is missing there is a warning and `null`: use `$a["k"] ?? 0`.
+`array_first($a)`, `array_last($a)`: first and last value (from 8.5). `count($a)`: how many. `isset($a["k"])`, `array_key_exists("k", $a)`: is the key there (the second also with `null`).
+`in_array($x, $a, true)`, `array_search($x, $a, true)`: is the value there, its key or `false`.
+`[...$a, ...$b]`, `array_merge($a, $b)`: a new one from two. `$a + $b`: keeps the keys of `$a`.
+`[$x, $y] = [1, 2];`, `["name" => $n] = $user;`: takes the values apart.
+`array_push($a, $x)`, `array_pop($a)`, `array_unshift($a, $x)`, `array_shift($a)`: at the end, at the start.
+`array_slice($a, 1, 2)`, `array_splice($a, 1, 2, [$x])`: a piece, remove and insert.
+`array_keys($a)`, `array_values($a)`, `array_flip($a)`, `array_combine($k, $v)`: keys, values, swapped, from two lists.
+`array_unique($a)`, `array_reverse($a)`, `array_sum($a)`, `max($a)`, `min($a)`, `range(1, 10)`, `array_fill(0, 5, 0)`.
+`array_diff($a, $b)`, `array_intersect($a, $b)`: in the first only, in both. `array_column($rows, "name")`: one field of every row.
+`array_chunk($a, 2)`, `shuffle($a)`, `array_rand($a)`, `compact("x", "y")`: groups of 2, shuffle, random key, from variables.
+# With a function for every item
+|$names = ["Ada", "Bo", "Cleo"];
+|$long = array_filter($names, fn($n) => strlen($n) > 2);
+|$upper = array_map(fn($n) => strtoupper($n), $names);
+|$letters = array_reduce($names, fn($sum, $n) => $sum + strlen($n), 0);
+!assert(count($long) === 2 && $upper[2] === "CLEO" && $letters === 9 && array_keys($long) === [0, 2]);
+`array_filter` keeps the old keys: `array_values(…)` starts again from 0.
+# Sort (in place)
+`sort($a)`, `rsort($a)`: by value, new keys. `asort($a)`, `arsort($a)`: by value, keeping the keys. `ksort($a)`, `krsort($a)`: by key.
+`usort($people, fn($a, $b) => $a["age"] <=> $b["age"])`: by a field. With `[$b["age"], $a["name"]] <=> [$a["age"], $b["name"]]` by two.
+@ Classes
+|abstract class Animal {
+|    private static int $count = 0;
+|    const LEGS = 4;
+|
+|    public function __construct(        // creates the properties
+|        public readonly string $name,
+|        protected int $age = 0,
+|    ) {
+|        self::$count++;
+|    }
+|    abstract public function speak(): string;
+|    public static function count(): int { return self::$count; }
+|    public function __toString(): string { return $this->name; }
+|}
+|
+|class Dog extends Animal {
+|    public function speak(): string { return "Woof $this->age"; }
+|}
+|
+|$d = new Dog("Rex", 3);
+|echo $d->name, $d->speak(), Dog::LEGS, Animal::count();
+!assert("$d" === "Rex" && $d instanceof Animal && $d->speak() === "Woof 3");
+`public`, `protected`, `private`: everybody, also the children, only this class. `parent::__construct($name)`: the one of the parent.
+`readonly`: given once. `final`: can't be extended or replaced. `clone $d`: a copy.
+`$a === $b`: the same object. `$a == $b`: same class and same values.
+|interface Shape { public function area(): float; }
+|trait Named {                       // code shared by classes
+|    public string $label = "";
+|    public function label(): string { return "[$this->label]"; }
+|}
+|class Square implements Shape {
+|    use Named;
+|    public function __construct(private float $side) {}
+|    public function area(): float { return $this->side ** 2; }
+|}
+|enum Color: string {
+|    case Red = "r";
+|    case Blue = "b";
+|    public function title(): string { return ucfirst($this->name); }
+|}
+|Color::from("r");                   // Color::Red
+|Color::tryFrom("x");                // null
+!assert((new Square(3))->area() === 9.0 && Color::from("r") === Color::Red && Color::tryFrom("x") === null && count(Color::cases()) === 2);
+`namespace App;`, `use App\Models\User;`: give a name to the group, take a class from another one.
+`__get($name)`, `__set`, `__call`, `__invoke`: what happens for a missing property, a missing method, `$o()`.
+@ Errors
+|try {
+|    throw new InvalidArgumentException("wrong");
+|} catch (TypeError | ValueError $e) {
+|    echo "type";
+|} catch (Exception $e) {
+|    echo $e->getMessage(), " line ", $e->getLine();
+|} finally {
+|    echo "always";
+|}
+`class MyError extends Exception {}`: your own error. `Throwable`: catches everything, also `Error`.
+`Undefined variable $x`, `Undefined array key "k"`: warnings: the program goes on with `null`.
+`Call to a member function f() on null`: the object is missing. `DivisionByZeroError`, `TypeError`: division by zero, wrong type.
+`syntax error, unexpected …`: often a `;` or a bracket is missing on the line before.
+@ Files, JSON, dates
+`file_get_contents($p)`, `file_put_contents($p, $s)`: read, write everything. `FILE_APPEND` as third argument: adds at the end.
+`file($p, FILE_IGNORE_NEW_LINES)`: array of the lines.
+|$f = fopen("a.txt", "w");
+|fwrite($f, "first\nsecond\n");
+|fclose($f);
+|
+|$f = fopen("a.txt", "r");
+|while (($line = fgets($f)) !== false) echo trim($line);
+|fclose($f);
+!assert(count(file("a.txt", FILE_IGNORE_NEW_LINES)) === 2);
+`fgets(STDIN)`, `readline("Name: ")`: a line from the keyboard. `$argv`: the arguments. `exit(1);`: ends.
+`file_exists($p)`, `is_dir($p)`, `mkdir($p)`, `unlink($p)`, `scandir($p)`, `glob("*.txt")`, `basename($p)`, `__DIR__`.
+`require "file.php";`, `require_once`, `include`: run another file: stop if missing, only once, only a warning.
+`json_encode($x, JSON_PRETTY_PRINT)`, `json_decode($s, true)`: to JSON, from JSON as an array.
+`date("d/m/Y H:i")`, `time()`, `strtotime("+1 week")`: now as text, seconds since 1970, from words.
+`new DateTimeImmutable("2026-12-25")`: `->modify("+7 days")`, `->format("Y-m-d")`, `->diff($other)->days`.
+!assert((new DateTimeImmutable("2026-12-25"))->modify("+7 days")->format("d/m/Y") === "01/01/2027" && json_decode('{"a":1}', true)["a"] === 1);
+# Numbers
+`round($x, 2)`, `floor($x)`, `ceil($x)`, `abs($x)`, `sqrt($x)`, `max($a, $b)`, `min($a, $b)`, `M_PI`, `PHP_INT_MAX`.
+`random_int(1, 6)`: from 1 to 6. `base_convert("ff", 16, 2)`, `dechex($n)`, `bindec($s)`: change of base.
+@ Web page and database
+`$_GET["q"] ?? ""`, `$_POST["name"] ?? ""`, `$_SESSION`, `$_COOKIE`, `$_SERVER["REQUEST_METHOD"]`: what comes from the browser (needs a web server).
+`<?= htmlspecialchars($name) ?>`: writes a value in the HTML. `header("Location: /home"); exit;`: goes to another page.
+`password_hash($s, PASSWORD_DEFAULT)`, `password_verify($s, $hash)`: keep and check a password.
+|$db = new PDO("sqlite::memory:");
+|$db->exec("CREATE TABLE user (id INTEGER PRIMARY KEY, name TEXT)");
+|
+|$q = $db->prepare("INSERT INTO user (name) VALUES (?)");
+|$q->execute([$name]);           // never put values in the text
+|
+|$rows = $db->query("SELECT * FROM user")->fetchAll(PDO::FETCH_ASSOC);
+!
+!!skip needs pdo_sqlite
+% The functions for lists and strings
+%: Operation ¦ string ¦ array (list) ¦ array (with keys)
+%- Create ¦ $s = "abc"; ¦ $a = [1, 2]; ¦ $m = ["k" => 1];
+%- How many ¦ strlen($s) ¦ count($a) ¦ count($m)
+%- Read ¦ $s[0] ¦ $a[0] ¦ $m["k"] ?? null
+%- Add ¦ $s .= "d"; ¦ $a[] = $x; ¦ $m["k"] = $x;
+%- Remove ¦ str_replace("a", "", $s) ¦ array_splice($a, $i, 1); ¦ unset($m["k"]);
+%- Contains? ¦ str_contains($s, "a") ¦ in_array($x, $a, true) ¦ isset($m["k"])
+%- Find the position ¦ strpos($s, "a") ¦ array_search($x, $a, true) ¦ array_search($x, $m, true)
+%- A piece ¦ substr($s, 1, 2) ¦ array_slice($a, 1, 2) ¦ array_slice($m, 1, 2)
+%- Join two ¦ $s . $t ¦ [...$a, ...$b] ¦ [...$m, ...$n]
+%- Sort ¦  ¦ sort($a); ¦ ksort($m);¶asort($m);
+%- Reverse ¦ strrev($s) ¦ array_reverse($a) ¦ array_reverse($m)
+%- To the other type ¦ str_split($s)¶explode(",", $s) ¦ implode(",", $a) ¦ http_build_query($m)

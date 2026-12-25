@@ -1,0 +1,306 @@
+= Go | 1.26 · runs in the app
+@ Basics
+|package main
+|
+|import "fmt"
+|
+|func main() {
+|	name := "Ada"
+|	fmt.Println("Hello", name)
+|}
+!
+!!raw
+`// comment`, `/* comment */`: until the end of the line, on more lines. No `;` at the end of the lines.
+`x := 5`: creates a variable with the type of the value, only inside functions. `var x int`: with the type; without a value it is `0`, `""`, `false` or `nil`.
+`const Max = 10`: can't be changed. `a, b = b, a`: swaps.
+A variable or an `import` that isn't used is an error. `_` throws a value away: `_, err := f()`.
+A name with a capital letter can be used by other packages, one with a small letter can't.
+`+ - * /`, `%`, `x += 1`, `x++`: `7 / 2` is `3`, `7.0 / 2` is `3.5`.
+`== != < <= > >=`, `&&`, `||`, `!`: comparisons and logic.
+@ Types
+`int`, `int64`, `uint8`, `float64`, `bool`, `string`: the ones used most. `byte` is `uint8`, `rune` is a Unicode character.
+`float64(x)`, `int(y)`: conversions, always written: there are no automatic ones. `int(3.9)` cuts the decimals.
+`any`: any type. `x.(string)`: takes the value out; `s, ok := x.(string)` without the risk of a panic.
+`nil`: nothing, for pointers, slices, maps, functions, channels, interfaces and errors.
+`type Celsius float64`: a new type.
+`const ( Red = iota; Green; Blue )`: 0, 1, 2.
+@ Print and read
+`fmt.Println(a, b)`, `fmt.Print(a)`: write with spaces and a new line, without.
+`fmt.Printf("%d %s\n", n, s)`: with a format. `fmt.Sprintf(…)`: the same, as a string.
+`%v` any value, `%+v` with the names of the fields, `%#v` as in code, `%T` type, `%d` integer, `%.2f` decimals, `%s` string, `%q` in quotes, `%x` hexadecimal, `%5d`, `%-5d`, `%05d` width.
+`fmt.Scan(&n, &s)`: reads values separated by spaces or new lines.
+|in := bufio.NewScanner(os.Stdin)
+|for in.Scan() {
+|	line := in.Text()
+|	fmt.Println(line)
+|}
+!!import bufio os fmt
+@ Conditions and loops
+|if a > b {
+|	fmt.Println("bigger")
+|} else if a == b {
+|	fmt.Println("equal")
+|} else {
+|	fmt.Println("smaller")
+|}
+!
+!!skip fragment
+|for i := 0; i < 3; i++ {
+|	fmt.Println(i)
+|}
+|for i := range 3 {                  // 0 1 2
+|	fmt.Println(i)
+|}
+|for i, s := range []string{"a", "b"} {
+|	fmt.Println(i, s)
+|}
+|n := 3
+|for n > 0 {                         // like while
+|	n--
+|}
+!!import fmt
+`for { … }`: without end. `break`: leaves the loop. `continue`: next round. `break outer`: leaves the loop with the label `outer:`.
+`if v, err := f(); err != nil { … }`: a variable only for the `if`.
+|switch day := "sat"; day {
+|case "sat", "sun":
+|	fmt.Println("weekend")          // no break needed
+|default:
+|	fmt.Println("work")
+|}
+|switch {                            // instead of many if
+|case 5 > 3:
+|	fmt.Println("yes")
+|}
+!!import fmt
+@ Functions
+|func area(w, h float64) float64 {
+|	return w * h
+|}
+|func divide(a, b int) (int, error) {
+|	if b == 0 {
+|		return 0, errors.New("division by zero")
+|	}
+|	return a / b, nil
+|}
+|func sum(values ...int) (total int) {
+|	for _, v := range values {
+|		total += v
+|	}
+|	return                              // returns total
+|}
+!func init() { if sum([]int{1, 2}...) != 3 || area(2, 3) != 6 { panic(1) } }
+!!top
+!!import errors
+`sum(list...)`: passes the items of a slice. `f := func(x int) int { return x * 2 }`: a function in a variable.
+`defer f.Close()`: runs at the end of the function; the last one written runs first.
+|func biggest[T cmp.Ordered](a, b T) T {     // for any type
+|	if a > b {
+|		return a
+|	}
+|	return b
+|}
+|func apply[T, U any](list []T, f func(T) U) []U {
+|	var out []U
+|	for _, x := range list {
+|		out = append(out, f(x))
+|	}
+|	return out
+|}
+!func init() { if biggest("a", "b") != "b" || apply([]int{1}, func(x int) int { return x * 2 })[0] != 2 { panic(1) } }
+!!top
+!!import cmp
+@ Strings
+A string is made of bytes: `len(s)` counts them, `s[i]` is a byte. `for i, r := range s` walks on the characters.
+`ˋtextˋ`: on more lines, with the backslashes as they are. `s[1:3]`: a piece. `a + b`: joins.
+`[]rune(s)`, `[]byte(s)`, `string(runes)`: conversions. `utf8.RuneCountInString(s)`: how many characters.
+# `import "strings"` ↘
+`strings.Contains(s, t)`, `HasPrefix(s, t)`, `HasSuffix(s, t)`: contains, starts, ends.
+`strings.Index(s, t)`, `strings.Count(s, t)`: position (or `-1`), how many.
+`strings.Split(s, ",")`, `strings.Fields(s)`, `strings.Join(list, ", ")`: pieces, words, joined.
+`strings.Replace(s, a, b, 1)`, `strings.ReplaceAll(s, a, b)`: the first one, all.
+`strings.ToUpper(s)`, `ToLower(s)`, `TrimSpace(s)`, `Trim(s, "-")`, `TrimPrefix(s, t)`, `Repeat(s, n)`.
+`before, after, ok := strings.Cut(s, "=")`: divides in two at the first `=`.
+|var b strings.Builder
+|for i := range 3 {
+|	fmt.Fprintf(&b, "%d ", i)
+|}
+|b.WriteString("end")
+|text := b.String()
+!if text != "0 1 2 end" || strings.Count("banana", "a") != 3 || len("è") != 2 { panic(1) }
+!!import strings fmt
+# `import "strconv"` ↘
+`strconv.Atoi(s)`: string to `int`, with an error. `strconv.Itoa(n)`: `int` to string.
+`strconv.ParseFloat(s, 64)`, `strconv.ParseBool(s)`, `strconv.FormatInt(n, 2)`: decimals, `true` / `false`, in base 2.
+@ Arrays and slices
+`[3]int{1, 2, 3}`: array, the size is part of the type. `[]int{1, 2, 3}`: slice, a list that can grow.
+`make([]int, 5)`: five zeros. `make([]int, 0, 100)`: empty, with space for 100.
+`s = append(s, x, y)`: adds at the end; the result must be assigned. `append(a, b...)`: joins two.
+`len(s)`, `cap(s)`, `s[i]`, `s[len(s)-1]`: how many, space, an item, the last one. Outside: panic.
+`s[i:j]`, `s[:j]`, `s[i:]`: a piece that shares the same items. `slices.Clone(s)`: a real copy.
+`copy(to, from)`: copies the items. `clear(m)`: empties a map.
+`[][]int`: rows and columns: create each row with `make`.
+# `import "slices"` ↘
+`slices.Sort(s)`, `slices.Reverse(s)`, `slices.Max(s)`, `slices.Min(s)`: sort, reverse, biggest, smallest.
+`slices.Contains(s, x)`, `slices.Index(s, x)`, `slices.BinarySearch(s, x)`: is it there, where, search in a sorted one.
+`slices.Insert(s, i, x)`, `slices.Delete(s, i, j)`, `slices.Equal(a, b)`: insert, remove from `i` to `j`, compare.
+|type Person struct { Name string; Age int }
+|people := []Person{{"Ada", 36}, {"Bo", 20}}
+|slices.SortFunc(people, func(a, b Person) int {
+|	return cmp.Compare(a.Age, b.Age)
+|})
+!s := slices.Insert([]int{1, 3}, 1, 2); s = slices.Delete(s, 0, 1); if people[0].Name != "Bo" || !slices.Equal(s, []int{2, 3}) { panic(1) }
+!!import slices cmp
+@ Maps
+`map[string]int{"Ada": 36}`, `make(map[string]int)`: with values, empty. A `nil` map can't be written.
+`m[k] = v`, `m[k]`: adds or changes; reads, zero if the key isn't there.
+`v, ok := m[k]`: `ok` says if it is there. `delete(m, k)`: removes. `len(m)`: how many.
+|counts := map[rune]int{}
+|for _, r := range "banana" {
+|	counts[r]++
+|}
+|for _, k := range slices.Sorted(maps.Keys(counts)) {
+|	fmt.Println(string(k), counts[k])
+|}
+!if counts['a'] != 3 { panic(1) }
+!!import slices maps fmt
+`for k, v := range m`: the order changes every time. A set is a `map[string]bool` or a `map[string]struct{}`.
+@ Pointers and structs
+`p := &x`, `*p`: the address of `x`, the value there. `new(int)`: address of a new `0`. There is no arithmetic on pointers.
+|type Animal struct {
+|	Name string
+|	age  int
+|}
+|func NewAnimal(name string) *Animal {
+|	return &Animal{Name: name}
+|}
+|func (a *Animal) Grow()       { a.age++ }      // changes it
+|func (a Animal) Speak() string { return "..." } // on a copy
+|
+|type Dog struct {
+|	Animal                              // has its fields and methods
+|	Breed string
+|}
+|func (d Dog) Speak() string { return "Woof " + d.Name }
+!func init() { d := Dog{Animal{Name: "Rex"}, "x"}; d.Grow(); if d.age != 1 || d.Speak() != "Woof Rex" || NewAnimal("a").Speak() != "..." { panic(1) } }
+!!top
+Structs are copied when they are assigned or passed: use a pointer to share them. `==` compares all the fields.
+@ Interfaces
+|type Shape interface {
+|	Area() float64
+|}
+|type Square struct{ Side float64 }
+|
+|func (s Square) Area() float64   { return s.Side * s.Side }
+|func (s Square) String() string { return fmt.Sprint("side ", s.Side) }
+|
+|func describe(x any) string {
+|	switch v := x.(type) {
+|	case int:
+|		return "int"
+|	case Shape:
+|		return fmt.Sprint(v.Area())
+|	default:
+|		return fmt.Sprintf("%T", v)
+|	}
+|}
+!func init() { if describe(Square{2}) != "4" || describe("a") != "string" || fmt.Sprint(Square{2}) != "side 2" { panic(1) } }
+!!top
+!!import fmt
+A type has an interface when it has all its methods: nothing else to write. `String() string`: used by `fmt`.
+@ Errors
+|n, err := strconv.Atoi("x")
+|if err != nil {
+|	fmt.Println("not a number:", err)
+|}
+!_ = n
+!!import strconv fmt
+`errors.New("message")`, `fmt.Errorf("reading %s: %w", name, err)`: create an error; `%w` keeps the first one inside.
+`errors.Is(err, ErrNotFound)`, `errors.As(err, &target)`: is it that one, take it out by type.
+`var ErrNotFound = errors.New("not found")`: an error to compare. A type with `Error() string` is an error too.
+`panic("message")`: stops everything. `recover()`, in a function called with `defer`, takes back control.
+# Common errors
+`declared and not used`, `imported and not used`: remove it.
+`index out of range`: outside the slice. `nil pointer dereference`: a field of a `nil` pointer.
+`assignment to entry in nil map`: create it with `make`.
+`all goroutines are asleep - deadlock!`: everybody waits on a channel.
+`cannot use x (variable of type T) as U value`: write the conversion.
+@ Goroutines and channels
+|results := make(chan int)
+|for i := range 3 {
+|	go func() { results <- i * i }()    // at the same time
+|}
+|total := 0
+|for range 3 {
+|	total += <-results
+|}
+!if total != 5 { panic(1) }
+|
+|var wg sync.WaitGroup
+|for i := range 3 {
+|	wg.Go(func() { fmt.Println(i) })
+|}
+|wg.Wait()                             // until they all end
+!!import fmt sync
+`make(chan int, 5)`: with space for 5 values. `ch <- x`, `x := <-ch`: send, receive. `close(ch)`: no more values. `for x := range ch`: until it is closed.
+|a, b := make(chan int, 1), make(chan int)
+|a <- 1
+|select {                               // the first that is ready
+|case x := <-a:
+|	fmt.Println(x)
+|case <-b:
+|case <-time.After(time.Second):
+|	fmt.Println("too late")
+|}
+!!import fmt time
+`var mu sync.Mutex`: `mu.Lock()`, `mu.Unlock()` around data used by more goroutines.
+`context.WithTimeout(ctx, time.Second)`: a limit of time to pass to other functions.
+@ Files and JSON
+|err := os.WriteFile("a.txt", []byte("first\nsecond\n"), 0o644)
+|data, err := os.ReadFile("a.txt")
+|if err != nil {
+|	log.Fatal(err)
+|}
+|fmt.Print(string(data))
+!!import os log fmt
+`os.Open(p)`, `os.Create(p)`: open to read, to write; then `defer f.Close()`. `bufio.NewScanner(f)`: line by line.
+`os.Remove(p)`, `os.MkdirAll(p, 0o755)`, `os.ReadDir(p)`, `filepath.Join(a, b)`: delete, create folders, list, join.
+`os.Args`, `os.Exit(1)`: the arguments, ends the program.
+|type User struct {
+|	Name string ˋjson:"name"ˋ
+|	Age  int    ˋjson:"age,omitempty"ˋ
+|}
+|data, _ := json.Marshal(User{Name: "Ada"})   // {"name":"Ada"}
+|var u User
+|err := json.Unmarshal(data, &u)
+!if err != nil || string(data) != "{\"name\":\"Ada\"}" || u.Name != "Ada" { panic(1) }
+!!import encoding/json
+Only the fields with a capital letter go in the JSON.
+@ Numbers, time, tests
+`math.Sqrt`, `math.Pow`, `math.Abs`, `math.Floor`, `math.Round`, `math.MaxInt`, `math.Pi`; `min(a, b)`, `max(a, b)` are always there.
+`rand.IntN(6) + 1`: a number from 1 to 6, with `math/rand/v2`.
+`time.Now()`, `time.Since(start)`, `time.Sleep(100 * time.Millisecond)`: now, how long, wait.
+`t.Format("02/01/2006 15:04")`: a date to text; the model is always 2 January 2006, 15:04.
+!if time.Date(2026, 12, 25, 9, 5, 0, 0, time.UTC).Format("02/01/2006 15:04") != "25/12/2026 09:05" || rand.IntN(6) > 5 { panic(1) }
+!!import time math/rand/v2
+|func TestArea(t *testing.T) {          // in a file _test.go
+|	if got := area(2, 3); got != 6 {
+|		t.Errorf("area = %v, want 6", got)
+|	}
+|}
+!
+!!skip test file
+`go run main.go`, `go run .`, `go test`, `gofmt -w main.go`: run a file, the folder, the tests, tidy the code.
+% The main operations on containers
+%: Operation ¦ string ¦ slice ¦ map
+%- Create ¦ s := "abc" ¦ s := []int{1, 2} ¦ m := map[string]int{"a": 1}
+%- Create empty ¦ "" ¦ var s []int¶make([]int, 0) ¦ make(map[string]int)
+%- How many ¦ len(s)  (bytes) ¦ len(s) ¦ len(m)
+%- Read ¦ s[i]¶[]rune(s)[i] ¦ s[i] ¦ m[k]¶v, ok := m[k]
+%- Change ¦  ¦ s[i] = x ¦ m[k] = x
+%- Add ¦ s += "d" ¦ s = append(s, x)¶s = slices.Insert(s, i, x) ¦ m[k] = x
+%- Remove ¦  ¦ s = slices.Delete(s, i, i+1) ¦ delete(m, k)
+%- Contains? ¦ strings.Contains(s, t) ¦ slices.Contains(s, x) ¦ _, ok := m[k]
+%- Find the position ¦ strings.Index(s, t) ¦ slices.Index(s, x) ¦ 
+%- Join two ¦ a + b ¦ append(a, b...)¶slices.Concat(a, b) ¦ maps.Copy(to, from)
+%- Sort ¦  ¦ slices.Sort(s) ¦ slices.Sorted(maps.Keys(m))
+%- Walk ¦ for i, r := range s ¦ for i, x := range s ¦ for k, v := range m

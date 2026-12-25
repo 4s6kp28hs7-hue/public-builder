@@ -5,7 +5,7 @@ enum AppInfo {
     static let version = "2.0.0 Pro"
     // The version of GitHub: the IPA gets it from the build workflow (Info.plist "IdleBuild"); a Swift
     // Playgrounds zip shows the build it will become and the commit it starts from
-    static let playgroundsBuild = "build-128 · 38ec824 (non-store)"
+    static let playgroundsBuild = "build-129 · a1b17bc (non-store)"
     static var build: String { (Bundle.main.object(forInfoDictionaryKey: "IdleBuild") as? String) ?? playgroundsBuild }
     // what the connected AI reads (get_state, the instructions of the connector and of the chats)
     static var forAI: String { "Idle Pro \(version), \(build)" }
@@ -706,7 +706,7 @@ struct SettingsOverlay: View {
             toggle("indentGuides", "Indent guides", "The vertical lines that show the indentation levels; the one of the block with the cursor is brighter.", $settings.indentGuides, keywords: "indentation")]),
          SettingGroup(title: "Tools", items: [
             toggle("vizEnabled", "Step-by-step visualizer", "Adds a Visualize button (⌥⌘V): the program runs once and you can move through every step, seeing variables, lists, dictionaries and objects drawn with arrows. It records up to \(PythonRunner.vizLimit) steps; big programs take a while.", $settings.vizEnabled, keywords: "python tutor visualize"),
-            toggle("cheatEnabled", "Cheat Sheet", "Shows the Cheat Sheet button (⌥⌘C): a Python summary with strings, lists, dictionaries, files and more, searchable with ⌘F.", $settings.cheatEnabled, keywords: "help python")])]
+            toggle("cheatEnabled", "Cheat Sheet", "Shows the Cheat Sheet button (⌥⌘C): a summary of the language of the open file, with examples. \(CheatLibrary.entries.count - 1) languages, searchable with ⌘F.", $settings.cheatEnabled, keywords: "help python languages")])]
     }
 
     private var fontItem: SettingItem {

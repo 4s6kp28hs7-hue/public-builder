@@ -1,0 +1,361 @@
+= Zig | 0.17 · runs in the app
+@ Basics
+|const std = @import("std");
+|
+|pub fn main() void {
+|    const name = "Ada";
+|    std.debug.print("Hello {s}\n", .{name});
+|}
+!
+!!raw
+`// comment`: until the end of the line; there is no `/* */`. `/// text` documents what follows. Every command ends with `;`.
+`const x = 5;`: can't be changed. `var y: i32 = 5;`: can be; the compiler wants `const` if it never changes.
+`var a: [3]u8 = undefined;`: without a first value, to be filled before it is read.
+A variable that isn't used is an error: `_ = x;` throws it away.
+`std.debug.print("{d} {s}\n", .{ n, s });`: writes on the error output, good for tests. The values go in `.{ … }`.
+`+ - * /`, `%`, `x += 1`: there is no `x++`. `**` and `++` repeat and join arrays known while compiling.
+`== != < <= > >=`, `and`, `or`, `!`: comparisons and logic.
+@ Types and numbers
+`i32`, `u8`, `i64`, `u1`…: integers with the bits you want, `i` with sign, `u` without. `usize`: for indexes and lengths.
+`f32`, `f64`, `bool`, `void`, `type`, `noreturn`: decimals, true or false, nothing, a type, never returns.
+`comptime_int`: the type of a number written in the code: it fits where there is space.
+`'a'` is a number (`u8`), `1_000_000`, `0xff`, `0b101`: ways to write numbers.
+A result that is too big stops the program: `+%` starts again from the other side, `+|` stops at the limit.
+# Conversions
+`@as(i64, x)`: gives a type; smaller to bigger is automatic. `@intCast(x)`: to a smaller integer, stops if it doesn't fit.
+`@floatFromInt(n)`: integer to decimal. `@intFromFloat(x)`: decimal to integer, cuts the decimals.
+`@truncate(x)`: only the last bits. `@intFromEnum(e)`, `@enumFromInt(n)`, `@intFromBool(b)`.
+|const n: i32 = 7;
+|const half = @as(f64, @floatFromInt(n)) / 2;      // 3.5
+|const whole: i32 = @intFromFloat(half);           // 3
+|const small: u8 = @intCast(n);
+!assert(half == 3.5 and whole == 3 and small == 7); assert(@as(u8, 255) +% 1 == 0 and @as(u8, 255) +| 1 == 255);
+`@divTrunc(a, b)`, `@divFloor(a, b)`, `@mod(a, b)`, `@rem(a, b)`: division and remainder with signed variables.
+`@abs(x)`, `@min(a, b)`, `@max(a, b)`, `@sqrt(x)`, `@floor(x)`, `@round(x)`: always there.
+`std.math.pow(f64, x, y)`, `std.math.pi`, `std.math.maxInt(i32)`, `std.math.clamp(x, lo, hi)`: from the library.
+`std.math.add(u8, a, b)`: gives `error.Overflow` instead of stopping.
+!var a: i32 = -7; a += 0; assert(@divFloor(a, 2) == -4 and @mod(a, 3) == 2 and @rem(a, 3) == -1 and std.math.pow(f64, 2, 3) == 8 and std.math.clamp(@as(i32, 9), 1, 6) == 6);
+@ Conditions and loops
+|if (a > b) {
+|    print("bigger\n", .{});
+|} else if (a == b) {
+|    print("equal\n", .{});
+|} else {
+|    print("smaller\n", .{});
+|}
+!
+!!skip fragment
+`const x = if (cond) a else b;`: a condition inside an expression.
+|for (0..3) |i| print("{d} ", .{i});              // 0 1 2
+|for ([_]u8{ 5, 6 }, 0..) |x, i| print("{d} {d}\n", .{ i, x });
+|
+|var list = [_]i32{ 1, 2, 3 };
+|for (&list) |*x| x.* *= 2;                       // changes them
+|
+|var i: u32 = 0;
+|while (i < 10) : (i += 1) {
+|    if (i == 2) continue;
+|    if (i == 5) break;
+|}
+!assert(list[2] == 6 and i == 5);
+|const n: u8 = 7;
+|const kind = switch (n) {
+|    0 => "zero",
+|    1, 2, 3 => "small",
+|    4...9 => "medium",
+|    else => "big",
+|};
+|const found = for ([_]u8{ 1, 5 }) |x| {
+|    if (x == 5) break true;
+|} else false;                                    // no break
+!assert(kind.len == 6 and found);
+`outer: for (…) |x| { … break :outer; }`: leaves the outside loop. `const v = blk: { … break :blk 5; };`: a value from a block.
+@ Functions
+|fn area(w: f64, h: f64) f64 {
+|    return w * h;
+|}
+|fn swap(a: *i32, b: *i32) void {                 // the originals
+|    const t = a.*;
+|    a.* = b.*;
+|    b.* = t;
+|}
+|fn biggest(comptime T: type, a: T, b: T) T {     // for any type
+|    return if (a > b) a else b;
+|}
+|fn double(x: anytype) @TypeOf(x) {
+|    return x * 2;
+|}
+!test "f" {}
+!comptime { var a: i32 = 1; var b: i32 = 2; swap(&a, &b); if (a != 2 or biggest(u8, 1, 2) != 2 or double(@as(u8, 2)) != 4 or area(2, 3) != 6) @compileError("x"); }
+!!top
+The parameters can't be changed. `pub`: can be used from other files, with `const m = @import("m.zig");`.
+`defer f();`: runs at the end of the block, the last one first. `errdefer f();`: only if an error is returned.
+`*const fn (i32) i32`: the type of a function passed as a value.
+@ Optional values and errors
+|var name: ?[]const u8 = null;
+|print("{s}\n", .{name orelse "none"});           // default
+|name = "Ada";
+|if (name) |n| print("{s}\n", .{n}) else print("missing\n", .{});
+|const sure = name.?;                             // stops if null
+!assert(sure.len == 3);
+--
+|const MyError = error{ TooSmall, TooBig };
+|
+|fn check(n: i32) MyError!i32 {                   // error or i32
+|    if (n < 0) return error.TooSmall;
+|    if (n > 100) return MyError.TooBig;
+|    return n;
+|}
+|fn sum() !i32 {                                  // any error
+|    const a = try check(5);                      // passes it on
+|    const b = check(-1) catch 0;                 // default
+|    const c = check(500) catch |err| switch (err) {
+|        error.TooSmall => 1,
+|        error.TooBig => 2,
+|    };
+|    return a + b + c;
+|}
+!comptime { if ((sum() catch 0) != 7) @compileError("x"); }
+!!top
+`if (f()) |value| { … } else |err| { … }`: both cases. `@errorName(err)`: the name of the error.
+`while (it.next()) |x| { … }`: until it gives `null`. `unreachable`: it can't get here. `@panic("message")`: stops.
+@ Arrays, slices and pointers
+`[3]i32{ 1, 2, 3 }`, `[_]i32{ 1, 2, 3 }`: array, the size is part of the type. `@splat(0)`: all equal.
+`a.len`, `a[i]`, `a[a.len - 1]`: size, an item, the last one. Outside: the program stops.
+`a[1..3]`, `a[1..]`, `&a`: a slice, a view of the items without copying. `[]i32` can change them, `[]const i32` can't.
+`[2][3]i32`: rows and columns, `m[i][j]`. `@memcpy(to, from)`, `@memset(a, 0)`: copy, fill.
+`*T` pointer to one, `p.*` its value, `&x` the address. `[*]T` to many, `[*:0]const u8` a string of C.
+|var a = [_]i32{ 3, 1, 2 };
+|std.mem.sort(i32, &a, {}, std.sort.asc(i32));
+|std.mem.reverse(i32, &a);
+|const zeros: [5]u8 = @splat(0);
+!assert(a[0] == 3 and a[2] == 1 and zeros.len == 5);
+`std.mem.eql(T, a, b)`: same items? `std.mem.findScalar(T, a, x)`: position or `null`. `std.mem.max(T, a)`, `std.mem.min(T, a)`.
+|const Person = struct { name: []const u8, age: u8 };
+|fn younger(_: void, a: Person, b: Person) bool {
+|    return a.age < b.age;
+|}
+|fn sortPeople(list: []Person) void {
+|    std.mem.sort(Person, list, {}, younger);
+|}
+!pub fn t() void { var l = [_]Person{ .{ .name = "a", .age = 2 }, .{ .name = "b", .age = 1 } }; sortPeople(&l); assert(l[0].age == 1); }
+!comptime { _ = &t; }
+!!top
+@ Strings
+A string is `[]const u8`, a list of bytes. `s.len` counts the bytes. `==` doesn't work: `std.mem.eql(u8, a, b)`.
+`\\` at the start of every line: a string on more lines.
+`std.mem.find(u8, s, t)`, `std.mem.startsWith(u8, s, t)`, `std.mem.endsWith(u8, s, t)`: position or `null`, starts, ends.
+`std.mem.trim(u8, s, " \n")`, `std.mem.count(u8, s, t)`: without those characters at the ends, how many.
+`std.ascii.toUpper(c)`, `std.ascii.isDigit(c)`, `std.ascii.eqlIgnoreCase(a, b)`: for one character, equal in any case.
+`std.fmt.parseInt(i32, s, 10)`, `std.fmt.parseFloat(f64, s)`: string to number, with an error.
+`std.unicode.utf8CountCodepoints(s)`: how many characters.
+|var it = std.mem.splitScalar(u8, "one,two", ',');
+|while (it.next()) |part| print("{s}\n", .{part});
+|
+|var words = std.mem.tokenizeAny(u8, "a  b\n", " \n");
+|while (words.next()) |w| print("{s}\n", .{w});
+|
+|var buffer: [50]u8 = undefined;
+|const text = try std.fmt.bufPrint(&buffer, "{s}-{d}", .{ "a", 5 });
+|const longer = try std.fmt.allocPrint(gpa, "{s}!", .{text});
+|defer gpa.free(longer);
+|const joined = try std.mem.concat(gpa, u8, &.{ "a", "b" });
+|defer gpa.free(joined);
+!assert(std.mem.eql(u8, longer, "a-5!") and std.mem.eql(u8, joined, "ab") and std.mem.find(u8, "hello", "l").? == 2 and std.mem.trim(u8, " a\n", " \n").len == 1 and std.mem.count(u8, "banana", "a") == 3);
+!assert(try std.fmt.parseInt(i32, "-12", 10) == -12 and try std.fmt.parseFloat(f64, "1.5") == 1.5 and try std.unicode.utf8CountCodepoints("è") == 1);
+# What goes in `{}`
+`{d}` number, `{s}` string, `{c}` character, `{x}` hexadecimal, `{b}` binary, `{any}` anything, `{t}` name of an enum or an error, `{?d}` optional.
+`{d:.2}` 2 decimals, `{d:5}` at least 5 characters, `{d:0>5}` with zeros, `{s:<10}` left, `{s:^10}` center. `{{` writes `{`.
+!var b2: [60]u8 = undefined; assert(std.mem.eql(u8, try std.fmt.bufPrint(&b2, "{d:.2}|{d:0>5}|{s:<3}|{x}|{t}|{?d}", .{ 1.5, 42, "a", 255, error.Bad, @as(?u8, 3) }), "1.50|00042|a  |ff|Bad|3"));
+@ Memory
+Zig has no garbage collector: who needs memory receives an allocator, and gives the memory back.
+!const std = @import("std");
+|pub fn main(init: std.process.Init) !void {
+|    const gpa = init.gpa;                        // finds leaks
+|    const list = try gpa.alloc(i32, 10);
+|    defer gpa.free(list);
+|    @memset(list, 0);
+|
+|    const one = try gpa.create(i32);
+|    defer gpa.destroy(one);
+|    one.* = 5;
+|
+|    const arena = init.arena.allocator();        // freed at the end
+|    const copy = try arena.dupe(i32, list);
+|    std.debug.print("{d}\n", .{copy.len});
+|}
+!
+!!raw
+`gpa.realloc(list, 20)`: changes the size. `std.heap.ArenaAllocator.init(gpa)`, then `defer arena.deinit();`: frees everything together.
+`std.testing.allocator`: in the tests, fails if some memory isn't freed.
+@ Lists and maps
+|var list: std.ArrayList(i32) = .empty;
+|defer list.deinit(gpa);
+|try list.append(gpa, 1);
+|try list.appendSlice(gpa, &.{ 2, 3 });
+|try list.insert(gpa, 0, 9);
+|_ = list.orderedRemove(1);                       // by position
+|const last = list.pop();                         // ?i32
+|for (list.items) |x| print("{d} ", .{x});
+!assert(last.? == 3 and list.items.len == 2 and list.items[0] == 9);
+`list.items`: the items, a slice. `list.swapRemove(i)`: faster, puts the last one there. `list.clearRetainingCapacity()`: empties it.
+|var ages = std.StringHashMap(u8).init(gpa);
+|defer ages.deinit();
+|try ages.put("Ada", 36);                         // adds or changes
+|if (ages.get("Ada")) |age| print("{d}\n", .{age});
+|_ = ages.remove("Bo");                           // was it there?
+|
+|var it = ages.iterator();
+|while (it.next()) |e|
+|    print("{s} {d}\n", .{ e.key_ptr.*, e.value_ptr.* });
+|
+|var counts = std.AutoHashMap(u8, u32).init(gpa); // other keys
+|defer counts.deinit();
+|for ("banana") |c| {
+|    const e = try counts.getOrPutValue(c, 0);
+|    e.value_ptr.* += 1;
+|}
+!assert(counts.get('a').? == 3 and ages.count() == 1 and ages.contains("Ada"));
+`m.contains(k)`, `m.count()`, `m.keyIterator()`, `m.valueIterator()`: is it there, how many, only keys, only values.
+@ Structs, enums and unions
+|const Point = struct {
+|    x: f64 = 0,
+|    y: f64 = 0,
+|
+|    const origin: Point = .{};                   // of the type
+|
+|    pub fn init(x: f64, y: f64) Point {
+|        return .{ .x = x, .y = y };
+|    }
+|    pub fn length(self: Point) f64 {
+|        return @sqrt(self.x * self.x + self.y * self.y);
+|    }
+|    pub fn move(self: *Point, dx: f64) void {    // changes it
+|        self.x += dx;
+|    }
+|};
+!comptime { var p = Point.init(3, 4); if (p.length() != 5) @compileError("x"); p.move(1); if (p.x != 4 or Point.origin.y != 0) @compileError("y"); }
+!!top
+`const p: Point = .{ .x = 1 };`: the missing fields take their default. `p.length()` is `Point.length(p)`.
+`struct { f64, []const u8 }`: a tuple: `t[0]`, or `const a, const b = t;`. `@This()`: the type being written.
+|const Color = enum { red, blue };
+|const Level = enum(u8) { low = 1, high = 10 };
+|
+|const Shape = union(enum) {
+|    circle: f64,
+|    box: struct { w: f64, h: f64 },
+|    none,
+|
+|    fn area(self: Shape) f64 {
+|        return switch (self) {
+|            .circle => |r| 3.14 * r * r,
+|            .box => |b| b.w * b.h,
+|            .none => 0,
+|        };
+|    }
+|};
+|const s: Shape = .{ .box = .{ .w = 2, .h = 3 } };
+!comptime { if (s.area() != 6 or @intFromEnum(Level.high) != 10 or Color.red == .blue) @compileError("x"); }
+!!top
+`@tagName(c)`: the name as a string. `std.meta.stringToEnum(Color, "red")`: from the string, or `null`.
+@ While compiling
+|fn Stack(comptime T: type) type {                 // makes a type
+|    return struct {
+|        items: [10]T = undefined,
+|        len: usize = 0,
+|
+|        pub fn push(self: *@This(), x: T) void {
+|            self.items[self.len] = x;
+|            self.len += 1;
+|        }
+|    };
+|}
+|const table = blk: {                              // made once
+|    var t: [5]u32 = undefined;
+|    for (&t, 0..) |*x, i| x.* = i * i;
+|    break :blk t;
+|};
+!comptime { var st: Stack(i32) = .{}; st.push(5); if (st.len != 1 or table[4] != 16) @compileError("x"); }
+!!top
+`comptime f()`: does the work while compiling. `inline for`: repeats the code, for lists of types.
+`@TypeOf(x)`, `@typeInfo(T)`, `@typeName(T)`, `@hasField(T, "x")`, `@field(x, "name")`: to look inside a type.
+`@compileError("message")`, `@embedFile("a.txt")`: your own error, the content of a file in the program.
+@ Input, output and files
+!const std = @import("std");
+|pub fn main(init: std.process.Init) !void {
+|    const io = init.io;
+|    var out_buffer: [1024]u8 = undefined;
+|    var out_file = std.Io.File.stdout().writer(io, &out_buffer);
+|    const out = &out_file.interface;
+|    var in_buffer: [1024]u8 = undefined;
+|    var in_file = std.Io.File.stdin().reader(io, &in_buffer);
+|    const in = &in_file.interface;
+|
+|    try out.print("Name? ", .{});
+|    try out.flush();                             // or nothing shows
+|    while (try in.takeDelimiter('\n')) |line|
+|        try out.print("Hello {s}\n", .{line});
+|    try out.flush();
+|}
+!
+!!raw
+!!in Ada\n
+--
+|const dir = std.Io.Dir.cwd();
+|try dir.writeFile(io, .{ .sub_path = "a.txt", .data = "one\ntwo\n" });
+|const all = try dir.readFileAlloc(io, "a.txt", gpa, .limited(1 << 20));
+|defer gpa.free(all);
+|print("{s}", .{all});
+|try dir.deleteFile(io, "a.txt");
+!assert(all.len == 8);
+`dir.createFile(io, p, .{})`, `dir.openFile(io, p, .{})`, then `defer f.close(io);`: write and read a bit at a time.
+`dir.createDirPath(io, p)`, `dir.access(io, p, .{})`, `dir.openDir(io, p, .{ .iterate = true })`: folders, does it exist, list.
+`init.minimal.args.toSlice(arena)`: the arguments. `std.process.exit(1)`: ends.
+@ JSON, random, time
+|const User = struct { name: []const u8, age: u8 };
+|const parsed = try std.json.parseFromSlice(User, gpa,
+|    \\{"name": "Ada", "age": 36}
+|, .{});
+|defer parsed.deinit();
+|print("{s}\n", .{parsed.value.name});
+|print("{f}\n", .{std.json.fmt(parsed.value, .{})});
+|
+|var prng = std.Random.DefaultPrng.init(42);
+|const random = prng.random();
+|const dice = random.intRangeAtMost(u8, 1, 6);
+!assert(parsed.value.age == 36 and dice >= 1 and dice <= 6);
+`random.float(f64)`, `random.shuffle(T, list)`, `random.boolean()`: decimal in [0, 1), shuffle, yes or no.
+`try io.sleep(.fromMilliseconds(100), .awake)`: waits. `std.Io.Timestamp.now(io, .awake)`: a clock.
+!try io.sleep(.fromMilliseconds(1), .awake); _ = std.Io.Timestamp.now(io, .awake);
+@ Tests and commands
+|test "adding" {
+|    try std.testing.expectEqual(@as(i32, 4), 2 + 2);
+|    try std.testing.expect(3 > 2);
+|    try std.testing.expectEqualStrings("a", "a");
+|    try std.testing.expectError(error.Bad, fail());
+|}
+|fn fail() !void {
+|    return error.Bad;
+|}
+!
+!!top
+`zig run a.zig`, `zig test a.zig`, `zig fmt a.zig`: run, run the tests, tidy. `-O ReleaseFast`: faster, without checks.
+# Common errors
+`local variable is never mutated`: write `const`. `unused local constant`: use it or write `_ = x;`.
+`expected type 'u8', found 'i32'`: a conversion is missing. `error is ignored`: write `try` or `catch`.
+`expected error union type`: the function with `try` must return `!T`.
+`index out of bounds`, `integer overflow`: the program stops and says the line.
+`memory address leaked`: a `free` or a `deinit` is missing.
+% The main operations on containers
+%: Operation ¦ Slice / array ¦ ArrayList ¦ HashMap
+%- Create ¦ [_]i32{ 1, 2 } ¦ var l: std.ArrayList(i32) = .empty; ¦ std.AutoHashMap(K, V).init(gpa)
+%- Free ¦ gpa.free(s) ¦ l.deinit(gpa) ¦ m.deinit()
+%- How many ¦ s.len ¦ l.items.len ¦ m.count()
+%- Read ¦ s[i] ¦ l.items[i] ¦ m.get(k)
+%- Change ¦ s[i] = x ¦ l.items[i] = x ¦ try m.put(k, x)
+%- Add ¦  ¦ try l.append(gpa, x)¶try l.insert(gpa, i, x) ¦ try m.put(k, x)
+%- Remove ¦  ¦ l.orderedRemove(i)¶l.pop() ¦ m.remove(k)
+%- Contains? ¦ std.mem.findScalar(T, s, x) != null ¦ ~the same on `l.items`~ ¦ m.contains(k)
+%- Walk ¦ for (s, 0..) |x, i| ¦ for (l.items) |x| ¦ var it = m.iterator();¶while (it.next()) |e|
+%- Sort ¦ std.mem.sort(T, s, {}, f) ¦ std.mem.sort(T, l.items, {}, f) ¦ 
+%- Copy ¦ gpa.dupe(T, s) ¦ l.clone(gpa) ¦ m.clone()

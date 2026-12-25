@@ -1,0 +1,224 @@
+= C# | 14 · .NET 10 · runs in the app
+@ Basics
+|string name = "Ada";
+|Console.WriteLine($"Hello {name}");
+A file can start directly with the code. In bigger programs it goes in `static void Main(string[] args)`.
+`// comment`, `/* comment */`: until the end of the line, on more lines. `/// <summary>` documents a method.
+`int x = 5;`, `var y = 2.5;`: `var` takes the type of the value. `const` can't be changed.
+`using System.Text;`: takes a namespace. The ones used most are already there.
+`Console.WriteLine(x)`, `Console.Write(x)`: write with and without a new line. `Console.ReadLine()`: reads a line, `null` at the end.
+`+ - * /`, `%`, `x += 1`, `x++`: `7 / 2` is `3`, `7 / 2.0` is `3.5`.
+`== != < <= > >=`, `&&`, `||`, `!`: comparisons and logic. `==` also works for the text of strings.
+@ Types
+`int`, `long`, `short`, `byte`, `uint`: integers. `double`, `float` (`1.5f`), `decimal` (`1.5m`, exact, for money): decimals.
+`bool`, `char` (`'a'`), `string`, `object`: true or false, character, text, anything.
+`int.Parse(s)`, `double.Parse(s, CultureInfo.InvariantCulture)`: string to number. Throw `FormatException`.
+`if (int.TryParse(s, out int n))`: tries, without errors. `Convert.ToInt32(x)`: from other types; rounds.
+`(int)3.9`: `3`, cuts the decimals. `x.ToString()`: to string. `int.MaxValue`: the limit.
+`(string name, int age) p = ("Ada", 36);`: a tuple, `p.name`; `var (n, a) = p;` takes it apart.
+# Missing values
+`string? s`, `int? n`: can be `null`. `n.HasValue`, `n.Value`: is it there, the value.
+`s?.Length`: `null` if `s` is `null`. `s ?? "none"`: a default. `s ??= "x"`: gives a value only if it is `null`.
+`s!`: “it isn't null”, for the compiler.
+!int? q = null; string? z = null; z ??= "x"; if ((q ?? 3) != 3 || z.Length != 1 || Convert.ToInt32(3.9) != 4 || (int)3.9 != 3) throw new Exception();
+@ Conditions and loops
+|if (a > b) Console.WriteLine("bigger");
+|else if (a == b) Console.WriteLine("equal");
+|else Console.WriteLine("smaller");
+!
+!!skip fragment
+|for (int i = 0; i < 3; i++) Console.WriteLine(i);
+|foreach (var s in new[] { "a", "b" }) Console.WriteLine(s);
+|foreach (var (i, s) in new[] { "a", "b" }.Index())
+|    Console.WriteLine($"{i} {s}");
+|
+|int n = 3;
+|while (n > 0) n--;
+|do { n++; } while (n < 3);
+`cond ? x : y`: a condition inside an expression. `break`: leaves the loop. `continue`: next round.
+|object x = 42;
+|string text = x switch {
+|    0 => "zero",
+|    int k and > 10 => $"big {k}",
+|    int => "number",
+|    string { Length: > 3 } s => s,
+|    null => "nothing",
+|    _ => "other"
+|};
+!if (text != "big 42") throw new Exception();
+`x is string s`, `x is not null`, `n is >= 1 and <= 6`: checks with a pattern.
+`switch (x) { case 1: …; break; default: …; break; }`: the longer way.
+@ Methods
+|int Area(int w, int h = 1) => w * h;
+|int Sum(params int[] values) => values.Sum();
+|
+|void Swap(ref int a, ref int b) => (a, b) = (b, a);
+|bool Half(int n, out int half) {
+|    half = n / 2;
+|    return n % 2 == 0;
+|}
+|Area(3);
+|Area(h: 2, w: 3);              // with the names
+|Half(8, out int four);
+!int p = 1, q = 2; Swap(ref p, ref q); if (Sum(1,2,3) != 6 || p != 2 || four != 4 || Area(h: 2, w: 3) != 6) throw new Exception();
+`ref`: works on the variable of the caller. `out`: gives back one more value. `in`: read only.
+`T First<T>(List<T> l) => l[0];`: for any type. `where T : IComparable<T>`: only the types that can be compared.
+@ string
+`s.Length`, `s[i]`, `s[^1]`, `s[1..3]`: length, a character, the last one, a piece.
+`s.Substring(i, n)`: `n` characters from `i`. `s.Contains(t)`, `s.StartsWith(t)`, `s.EndsWith(t)`.
+`s.IndexOf(t)`, `s.LastIndexOf(t)`: position, or `-1`.
+`s.ToUpper()`, `s.ToLower()`, `s.Trim()`, `s.Replace(a, b)`: a new string; the first one doesn't change.
+`s.Split(',')`: array. `string.Join(", ", list)`: the opposite.
+`s.PadLeft(5, '0')`, `s.PadRight(5)`: fills up to 5 characters. `new string('*', 5)`: 5 asterisks.
+`string.IsNullOrEmpty(s)`, `string.IsNullOrWhiteSpace(s)`: missing or empty.
+`char.IsDigit(c)`, `char.IsLetter(c)`, `char.ToUpper(c)`: checks and changes of a character.
+`$"{x:F2}"`, `{n:N0}`, `{x:P1}`, `{n:D5}`, `{n:X}`, `{s,10}`, `{s,-10}`: 2 decimals, thousands, percentage, zeros, hexadecimal, right, left.
+`@"C:\a"`: backslashes stay as they are. `"""` … `"""`: more lines, with quotes inside.
+|var b = new StringBuilder();
+|for (int i = 0; i < 3; i++) b.Append(i).Append(' ');
+|b.AppendLine("end").Insert(0, "> ");
+|string result = b.ToString();
+!CultureInfo.CurrentCulture = CultureInfo.InvariantCulture; if (!result.StartsWith("> 0 1 2 end") || $"{1234.5:F2}|{12345:N0}|{42:D5}|{255:X}|{"a",3}" != "1234.50|12,345|00042|FF|  a" || "hello"[1..3] != "el") throw new Exception(result);
+@ Lists, dictionaries and sets
+`int[] a = [1, 2, 3];`, `new int[5]`: an array, five zeros. `a.Length`, `Array.Sort(a)`, `Array.IndexOf(a, x)`.
+`int[,] m = new int[3, 4];`: rows and columns, `m[i, j]`. `int[][]`: rows of different length.
+`List<int> l = [1, 2, 3];`: a list. `[..a, ..b]`: a new one from two.
+`l.Add(x)`, `l.AddRange(m)`, `l.Insert(i, x)`: add at the end, all of another one, at a position.
+`l[i]`, `l[^1]`, `l.Count`: an item, the last one, how many. Outside: `ArgumentOutOfRangeException`.
+`l.Remove(x)`, `l.RemoveAt(i)`, `l.RemoveAll(x => x < 0)`, `l.Clear()`: remove by value, by position, by a test, all.
+`l.Contains(x)`, `l.IndexOf(x)`, `l.Sort()`, `l.Reverse()`: is it there, where, sort, reverse.
+# `Dictionary` ↘
+`var d = new Dictionary<string, int> { ["a"] = 1 };`: with values. `SortedDictionary`: sorted keys.
+`d[k] = x`, `d[k]`: adds or changes; reads, throws `KeyNotFoundException`.
+`d.TryGetValue(k, out var x)`, `d.GetValueOrDefault(k)`: read without errors.
+`d.ContainsKey(k)`, `d.Remove(k)`, `d.Count`, `d.Keys`, `d.Values`: is it there, remove, how many, keys, values.
+|var counts = new Dictionary<char, int>();
+|foreach (char c in "banana")
+|    counts[c] = counts.GetValueOrDefault(c) + 1;
+|foreach (var (key, value) in counts)
+|    Console.WriteLine($"{key} {value}");
+!if (counts['a'] != 3) throw new Exception();
+# Others
+`HashSet<int> s = [1, 2];`: `Add`, `Remove`, `Contains`, `UnionWith(t)`, `IntersectWith(t)`, `ExceptWith(t)`.
+`Stack<int>`: `Push`, `Pop`, `Peek`. `Queue<int>`: `Enqueue`, `Dequeue`, `Peek`. `PriorityQueue<string, int>`: the lowest number first.
+@ LINQ
+|string[] names = ["Ada", "Bo", "Cleo"];
+|var result = names
+|    .Where(n => n.Length > 2)
+|    .Select(n => n.ToUpper())
+|    .OrderByDescending(n => n)
+|    .ToList();
+|
+|var groups = names.GroupBy(n => n.Length);
+|foreach (var g in groups)
+|    Console.WriteLine($"{g.Key}: {string.Join(" ", g)}");
+!if (result[0] != "CLEO") throw new Exception();
+`.First()`, `.FirstOrDefault(f)`, `.Last()`, `.Single()`: first, first or default, last, the only one.
+`.Any(f)`, `.All(f)`, `.Count(f)`, `.Contains(x)`: at least one, all, how many, is it there.
+`.Sum(f)`, `.Average(f)`, `.Min()`, `.Max()`, `.MaxBy(f)`, `.Aggregate((a, b) => a + b)`: one value from all.
+`.OrderBy(f).ThenBy(g)`, `.Reverse()`, `.Distinct()`, `.Take(n)`, `.Skip(n)`: sort, reverse, no duplicates, first, after.
+`.SelectMany(f)`, `.Zip(b)`, `.ToDictionary(k, v)`, `.ToArray()`: one list from many, pairs, convert.
+`Enumerable.Range(1, 5)`: 1 2 3 4 5. The work is done only when the result is used.
+@ Classes
+|var d = new Dog("Rex", 3) { Nick = "R" };
+|Console.WriteLine(d.Speak());
+|
+|class Animal(string name) {           // parameters of the class
+|    public string Name { get; } = name;
+|    public string? Nick { get; set; }
+|    public static int Count { get; private set; }
+|    public virtual string Speak() => "...";
+|    public override string ToString() => Name;
+|}
+|class Dog : Animal {
+|    private readonly int age;
+|    public Dog(string name, int age) : base(name) {
+|        this.age = age;
+|    }
+|    public override string Speak() => $"Woof, {age}";
+|}
+!!raw
+`public`, `internal`, `protected`, `private`: everybody, this project, the children, only this class.
+`{ get; set; }`: a property. `init`: given only when the object is created. `required`: must be given.
+`abstract`: to be written by the children. `sealed`: can't be extended. `static class`: only static methods.
+|interface IShape { double Area(); }
+|record Circle(double Radius) : IShape {
+|    public double Area() => Math.PI * Radius * Radius;
+|}
+|struct Point { public int X, Y; }     // copied, not shared
+|enum Color { Red, Green = 5, Blue }
+!
+!!skip declarations
+--
+!if (new Circle(1) != new Circle(1) || (int)Color.Blue != 6) throw new Exception();
+!interface IShape { double Area(); }
+!record Circle(double Radius) : IShape { public double Area() => Math.PI * Radius * Radius; }
+!enum Color { Red, Green = 5, Blue }
+`record`: `==` compares the values, and `ToString` is ready. `c with { Radius = 2 }`: a changed copy.
+`Color.Red.ToString()`, `Enum.Parse<Color>("Red")`, `Enum.GetValues<Color>()`: to text, from text, all.
+`public static Point operator +(Point a, Point b)`: what `+` does.
+`static int Words(this string s)`: in a static class, a new method for `string`.
+@ Functions as values
+`x => x * 2`, `(a, b) => a + b`, `() => { … }`: small functions.
+`Func<int, string>`: takes an `int` and returns a `string`. `Action<int>`: returns nothing. `Predicate<int>`: returns `bool`.
+`event Action? Changed;`, `Changed?.Invoke();`, `o.Changed += () => …;`: an event, how to raise it, how to listen.
+|IEnumerable<int> Countdown(int n) {
+|    while (n > 0) yield return n--;
+|}
+|Console.WriteLine(string.Join(" ", Countdown(3)));   // 3 2 1
+@ Errors
+|try {
+|    int.Parse("x");
+|} catch (FormatException e) {
+|    Console.WriteLine(e.Message);
+|} catch (Exception e) when (e.Message.Length > 0) {
+|    Console.WriteLine("other");
+|} finally {
+|    Console.WriteLine("always");
+|}
+`throw new ArgumentException("message")`: raises an error. `throw;` in `catch`: raises the same one again.
+`class MyException(string m) : Exception(m);`: your own error.
+`NullReferenceException`: a method called on `null`. `IndexOutOfRangeException`: outside the array.
+`InvalidOperationException`: `First()` on an empty list, or a list changed while walking on it.
+`InvalidCastException`: wrong type. `DivideByZeroException`: only with integers.
+`CS0103`: the name doesn't exist. `CS0029`: a type can't become another one. `CS8602`: it may be `null`.
+@ Async
+|async Task<int> LoadAsync() {
+|    await Task.Delay(10);
+|    return 42;
+|}
+|int n = await LoadAsync();
+|int[] all = await Task.WhenAll(LoadAsync(), LoadAsync());
+!if (n != 42 || all.Length != 2) throw new Exception();
+`Task`: a result that will arrive. `await`: waits without blocking. `Task.WhenAny(a, b)`: the first that ends.
+@ Files and JSON
+|File.WriteAllText("a.txt", "first\nsecond\n");
+|string all = File.ReadAllText("a.txt");
+|foreach (var line in File.ReadLines("a.txt"))
+|    Console.WriteLine(line);
+|
+|using (var w = new StreamWriter("a.txt", append: true)) {
+|    w.WriteLine("third");           // closed by using
+|}
+!if (File.ReadAllLines("a.txt").Length != 3) throw new Exception();
+`File.Exists(p)`, `File.Delete(p)`, `Directory.GetFiles(p)`, `Path.Combine(a, b)`, `Path.GetExtension(p)`.
+`JsonSerializer.Serialize(x)`, `JsonSerializer.Deserialize<T>(s)`: to and from JSON, with `System.Text.Json`.
+@ Numbers, dates, text patterns
+`Math.Abs`, `Math.Max`, `Math.Pow`, `Math.Sqrt`, `Math.Round(x, 2)`, `Math.Floor`, `Math.Ceiling`, `Math.PI`.
+`Random.Shared.Next(1, 7)`: a number from 1 to 6. `Random.Shared.NextDouble()`: a decimal in [0, 1).
+`DateTime.Now`, `new DateTime(2026, 12, 25)`, `d.AddDays(7)`, `d.DayOfWeek`, `d.ToString("dd/MM/yyyy")`.
+`(a - b).TotalDays`: days between two dates. `Stopwatch.StartNew()`: measures the time, in `System.Diagnostics`.
+`Regex.IsMatch(s, @"\d+")`, `Regex.Replace(s, @"\s+", " ")`, `Regex.Matches(s, p)`: patterns, with `System.Text.RegularExpressions`.
+!if (Regex.Replace("a  b", @"\s+", " ") != "a b" || new DateTime(2026, 12, 25).DayOfWeek != DayOfWeek.Friday || JsonSerializer.Serialize(new[] { 1, 2 }) != "[1,2]") throw new Exception();
+% The main operations on containers
+%: Operation ¦ Array ¦ List ¦ Dictionary ¦ HashSet
+%- Create ¦ int[] a = [1, 2]; ¦ List<int> l = [1, 2]; ¦ new Dictionary<string, int>() ¦ HashSet<int> s = [1, 2];
+%- How many ¦ a.Length ¦ l.Count ¦ d.Count ¦ s.Count
+%- Read ¦ a[i]¶a[^1] ¦ l[i]¶l[^1] ¦ d[k]¶d.TryGetValue(k, out var x) ¦ 
+%- Change ¦ a[i] = x ¦ l[i] = x ¦ d[k] = x ¦ 
+%- Add ¦  ¦ l.Add(x)¶l.Insert(i, x) ¦ d[k] = x¶d.TryAdd(k, x) ¦ s.Add(x)
+%- Remove ¦  ¦ l.Remove(x)¶l.RemoveAt(i) ¦ d.Remove(k) ¦ s.Remove(x)
+%- Contains? ¦ a.Contains(x) ¦ l.Contains(x) ¦ d.ContainsKey(k)¶d.ContainsValue(x) ¦ s.Contains(x)
+%- Sort ¦ Array.Sort(a) ¦ l.Sort() ¦ d.OrderBy(p => p.Key) ¦ s.Order()
+%- Reverse ¦ Array.Reverse(a) ¦ l.Reverse() ¦  ¦ 
+%- Join two ¦ [..a, ..b] ¦ l.AddRange(m) ¦  ¦ s.UnionWith(t)

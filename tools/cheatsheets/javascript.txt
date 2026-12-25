@@ -1,0 +1,259 @@
+= JavaScript | ES2025 · runs in the app
+@ Basics
+`let x = 5`: a variable. `const x = 5`: can't be assigned again (what it contains can still change). `var`: old, avoid it.
+`// comment`, `/* comment */`: until the end of the line, on more lines.
+`console.log(a, b)`: writes in the terminal. `console.error(x)`: writes an error.
+`typeof x`: `"number"`, `"string"`, `"boolean"`, `"undefined"`, `"object"` (also for `null` and arrays), `"function"`, `"bigint"`, `"symbol"`.
+`undefined`: not assigned. `null`: empty on purpose.
+`===`, `!==`: equal and different. Avoid `==`, which converts the types first (`"1" == 1` is `true`).
+`&&`, `||`, `!`: and, or, not. `a ?? b`: `b` only if `a` is `null` or `undefined`.
+`a?.b`, `a?.[i]`, `a?.()`: `undefined` instead of an error if `a` is `null` or `undefined`.
+`a ||= b`, `a ??= b`, `a += b`, `a++`: change a variable from its value.
+False in a condition: `false`, `0`, `NaN`, `""`, `null`, `undefined`. An empty array is true.
+@ Conditions and loops
+|if (a > b) {
+|  console.log("bigger");
+|} else if (a === b) {
+|  console.log("equal");
+|} else {
+|  console.log("smaller");
+|}
+!
+!!skip fragment
+`cond ? x : y`: a condition inside an expression.
+|for (let i = 0; i < 3; i++) console.log(i);
+|
+|for (const x of ["a", "b"]) console.log(x);      // values
+|for (const key in { a: 1, b: 2 }) console.log(key);  // keys
+|for (const [i, x] of ["a", "b"].entries()) console.log(i, x);
+|
+|let n = 3;
+|while (n > 0) n--;
+|do { n++; } while (n < 3);
+!if (n !== 3) throw 1;
+`break`: leaves the loop. `continue`: next round.
+|switch (color) {
+|  case "red":
+|  case "orange":
+|    console.log("warm");
+|    break;               // without it, the next case runs too
+|  default:
+|    console.log("other");
+|}
+!
+!!skip fragment
+@ Functions
+|function area(width, height = 1) {
+|  return width * height;
+|}
+|const double = (x) => x * 2;
+|const point = (x, y) => ({ x, y });   // brackets around an object
+!if (area(3) !== 3 || double(2) !== 4 || point(1,2).y !== 2) throw 1;
+`function f(...args)`: `args` is an array with all the arguments left.
+`f(...array)`: passes the items as separate arguments.
+Without `return` the result is `undefined`. An arrow function uses the `this` of the code around it.
+|function counter() {
+|  let n = 0;
+|  return () => ++n;      // remembers n (closure)
+|}
+|const next = counter();
+|next(); next();          // 2
+!if (next() !== 3) throw 1;
+|function* countdown(n) {
+|  while (n > 0) yield n--;
+|}
+|[...countdown(3)];       // [3, 2, 1]
+!if ([...countdown(3)].join() !== "3,2,1") throw 1;
+@ Numbers and Math
+There is one type, `number`, with about 16 digits: `0.1 + 0.2 !== 0.3`. `10n` is a `bigint`, an integer without limits.
+`+ - * /`, `%` (remainder), `**` (power).
+`Number(s)`: string to number, `NaN` if it can't. `parseInt(s, 10)`, `parseFloat(s)`: read the number at the start of the string.
+`Number.isNaN(x)`, `Number.isInteger(x)`: checks.
+`x.toFixed(2)`: string with 2 decimals. `n.toString(2)`: in base 2.
+`x.toLocaleString("en")`: string with the separators of a language.
+`Math.round(x)`, `Math.floor(x)`, `Math.ceil(x)`, `Math.trunc(x)`: nearest, below, above, without decimals.
+`Math.abs(x)`, `Math.sqrt(x)`, `Math.hypot(a, b)`, `Math.sign(x)`: absolute value, square root, hypotenuse, sign.
+`Math.min(a, b)`, `Math.max(...array)`: smallest, biggest.
+`Math.random()`: a number in [0, 1). From 1 to 6: `Math.floor(Math.random() * 6) + 1`.
+`Math.PI`, `Math.E`, `Infinity`: constants.
+!if ((1234.5).toLocaleString("en") !== "1,234.5" || (1.005).toFixed(1) !== "1.0" || parseInt("12px",10) !== 12 || (5).toString(2) !== "101") throw 1;
+@ Strings
+`"abc"`, `'abc'`: the same. A string never changes: every method returns a new one.
+`ˋHello ${name}, ${1 + 1}ˋ`: template string, with values inside and on more lines.
+`s.length`: number of characters. It isn't a method.
+`s[i]`, `s.at(-1)`: a character, the last one.
+`s.slice(i, j)`: from `i` (included) to `j` (excluded); negative numbers count from the end.
+`s.toUpperCase()`, `s.toLowerCase()`: uppercase, lowercase.
+`s.trim()`, `s.trimStart()`, `s.trimEnd()`: without spaces and new lines at the ends.
+`s.includes(t)`, `s.startsWith(t)`, `s.endsWith(t)`: `true` or `false`.
+`s.indexOf(t)`, `s.lastIndexOf(t)`: first and last position, or `-1`.
+`s.replace(t, u)`: replaces the first one. `s.replaceAll(t, u)`: replaces them all.
+`s.split(",")`: array of the pieces. `array.join(", ")`: the opposite.
+`s.padStart(5, "0")`, `s.padEnd(5)`: fills up to 5 characters.
+`s.repeat(n)`: repeats `n` times.
+`s.charCodeAt(i)`, `String.fromCharCode(n)`: code of a character and back.
+`s.localeCompare(t)`: negative, `0` or positive; to sort text with accents.
+`String(x)`: any value to string.
+!const s="a,b"; if (s.at(-1)!=="b"||"7".padStart(3,"0")!=="007"||"aXbX".replaceAll("X","-")!=="a-b-"||s.split(",").length!==2||"abc".slice(-2)!=="bc") throw 1;
+# Regular expressions
+`/\d+/g`: a pattern; `g` finds them all, `i` ignores uppercase and lowercase.
+`re.test(s)`: `true` if it matches.
+`s.match(/(\w+)@(\w+)/)`: the match and its groups, or `null`.
+`s.matchAll(/\d+/g)`: every match, with its groups.
+`s.replace(/\s+/g, " ")`: replaces what matches; `$1` in the new text is the first group.
+!if ("a  b".replace(/\s+/g," ")!=="a b" || "x@y".match(/(\w+)@(\w+)/)[2]!=="y" || [..."a1b22".matchAll(/\d+/g)].length!==2 || "John Doe".replace(/(\w+) (\w+)/,"$2 $1")!=="Doe John") throw 1;
+@ Arrays
+`[1, 2, 3]`, `[]`, `Array.from({ length: 3 }, (_, i) => i)`: ways to create them; the last one gives `[0, 1, 2]`.
+`a.length`, `a[i]`, `a.at(-1)`: size, an item (`undefined` if it isn't there), the last one.
+`a.push(x)`, `a.pop()`: adds at the end, removes the last one and returns it.
+`a.unshift(x)`, `a.shift()`: the same at the start.
+`a.splice(i, n, x, y)`: from `i` removes `n` items and puts `x` and `y`. Changes the array.
+`a.slice(i, j)`: a copy from `i` to `j` (excluded).
+`[...a, ...b]`, `a.concat(b)`: a new array with both.
+`a.includes(x)`, `a.indexOf(x)`: is it there, where (or `-1`).
+`a.reverse()`, `a.toReversed()`: reverses in place, reversed copy.
+`a.sort()`: sorts in place @as text@ (`10` comes before `9`). Numbers: `a.sort((x, y) => x - y)`. `a.toSorted(f)`: sorted copy.
+`Array.isArray(x)`: `true` for an array.
+# With a function for every item
+`a.map(x => x * 2)`: a new array with the results.
+`a.filter(x => x > 0)`: only the items that pass the test.
+`a.reduce((sum, x) => sum + x, 0)`: one value from all the items.
+`a.find(f)`, `a.findIndex(f)`, `a.findLast(f)`: first item, its position, last item that pass the test.
+`a.some(f)`, `a.every(f)`: `true` if at least one, if all pass the test.
+`a.forEach((x, i) => …)`: runs the function for every item.
+`a.flat()`, `a.flatMap(f)`: takes the items out of the arrays inside.
+`Object.groupBy(a, f)`: an object with the items divided by the result of `f`.
+!const a=[10,9,1]; if ([...a].sort().join()!=="1,10,9"||a.toSorted((x,y)=>x-y).join()!=="1,9,10"||a.reduce((s,x)=>s+x,0)!==20||[1,2,3].findLast(x=>x<3)!==2||Object.groupBy([1,2,3],x=>x%2?"odd":"even").odd.length!==2||Array.from({length:3},(_, i)=>i).join()!=="0,1,2") throw 1;
+# Take values apart
+|const [first, second, ...others] = [1, 2, 3, 4];
+|const { name, age = 18, city: town } = { name: "Ada", city: "Rome" };
+|let a = 1, b = 2;
+|[a, b] = [b, a];         // swap
+!if (others.length !== 2 || age !== 18 || town !== "Rome" || a !== 2) throw 1;
+@ Objects
+|const user = {
+|  name: "Ada",
+|  age: 36,
+|  greet() { return "Hi " + this.name; },
+|};
+|user.name;               // same as user["name"]
+|user.city = "Rome";      // adds or changes
+|delete user.age;
+!if (user.greet() !== "Hi Ada" || "age" in user) throw 1;
+`{ name, age }`: short for `{ name: name, age: age }`. `{ [key]: x }`: the name of the key is in a variable.
+`{ ...a, ...b }`: a new object with the keys of both; the last one wins.
+`"name" in o`, `Object.hasOwn(o, "name")`: `true` if the key exists.
+`Object.keys(o)`, `Object.values(o)`, `Object.entries(o)`: arrays of the keys, the values, the pairs.
+`Object.fromEntries(pairs)`: the object from the pairs.
+`Object.freeze(o)`: it can't be changed any more.
+`structuredClone(o)`: a full copy, also of what is inside.
+Objects and arrays are compared by identity: `{} === {}` is `false`.
+@ Map and Set
+`new Map([["a", 1]])`: keys of any type, in order of insertion.
+`m.set(k, v)`, `m.get(k)`, `m.has(k)`, `m.delete(k)`, `m.size`: add, read, check, remove, how many.
+`for (const [k, v] of m)`: all the pairs.
+`new Set([1, 2, 2])`: values without duplicates. `[...new Set(a)]`: an array without duplicates.
+`s.add(x)`, `s.has(x)`, `s.delete(x)`, `s.size`: add, check, remove, how many.
+`s.union(t)`, `s.intersection(t)`, `s.difference(t)`: new sets from two.
+!const m=new Map([["a",1]]); m.set("b",2); if (m.get("b")!==2||m.size!==2||new Set([1,2,2]).size!==2||new Set([1,2]).union(new Set([3])).size!==3) throw 1;
+@ Classes
+|class Animal {
+|  static count = 0;
+|  #secret = 42;          // private
+|
+|  constructor(name) {
+|    this.name = name;
+|    Animal.count++;
+|  }
+|  get upper() { return this.name.toUpperCase(); }
+|  set nick(value) { this.name = value; }
+|  speak() { return "..."; }
+|}
+|
+|class Dog extends Animal {
+|  constructor(name, age) {
+|    super(name);
+|    this.age = age;
+|  }
+|  speak() { return super.speak() + "Woof"; }
+|}
+!const d = new Dog("Rex", 3); d.nick = "Bo"; if (d.speak() !== "...Woof" || d.upper !== "BO" || Animal.count !== 1) throw 1;
+`x instanceof Dog`: `true` if it was made by that class or by one that extends it.
+`toString()`: used when the object becomes a string.
+`[Symbol.iterator]()`: what `for…of` and `...` use.
+@ Errors
+|try {
+|  JSON.parse("{");
+|} catch (e) {
+|  console.log(e.name, e.message);
+|} finally {
+|  console.log("always");
+|}
+`throw new Error("message")`: raises an error. `new Error("message", { cause: e })` keeps the first one.
+`class MyError extends Error {}`: your own error.
+`TypeError`: a method of `undefined` or `null`, or a call of something that isn't a function.
+`ReferenceError`: the name doesn't exist. `SyntaxError`: the code, or the JSON, isn't written correctly.
+`RangeError`: a number outside the limits, or a function that calls itself too many times.
+@ Promises, async and await
+|const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+|
+|async function load() {
+|  await wait(10);
+|  return "ready";
+|}
+|
+|load()
+|  .then((text) => console.log(text))
+|  .catch((error) => console.error(error))
+|  .finally(() => console.log("end"));
+`await p`: waits for a promise and gives its value; errors go to `try` / `catch`. Only in an `async` function or in a module.
+`Promise.all([p, q])`: waits for all, stops at the first error. `Promise.allSettled([p, q])`: waits for all, errors included.
+`Promise.race([p, q])`: the first that ends. `Promise.any([p, q])`: the first that succeeds.
+`setTimeout(f, ms)`, `setInterval(f, ms)`: run `f` once, or again and again. `clearTimeout(id)`, `clearInterval(id)` stop them.
+|async function getUser(id) {
+|  const response = await fetch(ˋhttps://example.com/users/${id}ˋ);
+|  if (!response.ok) throw new Error(response.status);
+|  return response.json();
+|}
+!
+!!skip network
+@ JSON and dates
+`JSON.stringify(x, null, 2)`: value to JSON text, with spaces to read it better.
+`JSON.parse(s)`: JSON text to value. Raises `SyntaxError`.
+`new Date()`: now. `new Date(2026, 11, 25)`: 25 December, because months start at `0`.
+`d.getFullYear()`, `d.getMonth()`, `d.getDate()`, `d.getDay()`: year, month (from 0), day, day of the week (Sunday is `0`).
+`d.getTime()`, `Date.now()`: milliseconds since 1 January 1970.
+`d.toISOString()`: `"2026-12-25T10:00:00.000Z"`. `d.toLocaleDateString("en")`: in the way of a language.
+!if (new Date(2026,11,25).getDay()!==5) throw 1;
+@ Modules
+`export function f() {}`, `export const x = 1`: what other files can use. `export default f`: the main one.
+`import f, { x, y as z } from "./file.js"`: takes them. `import * as m from "./file.js"`: all together.
+`const m = require("./file.js")`, `module.exports = { f, x }`: the older way of Node (CommonJS).
+@ The web page (DOM)
+`document.querySelector(".box")`: first element for a CSS selector, or `null`. `document.querySelectorAll("li")`: all of them.
+`el.textContent = s`: changes the text. `el.innerHTML = s`: reads `s` as HTML; never with text written by the user.
+`el.classList.add("on")`, `.remove("on")`, `.toggle("on")`: change the classes.
+`el.style.color = "red"`: changes the style. `el.setAttribute("href", s)`: changes an attribute.
+`document.createElement("li")`, `el.append(child)`, `el.remove()`: create, add, remove.
+|const button = document.querySelector("#save");
+|button.addEventListener("click", (event) => {
+|  event.preventDefault();
+|  button.textContent = "Saved";
+|});
+!
+!!skip page
+Events used most: `click`, `input`, `change`, `submit`, `keydown`, `pointermove`, `load`.
+`localStorage.setItem("k", s)`, `localStorage.getItem("k")`: keep a string in the browser.
+% The main operations on containers
+%: Operation ¦ Array ¦ Object ¦ Map ¦ Set
+%- Create ¦ [1, 2] ¦ { a: 1 } ¦ new Map([["a", 1]]) ¦ new Set([1, 2])
+%- How many ¦ a.length ¦ Object.keys(o).length ¦ m.size ¦ s.size
+%- Read ¦ a[i]¶a.at(-1) ¦ o.k¶o[k] ¦ m.get(k) ¦ 
+%- Change ¦ a[i] = x ¦ o.k = x ¦ m.set(k, x) ¦ 
+%- Add ¦ a.push(x)¶a.unshift(x) ¦ o.k = x ¦ m.set(k, x) ¦ s.add(x)
+%- Remove ¦ a.pop()¶a.splice(i, 1) ¦ delete o.k ¦ m.delete(k) ¦ s.delete(x)
+%- Contains? ¦ a.includes(x) ¦ k in o ¦ m.has(k) ¦ s.has(x)
+%- Copy ¦ [...a] ¦ { ...o } ¦ new Map(m) ¦ new Set(s)
+%- Join two ¦ [...a, ...b] ¦ { ...o, ...p } ¦ new Map([...m, ...n]) ¦ s.union(t)
+%- Walk ¦ for (const x of a) ¦ for (const k in o) ¦ for (const [k, v] of m) ¦ for (const x of s)
+%- To array ¦  ¦ Object.entries(o) ¦ [...m] ¦ [...s]

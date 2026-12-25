@@ -1,0 +1,165 @@
+= HTML | Living Standard · runs in the app
+@ The page
+|<!DOCTYPE html>
+|<html lang="en">
+|<head>
+|  <meta charset="utf-8">
+|  <meta name="viewport" content="width=device-width">
+|  <title>My page</title>
+|  <link rel="stylesheet" href="style.css">
+|  <script src="app.js" defer></script>
+|</head>
+|<body>
+|  <h1>Hello</h1>
+|</body>
+|</html>
+`<!DOCTYPE html>`: always the first line. `lang`: the language of the text.
+`<meta name="viewport" …>`: without it, phones show the page very small.
+`<meta name="description" content="…">`: the text shown by search engines.
+`<link rel="icon" href="icon.png">`: the icon of the tab.
+`<style>…</style>`, `<script>…</script>`: CSS and JavaScript inside the page.
+`defer`: the script runs when the page is ready. `type="module"`: a script with `import`, always deferred.
+@ How it is written
+`<tag attribute="value">content</tag>`: an element. The names are written in lowercase.
+`<img>`, `<br>`, `<hr>`, `<input>`, `<meta>`, `<link>`: have no content and no closing tag.
+`<!-- comment -->`: isn't shown.
+`&lt;` `&gt;` `&amp;` `&quot;` `&nbsp;` `&copy;`: `<`, `>`, `&`, `"`, a space that doesn't break the line, ©. `&#8364;` is the character with that code (€).
+More spaces and new lines count as one space.
+# Attributes for every element
+`id="menu"`: a name, only once in the page. `class="box big"`: one or more names, for CSS and JavaScript.
+`style="color: red"`: CSS for this element only. `title="…"`: the text shown under the pointer.
+`hidden`: not shown. `data-price="10"`: your own data, read in JavaScript with `el.dataset.price`.
+`tabindex="0"`: can be reached with the Tab key. `contenteditable`: the user can write in it.
+@ Text
+`<h1>` … `<h6>`: titles, from the most important. One `<h1>` for each page, without skipping levels.
+`<p>`: paragraph. `<br>`: new line. `<hr>`: change of topic, drawn as a line.
+`<strong>`: important. `<em>`: stressed. `<b>`, `<i>`: only bold, only italic.
+`<mark>`: highlighted. `<small>`: side notes. `<del>`, `<ins>`: removed, added.
+`<sub>`, `<sup>`: below and above the line, as in H₂O and x².
+`<code>`: code. `<pre>`: keeps spaces and new lines. `<kbd>`: a key to press.
+`<blockquote cite="url">`, `<q>`: a long quotation, a short one.
+`<abbr title="World Wide Web">WWW</abbr>`: an abbreviation. `<time datetime="2026-12-25">`: a date.
+@ Links
+`<a href="page.html">text</a>`: link to another page.
+`href="https://…"`, `href="../index.html"`, `href="#menu"`: another site, the folder above, the element with that `id`.
+`href="mailto:a@b.com"`, `href="tel:+39011"`: write an email, call.
+`target="_blank"`: opens a new tab. `download`: saves the file instead of opening it.
+@ Images, audio and video
+`<img src="cat.jpg" alt="A cat asleep" width="600" height="400">`: `alt` says what the image shows; empty (`alt=""`) if it is only decoration.
+`loading="lazy"`: loads the image only when it is near. `width` and `height` avoid jumps while the page loads.
+|<figure>
+|  <img src="chart.png" alt="Sales grow from May">
+|  <figcaption>Sales in 2026</figcaption>
+|</figure>
+|
+|<picture>
+|  <source srcset="wide.jpg" media="(min-width: 800px)">
+|  <img src="narrow.jpg" alt="The harbour">
+|</picture>
+|
+|<video src="film.mp4" controls poster="first.jpg"></video>
+|<audio src="song.mp3" controls></audio>
+`controls`: shows the buttons. `autoplay muted loop`: starts alone (only without sound), again and again.
+`<iframe src="…" title="Map"></iframe>`: another page inside this one.
+`<svg>`, `<canvas>`: drawings made of shapes, drawings made with JavaScript.
+@ Lists
+|<ul>
+|  <li>Bread</li>
+|  <li>Milk
+|    <ul><li>Fresh</li></ul>
+|  </li>
+|</ul>
+|<ol start="3">
+|  <li>Third</li>
+|</ol>
+|<dl>
+|  <dt>HTML</dt>
+|  <dd>The structure of a page</dd>
+|</dl>
+`<ul>`: with dots. `<ol>`: with numbers (`start`, `reversed`, `type="a"`). `<dl>`: terms and descriptions.
+@ Tables
+|<table>
+|  <caption>Marks</caption>
+|  <thead>
+|    <tr><th scope="col">Name</th><th scope="col">Mark</th></tr>
+|  </thead>
+|  <tbody>
+|    <tr><td>Ada</td><td>30</td></tr>
+|    <tr><td colspan="2">No others</td></tr>
+|  </tbody>
+|</table>
+`<tr>`: row. `<th>`: title cell, with `scope="col"` or `scope="row"`. `<td>`: cell.
+`colspan="2"`, `rowspan="2"`: a cell as wide as two columns, as high as two rows.
+Tables are for data, not for the layout of the page: for that there are grid and flex in CSS.
+@ Structure of the page
+`<header>`, `<footer>`: top and bottom of the page or of a section.
+`<nav>`: the main links. `<main>`: the main content, only one.
+`<section>`: a part with its title. `<article>`: something complete by itself, like a post.
+`<aside>`: side content. `<address>`: contacts.
+`<div>`, `<span>`: no meaning, a block and a piece of text, for CSS and JavaScript.
+@ Forms
+|<form action="/save" method="post">
+|  <label for="mail">Email</label>
+|  <input id="mail" name="mail" type="email" required>
+|
+|  <label>
+|    <input type="checkbox" name="news" value="yes"> News
+|  </label>
+|
+|  <select name="size">
+|    <option value="s">Small</option>
+|    <option value="l" selected>Large</option>
+|  </select>
+|
+|  <textarea name="note" rows="4"></textarea>
+|  <button type="submit">Send</button>
+|</form>
+`name`: the name of the value that is sent; without it the field isn't sent. `value`: the first value.
+`<label for="id">`: the text of a field; a tap on it selects the field.
+`method="get"`: the values go in the address. `method="post"`: in the body of the request.
+`<button type="button">`: only for JavaScript; in a form the default is `submit`.
+`<fieldset>` with `<legend>`: a group of fields with a title.
+`<datalist id="cities">` with `<input list="cities">`: suggestions while typing.
+`<progress value="3" max="10">`, `<meter value="0.6">`, `<output>`: progress, a measure, a result.
+# Types of input
+`text`, `email`, `password`, `url`, `tel`, `search`: text, with the right keyboard on phones.
+`number`, `range`: number, slider, with `min`, `max` and `step`.
+`date`, `time`, `datetime-local`, `month`: date and time.
+`checkbox`, `radio`: yes or no; one of more, with the same `name`.
+`file`: a file; `accept="image/*"` only images, `multiple` more than one. `color`: a color. `hidden`: not shown.
+# Checks and help
+`required`: can't be empty. `minlength`, `maxlength`, `pattern="[A-Z]{3}"`: length, form of the text.
+`placeholder="…"`: an example in the empty field; it doesn't replace the label.
+`disabled`: can't be used and isn't sent. `readonly`: can't be changed but is sent.
+`autocomplete="email"`, `autofocus`: lets the browser fill it, ready to write.
+@ Interactive elements
+|<details>
+|  <summary>More</summary>
+|  <p>Shown after a tap.</p>
+|</details>
+|
+|<button popovertarget="tip">Help</button>
+|<div id="tip" popover>Closes with a tap outside.</div>
+|
+|<dialog id="ask">
+|  <form method="dialog"><button>Close</button></form>
+|</dialog>
+`dialog.showModal()`, `dialog.close()`: open and close the window from JavaScript.
+`<template>`: HTML that isn't shown, to be copied with JavaScript.
+@ Accessibility
+Use the right element: `<button>` for an action, `<a>` for a link. They already work with the keyboard and with screen readers.
+Every image has its `alt`, every field its `<label>`.
+`aria-label="Close"`: the name of a button that has only an icon.
+`aria-hidden="true"`: ignored by screen readers. `aria-expanded="false"`: says if a menu is open.
+`role="alert"`: read at once when it changes.
+% Which element to use
+%: For ¦ Element ¦ Not
+%- The title of a part ¦ <h2> ¦ <p><b>
+%- An action ¦ <button> ¦ <div onclick>
+%- Going to a page ¦ <a href> ¦ <button>
+%- A list ¦ <ul>  <ol> ¦ <br> between lines
+%- Important text ¦ <strong> ¦ <b>
+%- Data in rows and columns ¦ <table> ¦ <div> in a grid
+%- Columns of the page ¦ <div> with CSS grid ¦ <table>
+%- The text of a field ¦ <label> ¦ placeholder
+%- A window over the page ¦ <dialog> ¦ <div>

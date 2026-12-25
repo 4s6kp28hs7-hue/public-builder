@@ -421,7 +421,7 @@ extension ContentView {
         var m: [VSMenuItem] = []
         m.append(VSMenuItem.item("Show All Commands", "⇧⌘P") { ExtraCommand.commandPalette.send() })
         if settings.cheatEnabled {
-            m.append(VSMenuItem.item("Python Cheat Sheet", "⌥⌘C") { openSpecial(.cheatSheet) })
+            m.append(VSMenuItem.item("Cheat Sheet", "⌥⌘C") { openSpecial(.cheatSheet) })
         }
         m.append(VSMenuItem.item("Keyboard Shortcuts Reference") { openSpecial(.keybindings) })
         m.append(VSMenuItem.item("Documentation") { openDocs() })
@@ -481,7 +481,7 @@ extension ContentView {
                                         indicator: activeBorder) { showExtView(v.id) }
                     }
                     if settings.cheatEnabled {
-                        ActivityItem(icon: .book, help: "Python Cheat Sheet (⌥⌘C)", active: activeSpecial == .cheatSheet,
+                        ActivityItem(icon: .book, help: "Cheat Sheet (⌥⌘C)", active: activeSpecial == .cheatSheet,
                                      indicator: Color.clear, agentID: "activity.cheatSheet") { openSpecial(.cheatSheet) }
                     }
                 }
@@ -526,7 +526,7 @@ extension ContentView {
             .item("Keyboard Shortcuts") { openSpecial(.keybindings) },
             .item("Settings (JSON)") { openSpecial(.settingsJSON) }
         ]
-        if settings.cheatEnabled { list.append(.item("Python Cheat Sheet", "⌥⌘C") { openSpecial(.cheatSheet) }) }
+        if settings.cheatEnabled { list.append(.item("Cheat Sheet", "⌥⌘C") { openSpecial(.cheatSheet) }) }
         list.append(.separator)
         for t in AppBackground.all {
             list.append(.item("Theme: \(t.name)", checked: settings.backgroundID == t.id) { settings.backgroundID = t.id })

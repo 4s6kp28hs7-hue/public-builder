@@ -1,0 +1,166 @@
+= SQL | SQLite 3 · runs in the app
+@ Basics
+Every command ends with `;`. Uppercase and lowercase are the same in the commands; it is usual to write them uppercase.
+`-- comment`, `/* comment */`: until the end of the line, on more lines.
+`'text'`: strings use single quotes; `''` inside is an apostrophe. `"name"`: double quotes are for names of tables and columns.
+A `.sql` file starts from an empty database every time: first create the tables, then use them.
+@ Tables
+|CREATE TABLE author (
+|  id INTEGER PRIMARY KEY,          -- filled by itself
+|  name TEXT NOT NULL
+|);
+|CREATE TABLE book (
+|  id INTEGER PRIMARY KEY,
+|  title TEXT NOT NULL,
+|  author_id INTEGER REFERENCES author(id) ON DELETE CASCADE,
+|  price REAL DEFAULT 0 CHECK (price >= 0),
+|  code TEXT UNIQUE
+|);
+!INSERT INTO author(name) VALUES ('A'); INSERT INTO book(title, author_id) VALUES ('T', 1); SELECT * FROM book;
+`INTEGER`, `REAL`, `TEXT`, `BLOB`: integer, decimal, text, bytes. There is no type for dates: they are text such as `'2026-12-25'`.
+`CREATE TABLE IF NOT EXISTS t (…)`: no error if it is already there.
+`PRIMARY KEY (a, b)`: a key made of two columns. `STRICT` after the last bracket: checks the types.
+`ALTER TABLE t ADD COLUMN c TEXT`, `RENAME TO u`, `RENAME COLUMN a TO b`, `DROP COLUMN c`: change a table.
+`DROP TABLE IF EXISTS t`: deletes the table and its data.
+`PRAGMA foreign_keys = ON`: SQLite checks `REFERENCES` only after this.
+`CREATE INDEX i ON book(title)`: makes the searches on that column faster.
+@ Add, change, delete
+|INSERT INTO author (name) VALUES ('Ada'), ('Bo');
+|UPDATE book SET price = price * 0.9 WHERE author_id = 1;
+|DELETE FROM book WHERE price = 0;
+!
+!!skip needs tables
+Without `WHERE`, `UPDATE` and `DELETE` change all the rows.
+`INSERT INTO t SELECT … FROM u`: adds the result of a query.
+`INSERT … ON CONFLICT(code) DO UPDATE SET price = excluded.price`: changes the row if it is already there. `INSERT OR IGNORE`: skips it.
+`RETURNING *`: shows the rows that were changed.
+!CREATE TABLE book(code TEXT UNIQUE, price REAL); INSERT INTO book VALUES('a',1); INSERT INTO book VALUES('a',2) ON CONFLICT(code) DO UPDATE SET price = excluded.price RETURNING *; INSERT OR IGNORE INTO book VALUES('a',3);
+@ Read
+|SELECT title, price * 1.1 AS with_tax
+|FROM book
+|WHERE price > 10
+|ORDER BY price DESC, title
+|LIMIT 5 OFFSET 10;
+!
+!!skip needs tables
+`SELECT *`: all the columns. `SELECT DISTINCT c`: without duplicates.
+`AS`: gives a name to a column or a table. `ORDER BY c ASC | DESC`: from the smallest, from the biggest.
+`LIMIT n OFFSET k`: `n` rows after the first `k`.
+Order of work: `FROM`, `JOIN`, `WHERE`, `GROUP BY`, `HAVING`, `SELECT`, `ORDER BY`, `LIMIT`.
+# Conditions
+`=`, `<>` or `!=`, `<`, `<=`, `>`, `>=`, `AND`, `OR`, `NOT`: comparisons.
+`price BETWEEN 5 AND 10`: both included. `name IN ('Ada', 'Bo')`: one of these.
+`name LIKE 'A%'`: starts with A; `%` is any text, `_` one character. `GLOB 'A*'`: the same, but looks at the case.
+`email IS NULL`, `IS NOT NULL`: missing or not. `= NULL` is never true.
+`EXISTS (SELECT …)`: true if the query finds something.
+@ Groups
+|SELECT author_id, COUNT(*) AS books, AVG(price) AS average
+|FROM book
+|GROUP BY author_id
+|HAVING COUNT(*) > 1;
+!
+!!skip needs tables
+`COUNT(*)`: rows. `COUNT(c)`: rows where `c` isn't `NULL`. `COUNT(DISTINCT c)`: different values.
+`SUM(c)`, `AVG(c)`, `MIN(c)`, `MAX(c)`: sum, average, smallest, biggest. They skip `NULL`.
+`GROUP_CONCAT(c, ', ')`: the values in one string.
+`WHERE` chooses the rows before the groups are made, `HAVING` chooses the groups.
+@ More tables together
+|SELECT b.title, a.name
+|FROM book AS b
+|JOIN author AS a ON a.id = b.author_id;
+|
+|SELECT a.name, COUNT(b.id) AS books      -- also who has none
+|FROM author AS a
+|LEFT JOIN book AS b ON b.author_id = a.id
+|GROUP BY a.id;
+!
+!!skip needs tables
+`JOIN` (or `INNER JOIN`): only the rows with a pair. `LEFT JOIN`: all the rows on the left, with `NULL` if there is no pair.
+`RIGHT JOIN`, `FULL JOIN`: all the ones on the right, all of both. `CROSS JOIN`: every row with every row.
+`USING (id)`: when the column has the same name in both.
+`UNION`: the rows of two queries without duplicates. `UNION ALL`: all of them. `INTERSECT`: in both. `EXCEPT`: only in the first.
+@ Queries inside queries
+`WHERE price > (SELECT AVG(price) FROM book)`: compares with one value.
+`WHERE id IN (SELECT author_id FROM book)`: compares with a list.
+|WITH expensive AS (
+|  SELECT * FROM book WHERE price > 20
+|)
+|SELECT COUNT(*) FROM expensive;
+!
+!!skip needs tables
+|WITH RECURSIVE n(i) AS (       -- numbers from 1 to 5
+|  SELECT 1
+|  UNION ALL
+|  SELECT i + 1 FROM n WHERE i < 5
+|)
+|SELECT i FROM n;
+`CREATE VIEW cheap AS SELECT …`: a query with a name, used like a table.
+@ Window functions
+|SELECT title, price,
+|  RANK() OVER (ORDER BY price DESC) AS position,
+|  SUM(price) OVER (PARTITION BY author_id) AS of_author,
+|  SUM(price) OVER (ORDER BY id) AS so_far
+|FROM book;
+!
+!!skip needs tables
+They work on more rows without joining them into one. `PARTITION BY` divides the rows, `ORDER BY` gives the order.
+`ROW_NUMBER()`, `RANK()`, `DENSE_RANK()`: 1 2 3 4, 1 2 2 4, 1 2 2 3 when two are equal.
+`LAG(c)`, `LEAD(c)`: the value of the row before, of the row after.
+@ Functions
+`a || b`: joins strings. `LENGTH(s)`, `UPPER(s)`, `LOWER(s)`, `TRIM(s)`: length, uppercase, lowercase, without spaces at the ends.
+`SUBSTR(s, 1, 3)`: the first 3 characters (it counts from 1). `REPLACE(s, 'a', 'b')`, `INSTR(s, 'a')`: replaces, finds the position (`0` if missing).
+`ROUND(x, 2)`, `ABS(x)`, `RANDOM()`: rounds, absolute value, random integer.
+`5 / 2` is `2`: with integers the decimals are cut. `5 / 2.0` is `2.5`. `%`: remainder.
+`CAST(s AS INTEGER)`: changes the type. `TYPEOF(x)`: the type of a value.
+`COALESCE(a, b, 0)`: the first that isn't `NULL`. `NULLIF(a, 0)`: `NULL` if `a` is `0`. `IIF(cond, a, b)`: one or the other.
+`printf('%.2f', x)`: text with 2 decimals.
+!SELECT SUBSTR('abcd',1,3), INSTR('abc','c'), 5/2, 5/2.0, COALESCE(NULL,2), NULLIF(0,0), IIF(1,'a','b'), printf('%.2f',1.5), CAST('5' AS INTEGER), TYPEOF(1), 'a'||'b';
+|SELECT title,
+|  CASE
+|    WHEN price < 10 THEN 'cheap'
+|    WHEN price < 30 THEN 'normal'
+|    ELSE 'expensive'
+|  END AS kind
+|FROM book;
+!
+!!skip needs tables
+# Dates
+`DATE('now')`, `DATETIME('now', 'localtime')`: today, date and time of here.
+`DATE('2026-12-25', '+7 days')`, `'start of month'`, `'-1 year'`: moves a date.
+`STRFTIME('%Y', d)`: a part of the date, as text (`%m` month, `%d` day, `%H` hour, `%w` day of the week from Sunday `0`).
+`JULIANDAY(a) - JULIANDAY(b)`: days between two dates.
+!SELECT DATE('2026-12-25','+7 days'), DATE('2026-12-25','start of month'), STRFTIME('%Y','2026-12-25'), STRFTIME('%w','2026-12-25'), JULIANDAY('2026-12-25')-JULIANDAY('2026-12-20');
+# JSON
+`json_extract(c, '$.name')` or `c ->> '$.name'`: a value inside a JSON text. `json_each(c)`: one row for each item.
+!SELECT json_extract('{"name":"a"}','$.name'), '{"name":"a"}' ->> '$.name', (SELECT COUNT(*) FROM json_each('[1,2]'));
+@ Transactions
+|BEGIN;
+|UPDATE account SET money = money - 10 WHERE id = 1;
+|UPDATE account SET money = money + 10 WHERE id = 2;
+|COMMIT;                        -- or ROLLBACK to undo
+!
+!!skip needs tables
+Between `BEGIN` and `COMMIT` the changes happen all together or not at all.
+# Triggers
+|CREATE TRIGGER log_price AFTER UPDATE OF price ON book
+|BEGIN
+|  INSERT INTO log VALUES (OLD.price, NEW.price);
+|END;
+!
+!!skip needs tables
+@ Common errors
+`no such table`, `no such column`: a typo, or a text in double quotes instead of single ones.
+`UNIQUE constraint failed`, `NOT NULL constraint failed`: a value that is already there, a value that is missing.
+`FOREIGN KEY constraint failed`: the row it refers to doesn't exist.
+`near "x": syntax error`: something is wrong right before that word, often a comma or a `;`.
+`ambiguous column name`: two tables have that column: write `book.id`.
+% The same thing in other databases
+%: What ¦ SQLite ¦ PostgreSQL ¦ MySQL
+%- Number by itself ¦ INTEGER PRIMARY KEY ¦ GENERATED ALWAYS AS IDENTITY ¦ AUTO_INCREMENT
+%- Now ¦ DATETIME('now') ¦ NOW() ¦ NOW()
+%- Join strings ¦ a || b ¦ a || b ¦ CONCAT(a, b)
+%- One string for a group ¦ GROUP_CONCAT(c) ¦ STRING_AGG(c, ',') ¦ GROUP_CONCAT(c)
+%- Add or change ¦ ON CONFLICT … DO UPDATE ¦ ON CONFLICT … DO UPDATE ¦ ON DUPLICATE KEY UPDATE
+%- Year of a date ¦ STRFTIME('%Y', d) ¦ EXTRACT(YEAR FROM d) ¦ YEAR(d)
+%- Search in any case ¦ LIKE ¦ ILIKE ¦ LIKE
+%- First rows ¦ LIMIT 5 ¦ LIMIT 5 ¦ LIMIT 5

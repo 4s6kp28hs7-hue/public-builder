@@ -1,0 +1,272 @@
+= Rust | 2024 · runs over SSH
+@ Basics
+|fn main() {
+|    let name = "Ada";
+|    println!("Hello {name}");
+|}
+!
+!!raw
+`// comment`, `/* comment */`: until the end of the line, on more lines. `/// text` documents what follows.
+`let x = 5;`: can't be changed. `let mut x = 5;`: can be. `let x: i64 = 5;`: with the type. `const MAX: u32 = 10;`.
+`let x = x + 1;`: a new variable with the same name, also of another type.
+The last expression without `;` is the value of a block or of a function.
+`println!("{} {}", a, b)`, `print!`, `eprintln!`, `format!(…)`: write, on errors, as a string.
+`{x}`, `{:.2}`, `{:5}`, `{:<5}`, `{:05}`, `{:x}`, `{:?}`, `{:#?}`: value, decimals, width, left, zeros, hexadecimal, for tests, on more lines.
+`+ - * /`, `%`, `x += 1`: there is no `x++`. `7 / 2` is `3`, `7.0 / 2.0` is `3.5`; the types must be the same.
+`== != < <= > >=`, `&&`, `||`, `!`: comparisons and logic. `dbg!(x)`: shows a value and gives it back.
+!assert_eq!(format!("{:.2}|{:05}|{:<3}|{:x}|{:?}", 1.5, 42, "a", 255, "q"), "1.50|00042|a  |ff|\"q\"");
+@ Types
+`i32`, `u8`, `i64`, `u64`, `usize` (indexes), `f64`, `f32`, `bool`, `char` (`'a'`, 4 bytes), `()` nothing.
+`x as f64`, `3.9 as i32` (`3`), `i64::from(x)`, `u8::try_from(x)?`: conversions; the last one checks.
+`(1, "a")`: a tuple: `t.0`, or `let (n, s) = t;`. `[1, 2, 3]`, `[0; 5]`: arrays, with a fixed size.
+`i32::MAX`, `x.pow(2)`, `x.abs()`, `x.sqrt()`, `x.powi(2)`, `x.powf(0.5)`, `x.round()`, `x.min(y)`, `x.clamp(1, 6)`.
+`x.checked_add(y)`, `x.wrapping_add(y)`, `x.saturating_add(y)`: `None`, starts again, stops at the limit.
+`1_000_000`, `0xff`, `0b101`, `5u8`, `1e3`: ways to write numbers.
+!assert!(250u8.checked_add(10).is_none() && 250u8.saturating_add(10) == 255 && 3.9 as i32 == 3 && u8::try_from(300).is_err());
+@ Conditions and loops
+|let (a, b) = (2, 1);
+|if a > b {
+|    println!("bigger");
+|} else if a == b {
+|    println!("equal");
+|} else {
+|    println!("smaller");
+|}
+|let kind = if a > 1 { "many" } else { "one" };
+|for i in 0..3 { println!("{i}"); }           // 0 1 2
+|for i in (1..=10).rev().step_by(3) { println!("{i}"); }
+|for (i, x) in ["a", "b"].iter().enumerate() { println!("{i} {x}"); }
+|
+|let mut n = 3;
+|while n > 0 { n -= 1; }
+|let result = loop {
+|    n += 1;
+|    if n == 5 { break n * 2; }                // gives a value
+|};
+!assert_eq!(result, 10);
+|let n = 7;
+|let kind = match n {
+|    0 => "zero",
+|    1 | 2 => "small",
+|    3..=9 => "medium",
+|    x if x < 0 => "negative",
+|    _ => "big",
+|};
+!assert_eq!(kind, "medium");
+`break`, `continue`, `break 'outer` with `'outer: for …`: leaves, next round, leaves the outside loop.
+@ Functions and closures
+|fn area(w: f64, h: f64) -> f64 {
+|    w * h
+|}
+|fn biggest<T: PartialOrd + Copy>(list: &[T]) -> T {
+|    let mut max = list[0];
+|    for &x in list {
+|        if x > max { max = x; }
+|    }
+|    max
+|}
+|fn apply(f: impl Fn(i32) -> i32, x: i32) -> i32 { f(x) }
+|fn adder(n: i32) -> impl Fn(i32) -> i32 { move |x| x + n }
+!#[test] fn t() {}
+!fn t2() { assert_eq!(apply(adder(2), 3), 5); assert_eq!(biggest(&[1, 3, 2]), 3); }
+!!top
+`|x| x * 2`, `|a, b| { … }`: closures; they see the variables around. `move` takes them.
+`Fn`, `FnMut`, `FnOnce`: reads what it sees, changes it, can be called once. `Box<dyn Fn(i32) -> i32>`: to keep different ones.
+@ Ownership
+Every value has one owner. When the owner ends, the value is freed. Giving it away moves it.
+|let a = String::from("hi");
+|let b = a;                      // moved: a can't be used
+|let c = b.clone();              // a real copy
+|let n = 5;
+|let m = n;                      // numbers are copied
+|
+|fn length(s: &String) -> usize { s.len() }    // borrows
+|fn add(s: &mut String) { s.push('!'); }       // can change it
+|let mut text = c;
+|add(&mut text);
+|println!("{} {}", length(&text), text);
+!assert_eq!(text, "hi!");
+`&x`: a reference to read, as many as you want. `&mut x`: to change, only one and without others at the same time.
+`*r`: the value behind a reference, often automatic.
+|fn longest<'a>(a: &'a str, b: &'a str) -> &'a str {
+|    if a.len() > b.len() { a } else { b }     // lives as both
+|}
+!fn t() { assert_eq!(longest("ab", "c"), "ab"); }
+!!top
+`Box<T>`: on the heap, one owner. `Rc<T>`: more owners, `Rc::clone(&x)`. `Arc<T>`: the same between threads.
+`RefCell<T>`: `borrow()`, `borrow_mut()`: checks the rules while the program runs. `Weak<T>`: doesn't keep it alive.
+@ Strings
+`String`: grows, has an owner. `&str`: a view of a text, like `"abc"`. For a parameter use `&str`.
+`"a".to_string()`, `String::from("a")`, `&s[0..3]`: from one to the other; the indexes are bytes.
+`s.push_str("b")`, `s.push('c')`, `s + "d"`, `format!("{a}{b}")`: add, join.
+`s.len()`, `s.is_empty()`, `s.chars().count()`, `s.chars().nth(0)`: bytes, empty, characters, first character. `s[0]` doesn't exist.
+`s.contains("a")`, `s.starts_with("a")`, `s.find("a")`, `s.replace("a", "b")`: is it there, starts, `Option` with the position, replace.
+`s.trim()`, `s.to_uppercase()`, `s.repeat(3)`, `s.lines()`, `s.split(',')`, `s.split_whitespace()`: the last three give iterators.
+`s.split_once('=')`, `s.strip_prefix("a")`: `Option` with the parts. `list.join(", ")`: one string.
+`s.parse::<i32>()`: string to number, a `Result`. `n.to_string()`: the opposite. `r"a\b"`: backslashes as they are.
+`c.is_numeric()`, `c.is_alphabetic()`, `c.to_digit(10)`, `c as u32`: for a character.
+!let s = "k=v"; assert_eq!(s.split_once('='), Some(("k", "v"))); assert_eq!("è".len(), 2); assert_eq!(["a", "b"].join("-"), "a-b"); assert_eq!("12".parse::<i32>()?, 12); assert_eq!("abc".chars().rev().collect::<String>(), "cba");
+@ Vec, HashMap, HashSet
+`let mut v = vec![1, 2, 3];`, `vec![0; 5]`, `Vec::new()`: with values, five zeros, empty.
+`v.push(x)`, `v.pop()`, `v.insert(i, x)`, `v.remove(i)`, `v.truncate(2)`, `v.clear()`: `pop` gives an `Option`.
+`v[i]`, `v.get(i)`, `v.first()`, `v.last()`: stops outside, or `Option`. `&v[1..3]`: a slice.
+`v.len()`, `v.is_empty()`, `v.contains(&x)`, `v.iter().position(|&y| y == x)`: size, empty, is it there, where.
+`v.sort()`, `v.sort_by(|a, b| b.cmp(a))`, `v.sort_by_key(|p| p.age)`, `v.reverse()`, `v.dedup()`: in place. Decimals: `v.sort_by(f64::total_cmp)`.
+`v.extend(w)`, `v.retain(|x| *x > 1)`, `v.swap(0, 1)`, `v.chunks(2)`, `v.windows(2)`: join, keep some, swap, in groups, neighbours.
+|let mut counts: HashMap<char, i32> = HashMap::new();
+|for c in "banana".chars() {
+|    *counts.entry(c).or_insert(0) += 1;
+|}
+|for (k, v) in &counts {
+|    println!("{k} {v}");
+|}
+|let total = counts.get(&'a').copied().unwrap_or(0);
+!assert_eq!(total, 3); let mut f = vec![2.5, 1.0]; f.sort_by(f64::total_cmp); assert_eq!(f[0], 1.0);
+`use std::collections::HashMap;`. `m.insert(k, v)`, `m[&k]`, `m.remove(&k)`, `m.contains_key(&k)`, `m.len()`, `m.keys()`, `m.values()`.
+`HashMap::from([("a", 1)])`: with values. `BTreeMap`: sorted keys. `HashSet`: `insert`, `contains`, `union`, `intersection`, `difference`.
+`VecDeque`: fast at both ends. `BinaryHeap`: `pop` gives the biggest.
+@ Iterators
+|let v = vec![1, 2, 3, 4];
+|let doubled: Vec<i32> = v.iter()
+|    .filter(|x| *x % 2 == 0)
+|    .map(|x| x * 2)
+|    .collect();
+|let sum: i32 = v.iter().sum();
+|let product = v.iter().fold(1, |acc, x| acc * x);
+!assert!(doubled == [4, 8] && sum == 10 && product == 24);
+`iter()` lends the items, `iter_mut()` to change them, `into_iter()` takes them. The work is done only at the end (`collect`, `sum`, `for`).
+`enumerate`, `zip`, `rev`, `skip(n)`, `take(n)`, `chain`, `flat_map`, `filter_map`, `take_while`, `cloned`.
+`any`, `all`, `find`, `position`, `count`, `max`, `min`, `max_by_key`, `partition`, `last`.
+@ Structs, enums, traits
+|#[derive(Debug, Clone, PartialEq, Default)]
+|struct Point {
+|    x: f64,
+|    y: f64,
+|}
+|impl Point {
+|    fn new(x: f64, y: f64) -> Self { Self { x, y } }
+|    fn length(&self) -> f64 { self.x.hypot(self.y) }
+|    fn shift(&mut self, dx: f64) { self.x += dx; }
+|}
+|struct Meters(f64);                            // without names
+!fn t() { let mut p = Point { x: 1.0, ..Default::default() }; p.shift(2.0); assert_eq!(p, Point::new(3.0, 0.0)); }
+!!top
+`derive`: writes the code for `Debug` (`{:?}`), `Clone`, `Copy`, `PartialEq` (`==`), `Eq`, `Hash`, `PartialOrd`, `Default`. `pub`: seen from outside.
+|enum Shape {
+|    Circle(f64),
+|    Box { w: f64, h: f64 },
+|    Empty,
+|}
+|trait HasArea {
+|    fn area(&self) -> f64;
+|    fn describe(&self) -> String { format!("area {}", self.area()) }
+|}
+|impl HasArea for Shape {
+|    fn area(&self) -> f64 {
+|        match self {
+|            Shape::Circle(r) => 3.14 * r * r,
+|            Shape::Box { w, h } => w * h,
+|            Shape::Empty => 0.0,
+|        }
+|    }
+|}
+|fn total(shapes: &[std::boxed::Box<dyn HasArea>]) -> f64 {
+|    shapes.iter().map(|s| s.area()).sum()
+|}
+|impl std::fmt::Display for Shape {              // for {}
+|    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+|        write!(f, "shape of {}", self.area())
+|    }
+|}
+!fn t() { assert_eq!(Shape::Box { w: 2.0, h: 3.0 }.to_string(), "shape of 6"); }
+!!top
+`impl<T> Stack<T> { … }`, `where T: Display`: for any type, with a condition. `impl Add for Point`: what `+` does.
+`From`, `Into`, `Iterator`, `Drop`, `Deref`: other useful traits.
+@ Option and Result
+`Some(x)` / `None`: a value that can be missing. `Ok(x)` / `Err(e)`: a result or an error. There is no `null`.
+|let list = vec![1, 2];
+|if let Some(x) = list.first() { println!("{x}"); }
+|let Some(last) = list.last() else { panic!("empty") };
+|match "12".parse::<i32>() {
+|    Ok(n) => println!("{n}"),
+|    Err(e) => println!("error: {e}"),
+|}
+|fn read(s: &str) -> Result<i32, std::num::ParseIntError> {
+|    let n = s.trim().parse::<i32>()?;          // ? passes the error on
+|    Ok(n * 2)
+|}
+!assert_eq!(read(" 4 ")?, 8); assert!(read("x").is_err() && *last == 2);
+`o.unwrap()`, `o.expect("message")`: the value, or stops. `o.unwrap_or(0)`, `o.unwrap_or_default()`: a default.
+`o.is_some()`, `r.is_ok()`, `o.map(f)`, `o.and_then(f)`, `o.ok_or("missing")`, `r.ok()`, `r.map_err(f)`: checks and changes.
+`Result<(), Box<dyn std::error::Error>>`: any error, also for `main`. `panic!("message")`: stops.
+@ Files and input
+|use std::fs;
+|use std::io::{self, BufRead, Write};
+|
+|fs::write("a.txt", "one\ntwo\n")?;
+|let text = fs::read_to_string("a.txt")?;
+|for line in text.lines() { println!("{line}"); }
+|
+|let mut file = fs::OpenOptions::new().append(true).open("a.txt")?;
+|writeln!(file, "three")?;
+|
+|let mut line = String::new();
+|io::stdin().read_line(&mut line)?;             // from the keyboard
+|let n: i32 = line.trim().parse()?;
+!assert!(n == 7 && fs::read_to_string("a.txt")?.lines().count() == 3);
+!!in 7\n
+`io::stdin().lines()`: all the lines. `io::stdout().flush()?`: shows at once what `print!` wrote.
+`std::env::args().collect::<Vec<_>>()`: the arguments. `std::process::exit(1)`: ends. `Path::new(p).exists()`, `fs::remove_file(p)?`.
+@ Threads and async
+|use std::sync::{mpsc, Arc, Mutex};
+|use std::thread;
+|
+|let total = Arc::new(Mutex::new(0));
+|let threads: Vec<_> = (0..3).map(|i| {
+|    let total = Arc::clone(&total);
+|    thread::spawn(move || *total.lock().unwrap() += i)
+|}).collect();
+|for t in threads { t.join().unwrap(); }
+|
+|let (send, receive) = mpsc::channel();
+|thread::spawn(move || send.send("done").unwrap());
+|println!("{}", receive.recv()?);
+!assert_eq!(*total.lock().unwrap(), 3);
+`async fn load() -> String`, `load().await`: need a library such as `tokio`.
+`thread::sleep(Duration::from_millis(100))`, `Instant::now().elapsed()`: with `std::time`.
+@ Modules, tests, Cargo
+`mod shape;`: takes `shape.rs`. `mod shape { pub fn f() {} }`: inside the file. `use shape::f;`, `use crate::shape;`.
+|#[cfg(test)]
+|mod tests {
+|    use super::*;
+|
+|    #[test]
+|    fn adds() {
+|        assert_eq!(2 + 2, 4);
+|        assert!(3 > 2, "message");
+|    }
+|}
+!
+!!top
+`cargo new app`, `cargo run`, `cargo test`, `cargo build --release`, `cargo add serde`: new project, run, tests, fast version, add a library.
+`cargo fmt`, `cargo clippy`: tidies the code, gives advice. One file alone: `rustc main.rs`, then `./main`.
+# Common errors
+`borrow of moved value`: it was given away: use `&x` or `.clone()`.
+`cannot borrow as mutable`: write `let mut`, or another reference is still in use.
+`borrowed value does not live long enough`: the reference lives longer than the value.
+`mismatched types`: a conversion is missing, or a `;` too many on the last line.
+`the trait bound … is not satisfied`: the type doesn't have that trait: `derive` it or write it.
+`non-exhaustive patterns`: a case of the `match` is missing.
+% The main operations on containers
+%: Operation ¦ Vec ¦ String ¦ HashMap ¦ HashSet
+%- Create ¦ vec![1, 2] ¦ String::from("ab") ¦ HashMap::from([("a", 1)]) ¦ HashSet::from([1, 2])
+%- Create empty ¦ Vec::new() ¦ String::new() ¦ HashMap::new() ¦ HashSet::new()
+%- How many ¦ v.len() ¦ s.chars().count() ¦ m.len() ¦ t.len()
+%- Read ¦ v[i]¶v.get(i) ¦ s.chars().nth(i) ¦ m[&k]¶m.get(&k) ¦ 
+%- Change ¦ v[i] = x ¦  ¦ m.insert(k, x) ¦ 
+%- Add ¦ v.push(x)¶v.insert(i, x) ¦ s.push('c')¶s.push_str("cd") ¦ m.insert(k, x) ¦ t.insert(x)
+%- Remove ¦ v.remove(i)¶v.pop() ¦ s.remove(i)¶s.pop() ¦ m.remove(&k) ¦ t.remove(&x)
+%- Contains? ¦ v.contains(&x) ¦ s.contains("a") ¦ m.contains_key(&k) ¦ t.contains(&x)
+%- Join two ¦ v.extend(w) ¦ s + &t ¦ m.extend(n) ¦ &t | &u
+%- Sort ¦ v.sort() ¦  ¦ BTreeMap ¦ BTreeSet
+%- Walk ¦ for x in &v ¦ for c in s.chars() ¦ for (k, x) in &m ¦ for x in &t

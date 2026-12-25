@@ -1,0 +1,417 @@
+= Python | 3.12 · runs in the app
+@ Legend (names used here)
+`s`, `s1`: string
+`a`, `b`: integer or float
+`i`, `j`, `k`, `n`: integer
+`x`: any value
+`l`, `l1`: list
+`d`: dictionary
+`t`, `t1`: set
+`u`: tuple
+`seq`: sequence (list, tuple, string)
+`cont`: container (list, tuple, string, set, dict)
+`f`: function or open file
+@ Basics
+`x = 5`: a variable has no declared type; `x, y = 1, 2` assigns two at once, `x, y = y, x` swaps them.
+`# comment`: until the end of the line. A string in `"""` as the first line documents a function or a module.
+`print(x, x, sep=" ", end="\n")`: writes the values; `sep` goes between them, `end` after the last one.
+`input(s)`: shows `s` and returns the line typed, always as a string.
+`type(x)`: the type of `x`. `isinstance(x, int)`: `True` if `x` has that type.
+`None`: “no value”; test it with `x is None`.
+`+ - * /`, `//` (integer division), `%` (remainder), `**` (power). `x += 1` updates a variable.
+`== != < <= > >=`, `and`, `or`, `not`. Comparisons chain: `0 <= x < 10`.
+False in a condition: `False`, `None`, `0`, `""` and every empty container.
+# Convert
+`int(s)`: string to integer; also cuts the decimals of a float. Raises `ValueError`. `int(s, 2)` reads base 2.
+`float(s)`: string to float. Raises `ValueError`.
+`str(x)`: any value to string. `repr(x)`: the way it is written in code.
+`bool(x)`: `True` or `False`.
+@ Conditions and loops
+|if a > b:
+|    print("bigger")
+|elif a == b:
+|    print("equal")
+|else:
+|    print("smaller")
+!
+!!skip fragment
+`x if cond else y`: a condition inside an expression.
+|for i in range(3):          # 0, 1, 2
+|    print(i)
+|for i, x in enumerate(["a", "b"], start=1):
+|    print(i, x)
+|for x, y in zip([1, 2], ["a", "b"]):
+|    print(x, y)
+|while True:
+|    break
+`range(i, j, k)`: integers from `i` (included, default `0`) to `j` (excluded) with step `k` (default `1`).
+`enumerate(seq)`: pairs (index, value). `enumerate(seq, start=1)` counts from 1.
+`zip(seq, seq)`: walks more sequences together and stops at the shortest; `strict=True` raises `ValueError` if they differ.
+`reversed(seq)`: walks from the end.
+`break`: leaves the loop. `continue`: next round. `else:` after a loop runs if there was no `break`.
+|match command.split():
+|    case ["go", place]:
+|        print("going to", place)
+|    case ["stop" | "quit"]:
+|        print("bye")
+|    case _:
+|        print("unknown")
+!
+!!skip fragment
+@ Functions
+|def area(width, height=1, *, unit="cm"):
+|    """Area of a rectangle."""
+|    return f"{width * height} {unit}²"
+|
+|area(3, 4)              # '12 cm²'
+|area(3, unit="m")       # '3 m²'
+!assert area(3, 4) == '12 cm²' and area(3, unit="m") == '3 m²'
+`def f(*args, **kwargs)`: `args` is a tuple with the extra values, `kwargs` a dictionary with the extra named ones.
+`f(*l, **d)`: unpacks a list and a dictionary into the arguments.
+`return a, b`: returns a tuple; `x, y = f()` takes it apart. Without `return` the result is `None`.
+`lambda x: x * 2`: a small function without a name.
+`global x` / `nonlocal x`: assigns a variable of the module / of the function around.
+`def f(n: int) -> str:`: type hints. Python doesn't check them, editors do.
+A default like `l=[]` is created once and shared by all the calls: use `l=None` and create the list inside.
+# Generators and decorators
+|def countdown(n):
+|    while n > 0:
+|        yield n
+|        n -= 1
+|
+|list(countdown(3))      # [3, 2, 1]
+!assert list(countdown(3)) == [3,2,1]
+|from functools import wraps
+|
+|def log(f):
+|    @wraps(f)
+|    def inner(*args):
+|        print("calling", f.__name__)
+|        return f(*args)
+|    return inner
+|
+|@log
+|def double(x):
+|    return x * 2
+!assert double(4) == 8
+@ Numbers
+`abs(a)`: |a|
+`round(a)`, `round(a, n)`: rounds to the nearest integer or to `n` decimals. A half goes to the even number: `round(2.5)` is `2`.
+`divmod(a, b)`: the pair `(a // b, a % b)`.
+`pow(a, b)`: power, like `a ** b`; `pow(a, b, n)` gives the remainder by `n`.
+`0b101`, `0o17`, `0xff`, `1_000_000`, `1e-3`: ways to write numbers. `bin(n)`, `hex(n)`: as a string.
+Integers have no limit; floats have about 16 digits, so `0.1 + 0.2 != 0.3`.
+`& | ^ ~ << >>`: operations on bits.
+# `import math` ↘
+`math.sqrt(a)`: square root. Raises `ValueError` if `a < 0`.
+`math.floor(a)`: the integer below. 
+`math.ceil(a)`: the integer above.
+`math.trunc(a)`: cuts the decimals.
+`math.sin(a)`: sine, with the angle in radians.
+`math.cos(a)`: cosine, with the angle in radians.
+`math.tan(a)`: tangent, with the angle in radians.
+`math.atan2(y, x)`: the angle of the point (x, y), in radians.
+`math.radians(a)`: degrees to radians.
+`math.degrees(a)`: radians to degrees.
+`math.exp(a)`: e to the power `a`.
+`math.log(a)`, `math.log(a, b)`: natural logarithm, or in base `b`. Raises `ValueError` if `a <= 0`.
+`math.log10(a)`: logarithm in base 10.
+`math.hypot(a, b)`: length of the hypotenuse.
+`math.factorial(n)`: n!
+`math.gcd(a, b)`: greatest common divisor.
+`math.isclose(a, b, rel_tol=1e-9, abs_tol=0)`: `True` if two floats are nearly equal.
+`math.pi`, `math.e`, `math.inf`: constants.
+!import math
+!assert math.isclose(math.hypot(3,4),5) and math.gcd(12,18)==6 and round(2.5)==2 and divmod(7,2)==(3,1) and pow(2,5,7)==4
+!for bad in (lambda: math.sqrt(-1), lambda: math.log(0), lambda: int("x")):
+!    try: bad(); assert 0
+!    except ValueError: pass
+# `import random` ↘
+`random.random()`: a float in [0, 1).
+`random.randint(i, j)`: an integer from `i` to `j`, both included.
+`random.uniform(a, b)`: a float between `a` and `b`.
+`random.choice(seq)`: one item of the sequence.
+`random.sample(seq, n)`: a list of `n` different items.
+`random.shuffle(l)`: shuffles the list in place.
+`random.seed(n)`: the same numbers at every run.
+@ Strings
+`"abc"`, `'abc'`: the same. `"""…"""`: on more lines. `r"\n"`: backslashes stay as they are. Strings never change: every method returns a new one.
+`len(s)`: number of characters.
+`s[i]`, `s[-1]`, `s[i:j]`, `s[::-1]`: a character, the last one, a piece, reversed.
+`s + s1`, `s * n`: joins, repeats.
+`s1 in s`: `True` if `s` contains `s1`.
+`s.lower()` / `s.upper()`: lowercase / uppercase copy.
+`s.capitalize()`: first letter uppercase, the others lowercase.
+`s.title()`: first letter of every word uppercase.
+`s.strip()` / `s.strip(s1)`: removes spaces and new lines (or the characters of `s1`) from both ends.
+`s.lstrip()` / `s.rstrip()`: the same, only at the start / only at the end.
+`s.removeprefix(s1)` / `s.removesuffix(s1)`: removes `s1` from the start / the end, if it is there.
+`s.replace(s1, s2)` / `s.replace(s1, s2, n)`: replaces every `s1` with `s2`, or only the first `n`.
+`s.find(s1)` / `s.find(s1, i, j)`: first index of `s1`, or `-1`. With `i` and `j` it looks only in that part.
+`s.rfind(s1)`: last index of `s1`, or `-1`.
+`s.index(s1)`: like `find`, but raises `ValueError` if `s1` isn't there.
+`s.count(s1)`: how many times `s1` appears.
+`s.startswith(s1)` / `s.endswith(s1)`: `True` if `s` starts / ends with `s1`.
+`s.isdigit()`: `True` if there are only digits, and at least one.
+`s.isalpha()`: `True` if there are only letters, and at least one.
+`s.isalnum()`: `True` if there are only letters or digits, and at least one.
+`s.isspace()`: `True` if there are only spaces, tabs and new lines, and at least one.
+`s.islower()` / `s.isupper()`: `True` if all the letters are lowercase / uppercase, and there is at least one.
+`s.ljust(n)` / `s.rjust(n)`: fills with spaces up to `n` characters, with the text on the left / right.
+`s.center(n)`: fills with spaces on both sides up to `n` characters.
+`s.zfill(n)`: fills with zeros on the left up to `n` characters.
+`ord(s)`: Unicode code of a character.
+`chr(n)`: the character with that code.
+# Strings and lists
+`s.split()` / `s.split(sep, maxsplit=n)`: list of the pieces between the separators; without `sep`, the words.
+`s.rsplit(sep, maxsplit=n)`: like `split`, starting from the right.
+`s.partition(sep)`: tuple with the part before, the separator and the part after.
+`s.splitlines()`: list of the lines, without `\n`.
+`s.join(l)`: one string with the strings of `l`, separated by `s`.
+!s="a-b-c"; assert s.rsplit("-",maxsplit=1)==["a-b","c"] and s.partition("-")==("a","-","b-c") and "7".zfill(3)=="007" and "Hi x".title()=="Hi X" and "a.py".removesuffix(".py")=="a"
+# Formatted strings `f"{x:fmt}"`
+`f"{x}"`: the value. `f"{x = }"`: also its name, useful to look for errors.
+`f"{a:.2f}"`: two decimals. `f"{a:,}"`: commas for the thousands. `f"{a:.1%}"`: percentage.
+`f"{n:5d}"`, `f"{n:05d}"`: at least 5 characters, filled with spaces or zeros.
+`f"{s:<10}"`, `f"{s:^10}"`, `f"{s:>10}"`: left, center, right in 10 characters.
+`f"{n:b}"`, `f"{n:x}"`, `f"{a:e}"`: binary, hexadecimal, scientific.
+!a=1234.5; n=5; assert f"{a:,}"=="1,234.5" and f"{0.256:.1%}"=="25.6%" and f"{n:05d}"=="00005" and f"{n = }"=="n = 5" and f"{n:b}"=="101"
+@ Lists
+`[]`, `[1, 2, 3]`: empty list, list with values.
+`list(cont)`: new list with the items of a container.
+`l[i]`, `l[-1]`: an item, the last one. Raises `IndexError` if it doesn't exist.
+`l[i:j]`, `l[i:j:k]`: new list from `i` (included) to `j` (excluded), with step `k`.
+`l[i] = x`: changes an item. `del l[i]`: removes it.
+`l + l1`, `l * n`: new list, joined or repeated.
+`x in l`: `True` if the list contains `x`.
+`l.append(x)`: adds `x` at the end.
+`l.extend(l1)`: adds all the items of `l1` at the end.
+`l.insert(i, x)`: puts `x` at position `i`.
+`l.pop()` / `l.pop(i)`: removes the last item (or item `i`) and returns it.
+`l.remove(x)`: removes the first `x`. Raises `ValueError` if it isn't there.
+`l.clear()`: removes everything.
+`l.index(x)`: position of the first `x`. Raises `ValueError` if it isn't there.
+`l.count(x)`: how many times `x` appears.
+`l.reverse()`: reverses the list in place.
+`l.sort()` / `l.sort(key=f, reverse=True)`: sorts in place, by the value of `f` for each item.
+`l.copy()`: a new list with the same items.
+`a, *rest = l`: the first item and all the others.
+# Comprehensions
+`[x * 2 for x in l]`: a new list from another one.
+`[x for x in l if x > 0]`: only the items that pass the test.
+`{k: v for k, v in d.items()}`, `{x for x in l}`: the same for dictionaries and sets.
+`(x * 2 for x in l)`: one at a time, without creating the list.
+# Functions for every container
+`len(cont)`: number of items.
+`sum(cont)`: sum of the numbers.
+`min(cont)` / `max(cont)`: smallest / biggest item; `key=f` compares by the value of `f`.
+`sorted(cont)`: new sorted list, with the options `key` and `reverse`.
+`any(cont)`: `True` if at least one item is true.
+`all(cont)`: `True` if all the items are true.
+`map(f, cont)`: applies `f` to every item. `list(map(int, s.split()))` reads the numbers of a line.
+`filter(f, cont)`: only the items for which `f` is true.
+!l=[3,1,2]; first,*rest=l; assert rest==[1,2] and sorted(l,reverse=True)==[3,2,1] and list(map(int,"1 2".split()))==[1,2]
+|people = [{"name": "Ada", "age": 36}, {"name": "Bo", "age": 20}]
+|people.sort(key=lambda p: p["age"])
+|oldest = max(people, key=lambda p: p["age"])
+|people.sort(key=lambda p: (-p["age"], p["name"]))
+!assert oldest["name"] == "Ada" and people[0]["name"] == "Ada"
+@ Tuples
+`()`, `(1, 2)`, `(1,)`: empty, with values, with only one (the comma is needed).
+`u[i]`, `u + u1`, `x in u`, `len(u)`: like lists, but a tuple never changes, so it can be a key of a dictionary.
+`u.index(x)`: position of `x`. Raises `ValueError` if it isn't there.
+`u.count(x)`: how many times `x` appears.
+`x, y = u`: takes the values apart.
+@ Sets
+`set()`, `{1, 2}`: empty set (`{}` is a dictionary), set with values. No duplicates and no order.
+`set(cont)`: the different items of a container.
+`x in t`: much faster than in a list.
+`t.add(x)`: adds `x`, if it isn't there.
+`t.discard(x)`: removes `x`, if it is there.
+`t.remove(x)`: like `discard`, but raises `KeyError` if it isn't there.
+`t.update(t1)`: adds the items of `t1`.
+`t.union(t1)` or `t | t1`: items of one or the other.
+`t.intersection(t1)` or `t & t1`: items of both.
+`t.difference(t1)` or `t - t1`: items of `t` that aren't in `t1`.
+`t.symmetric_difference(t1)` or `t ^ t1`: items of only one of the two.
+`t.issubset(t1)` or `t <= t1`: `True` if `t1` has all the items of `t`.
+`t.issuperset(t1)` or `t >= t1`: `True` if `t` has all the items of `t1`.
+`t.isdisjoint(t1)`: `True` if they have nothing in common.
+@ Dictionaries
+`{}`, `{"a": 1, "b": 2}`: empty, with values. The items keep the order of insertion.
+`dict(cont)`: dictionary from a list of pairs. `dict(a=1, b=2)`: from names.
+`d[k]`: the value of the key. Raises `KeyError` if it isn't there.
+`d[k] = x`: adds the key or changes its value. `del d[k]`: removes it.
+`k in d`: `True` if the key exists.
+`d.get(k)` / `d.get(k, x)`: the value, or `None` (or `x`) if the key isn't there.
+`d.setdefault(k, x)`: the value; if the key isn't there, first adds it with `x`.
+`d.pop(k)` / `d.pop(k, x)`: removes the key and returns its value.
+`d.update(d1)`: adds the items of `d1`, replacing the equal keys. `d | d1`: the same in a new dictionary.
+`d.keys()`: the keys.
+`d.values()`: the values.
+`d.items()`: the pairs (key, value).
+|counts = {}
+|for letter in "banana":
+|    counts[letter] = counts.get(letter, 0) + 1
+|for key, value in sorted(counts.items()):
+|    print(key, value)
+!assert counts == {"b": 1, "a": 3, "n": 2}
+# `import collections` ↘
+`collections.Counter(cont)`: a dictionary with how many times each item appears.
+`c.most_common(n)`: the `n` most frequent items of a `Counter`.
+`collections.defaultdict(list)`: a missing key is created with an empty list.
+`collections.deque(cont)`: a list that is fast at both ends (`appendleft`, `popleft`).
+`collections.namedtuple("Point", "x y")`: a tuple whose items have names.
+# `import copy` ↘
+`copy.copy(x)`: new container with the same items inside.
+`copy.deepcopy(x)`: also copies the items, and what they contain.
+@ Classes
+|class Animal:
+|    count = 0                  # shared by all the objects
+|
+|    def __init__(self, name):
+|        self.name = name       # one for each object
+|        Animal.count += 1
+|
+|    def speak(self):
+|        return "..."
+|
+|    def __str__(self):         # used by print and str
+|        return self.name
+|
+|class Dog(Animal):
+|    def __init__(self, name, age):
+|        super().__init__(name)
+|        self.age = age
+|
+|    def speak(self):
+|        return "Woof"
+!assert Dog("Rex", 3).speak() == "Woof" and str(Dog("Rex", 3)) == "Rex" and Animal.count == 2
+`__repr__`, `__eq__`, `__lt__`, `__len__`, `__add__`, `__getitem__`, `__iter__`, `__call__`: what `repr`, `==`, `<`, `len`, `+`, `[]`, `for` and `()` do.
+`@property`: a method read like a variable. `@name.setter`: runs when it is assigned.
+`@classmethod`: receives the class (`cls`). `@staticmethod`: receives nothing.
+`_name`: by convention, not to be used from outside.
+`hasattr(x, s)` / `getattr(x, s, default)`: looks for an attribute by its name.
+|from dataclasses import dataclass
+|from enum import Enum
+|
+|@dataclass
+|class Point:                   # __init__, __repr__ and == ready
+|    x: float
+|    y: float = 0
+|
+|class Color(Enum):
+|    RED = 1
+|    BLUE = 2
+!assert Point(1) == Point(1, 0) and Color["RED"] is Color.RED and Color(2).name == "BLUE"
+@ Errors
+|try:
+|    n = int("x")
+|except ValueError as e:
+|    print("not a number:", e)
+|except (KeyError, IndexError):
+|    print("not found")
+|else:
+|    print("no error")
+|finally:
+|    print("always")
+`raise ValueError("message")`: raises an error. `raise` alone, in `except`: raises the same one again.
+`class MyError(Exception): pass`: your own error.
+`assert cond, "message"`: raises `AssertionError` if the condition is false.
+# Common errors
+`ValueError`: right type, wrong value, e.g. `int("x")`.
+`TypeError`: wrong type, e.g. `"a" + 1`.
+`NameError`: the name doesn't exist (a typo, or not assigned yet).
+`IndexError`: index outside the sequence.
+`KeyError`: key that isn't in the dictionary.
+`AttributeError`: the object has no such method or attribute.
+`ZeroDivisionError`: division by zero.
+`FileNotFoundError`, `PermissionError`: a file is missing or can't be opened (both are `OSError`).
+`ModuleNotFoundError`: the module isn't installed.
+`RecursionError`: a function calls itself too many times.
+`SyntaxError`, `IndentationError`: the code isn't written correctly.
+@ Files
+|with open("a.txt", "w", encoding="utf-8") as f:
+|    f.write("first line\n")
+|
+|with open("a.txt", encoding="utf-8") as f:
+|    for line in f:
+|        print(line.rstrip("\n"))
+`open(s, mode, encoding="utf-8")`: `"r"` reads, `"w"` writes a new file, `"a"` adds at the end, `"x"` only if it doesn't exist, `"rb"` / `"wb"` bytes. Raises `OSError`. `with` closes the file by itself.
+`f.read()`: the whole file in one string.
+`f.readline()`: the next line with its `\n`; `""` at the end of the file.
+`f.readlines()`: list of all the lines.
+`f.write(s)`: writes the string, without adding `\n`.
+`f.close()`: closes the file, when `with` isn't used.
+`print(x, file=f)`: like `print`, but in the file.
+# `from pathlib import Path` ↘
+`Path("dir") / "a.txt"`: joins the parts of a path.
+`p.read_text()` / `p.write_text(s)`: reads / writes the whole file.
+`p.exists()`: `True` if it exists.
+`p.is_file()` / `p.is_dir()`: `True` if it is a file / a folder.
+`p.mkdir(parents=True, exist_ok=True)`: creates the folder.
+`p.glob("*.py")`: the files that match.
+`p.iterdir()`: everything in the folder.
+`p.unlink()`: deletes the file.
+`p.name`, `p.stem`, `p.suffix`, `p.parent`: name, name without extension, extension, folder.
+!import tempfile
+!from pathlib import Path
+!p = Path(tempfile.mkdtemp())/"a.txt"; p.write_text("hé"); assert p.read_text()=="hé" and p.stem=="a" and p.suffix==".txt" and [q.name for q in p.parent.glob("*.txt")]==["a.txt"]; p.unlink(); assert not p.exists()
+# `import json` ↘
+`json.loads(s)`: JSON text to Python values.
+`json.dumps(x, indent=2)`: Python values to JSON text.
+`json.load(f)`: reads an open file.
+`json.dump(x, f)`: writes in an open file.
+# `import csv` ↘
+`csv.reader(f)`: each line as a list of strings.
+`csv.DictReader(f)`: each line as a dictionary, with the names of the first line as keys.
+`csv.writer(f)`: writes lists with `writerow(l)` and `writerows(l)`.
+`csv.DictWriter(f, fieldnames=l)`: writes dictionaries; call `writeheader()` first.
+Open CSV files with `newline=""`; for another separator, `delimiter=";"`.
+@ Standard library
+# `import re` ↘
+`re.search(s1, s)`: first place where the pattern `s1` matches, or `None`.
+`re.fullmatch(s1, s)`: only if the whole string matches.
+`re.findall(s1, s)`: list of all the matches.
+`re.sub(s1, s2, s)`: replaces every match with `s2`.
+`re.split(s1, s)`: splits where the pattern matches.
+`m.group()` / `m.group(n)`: the text found / the text in the brackets number `n`.
+`\d` digit, `\w` letter, digit or `_`, `\s` space, `.` any character, `[abc]` one of these, `[^abc]` none of these.
+`*` zero or more, `+` one or more, `?` zero or one, `{2,4}` from 2 to 4, `^` start, `$` end, `a|b` one or the other.
+!import re
+!assert re.findall(r"\d+","a1b22")==["1","22"] and re.sub(r"\s+"," ","a   b")=="a b" and re.search(r"(\w)(\d)","x a1").group(2)=="1"
+# `import datetime` ↘
+`datetime.datetime.now()`: date and time of now. `datetime.date.today()`: only the date.
+`datetime.date(2026, 12, 25)`: a date, with `year`, `month`, `day` and `weekday()` (Monday is `0`).
+`datetime.timedelta(days=7)`: a length of time, to add or subtract.
+`x.strftime("%d/%m/%Y %H:%M")`: a date to text. `datetime.datetime.strptime(s, "%d/%m/%Y")`: text to a date.
+!import datetime
+!d=datetime.date(2026,12,25); assert d.weekday()==4 and (d+datetime.timedelta(days=7)).strftime("%d/%m/%Y")=="01/01/2027" and datetime.datetime.strptime("25/12/2026","%d/%m/%Y").date()==d
+# `import itertools` ↘
+`itertools.product(l, l1)`: all the pairs.
+`itertools.permutations(l, n)`: all the ordered groups of `n`.
+`itertools.combinations(l, n)`: all the groups of `n`, without order.
+`itertools.chain(l, l1)`: one after the other.
+`itertools.groupby(l, key=f)`: groups the items next to each other with the same key (sort first).
+# Others
+`time.sleep(a)`: waits `a` seconds. `time.perf_counter()`: a clock to measure how long something takes.
+`os.getcwd()`: the current folder. `os.listdir(s)`: the names in a folder.
+`sys.argv`: the arguments of the program. `sys.exit()`: ends it.
+`statistics.mean(l)`: average. `statistics.median(l)`: median. `statistics.stdev(l)`: standard deviation.
+`functools.lru_cache`: decorator that remembers the results of a function.
+`if __name__ == "__main__":`: runs only when the file is started, not when it is imported.
+`pip install name`: in the terminal, installs a package.
+% The main operations on containers
+%: Operation ¦ str ¦ list ¦ tuple ¦ set ¦ dict
+%- Create ¦ "abc" ¦ [a, b] ¦ (a, b) ¦ {a, b} ¦ {a: x, b: y}
+%- Create empty ¦ "" ¦ [] ¦ () ¦ set() ¦ {}
+%- Read an item ¦ s[i] ¦ l[i] ¦ u[i] ¦  ¦ d[k]¶d.get(k, x)
+%- Change an item ¦  ¦ l[i] = x ¦  ¦  ¦ d[k] = x
+%- Add an item ¦ s + "x" ¦ l.append(x)¶l.insert(i, x) ¦ u + (x,) ¦ t.add(x) ¦ d[k] = x
+%- Join two ¦ s + s1 ¦ l + l1¶l.extend(l1) ¦ u + u1 ¦ t | t1¶t.update(t1) ¦ d | d1¶d.update(d1)
+%- Contains? ¦ s1 in s ¦ x in l ¦ x in u ¦ x in t ¦ k in d¶x in d.values()
+%- Find the position ¦ s.find(s1)¶s.index(s1) ¦ l.index(x) ¦ u.index(x) ¦  ¦ 
+%- Remove by position or key ¦  ¦ l.pop(i)¶del l[i] ¦  ¦  ¦ d.pop(k)¶del d[k]
+%- Remove by value ¦ s.replace(s1, "") ¦ l.remove(x) ¦  ¦ t.remove(x)¶t.discard(x) ¦ 
+%- Sort in place ¦  ¦ l.sort() ¦  ¦  ¦ 
+%- Sorted copy (a list) ¦ sorted(s) ¦ sorted(l) ¦ sorted(u) ¦ sorted(t) ¦ sorted(d)¶sorted(d.items())

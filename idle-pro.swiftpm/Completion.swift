@@ -79,7 +79,12 @@ enum Completer {
     ]
     
     // Receivers in the cheat sheet that are modules, not variables
-    static let moduleReceivers: Set<String> = ["math", "random", "csv", "copy"]
+    static let moduleReceivers: Set<String> = [
+        "math", "random", "csv", "copy", "json", "re", "collections", "datetime", "itertools", "statistics",
+        "time", "os", "sys", "functools"
+    ]
+    // Names of the sheet that aren't functions of Python (f is any function, Path has to be imported)
+    private static let notBuiltins: Set<String> = ["f", "Path"]
     
     // The names people type most, shown first
     static let common: [String] = [
@@ -92,7 +97,7 @@ enum Completer {
     
     private static let extraBuiltins: [(String, String)] = [
         ("bool", "bool(x)"), ("tuple", "tuple(cont)"), ("zip", "zip(a, b)"), ("map", "map(f, cont)"),
-        ("filter", "filter(f, cont)"), ("isinstance", "isinstance(x, tipo)"), ("type", "type(x)"),
+        ("filter", "filter(f, cont)"), ("isinstance", "isinstance(x, type)"), ("type", "type(x)"),
         ("reversed", "reversed(seq)"), ("any", "any(cont)"), ("all", "all(cont)"), ("divmod", "divmod(a, b)"),
         ("pow", "pow(a, b)"), ("iter", "iter(x)"), ("next", "next(it)"), ("format", "format(x, fmt)"),
         ("help", "help(x)"), ("id", "id(x)"), ("hash", "hash(x)"), ("super", "super()")
@@ -125,7 +130,7 @@ enum Completer {
             seen.insert(key)
             out.append(e)
         }
-        for g in CheatData.groups {
+        for g in CheatLibrary.sheet("python").groups {
             for p in g.parts {
                 for item in p.items {
                     guard let colon = item.range(of: "`:") else { continue }
@@ -135,7 +140,7 @@ enum Completer {
                     let pieces = head.components(separatedBy: "`")
                     var i = 1
                     while i < pieces.count {
-                        if let c = callName(pieces[i]) {
+                        if let c = callName(pieces[i]), !notBuiltins.contains(c.name) {
                             add(Entry(name: c.name, receiver: c.receiver, signature: pieces[i],
                                       doc: doc.isEmpty ? nil : doc))
                         }
@@ -146,9 +151,9 @@ enum Completer {
         }
         for n in ["sin", "cos", "tan", "exp", "log", "sqrt"] {
             add(Entry(name: n, receiver: "math", signature: "math.\(n)(a)",
-                      doc: "Funzione matematica. Può sollevare ValueError."))
+                      doc: "Function of math. It can raise ValueError."))
         }
-        add(Entry(name: "abs", receiver: nil, signature: "abs(a)", doc: "Valore assoluto |a|."))
+        add(Entry(name: "abs", receiver: nil, signature: "abs(a)", doc: "Absolute value |a|."))
         for (n, s) in extraBuiltins { add(Entry(name: n, receiver: nil, signature: s, doc: nil)) }
         return out
     }()
@@ -164,6 +169,10 @@ enum Completer {
         case "seq": return "sequence"
         case "cont": return "container"
         case "f": return "file"
+        case "p": return "Path"
+        case "m": return "match"
+        case "c": return "Counter"
+        case "x": return "date"
         default: return r
         }
     }

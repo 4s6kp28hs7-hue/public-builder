@@ -122,7 +122,7 @@ extension AppCommand {
         case .toggleTerminal: return "View: Toggle Panel Visibility"
         case .toggleSymbols: return "View: Toggle Symbol Bar"
         case .togglePDF: return "View: Toggle Secondary Side Bar Visibility"
-        case .cheatSheet: return "Help: Python Cheat Sheet"
+        case .cheatSheet: return "Help: Cheat Sheet"
         case .settings: return "Preferences: Open Settings"
         case .browser: return "Browser: Open Integrated Browser"
         case .showExplorer: return "View: Show Explorer"
@@ -600,6 +600,14 @@ struct PaletteHost: ViewModifier {
         out.append(PaletteItem(id: "ai.connector", title: "AI: Connect the Claude, Gemini or ChatGPT App…", shortcut: nil) { v.showAIMenu = true })
         for c in AICursor.allCases {
             out.append(PaletteItem(id: "ai.cursor." + c.rawValue, title: "AI: Pointer · " + c.title, shortcut: nil) { SettingsStore.shared.aiCursor = c })
+        }
+        if SettingsStore.shared.cheatEnabled {
+            for e in CheatLibrary.entries {
+                out.append(PaletteItem(id: "cheat." + e.id, title: "Help: Cheat Sheet · " + e.name, shortcut: nil) {
+                    v.openSpecial(.cheatSheet)
+                    CheatSheetStore.shared.id = e.id
+                })
+            }
         }
         out.append(PaletteItem(id: "win.new", title: "New Window", shortcut: "⇧⌘N") { v.newWindow() })
         out.append(PaletteItem(id: "win.close", title: "Close Window", shortcut: "⇧⌘W") { v.closeWindow() })

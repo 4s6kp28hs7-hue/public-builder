@@ -152,7 +152,7 @@ struct AppMenus: Commands {
         
         // Help menu
         CommandGroup(replacing: .help) {
-            Button("Python Cheat Sheet") { AppCommand.cheatSheet.send() }
+            Button("Cheat Sheet") { AppCommand.cheatSheet.send() }
         }
     }
 }

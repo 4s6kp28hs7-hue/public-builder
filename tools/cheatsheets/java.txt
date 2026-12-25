@@ -1,0 +1,246 @@
+= Java | 25 · runs in the app
+@ Basics
+|public class Main {
+|    public static void main(String[] args) {
+|        String name = "Ada";
+|        System.out.println("Hello " + name);
+|    }
+|}
+!
+!!raw
+`void main() { IO.println("Hello"); }`: from Java 25, a whole program without the class.
+`// comment`, `/* comment */`: until the end of the line, on more lines. `/** … */` before a method documents it.
+`int x = 5;`, `var y = 2.5;`: `var` takes the type of the value, only inside methods. `final`: can't be changed.
+`import java.util.*;`: takes the classes of a package. `java.lang` is always there.
+`System.out.println(x)`, `print(x)`, `printf("%d %.2f%n", n, x)`: write with a new line, without, with a format.
+`+ - * /`, `%`, `x += 1`, `x++`: `7 / 2` is `3`, `7 / 2.0` is `3.5`.
+`== != < <= > >=`, `&&`, `||`, `!`: comparisons and logic. For objects `==` asks if they are the same one: use `a.equals(b)`.
+@ Types
+`int`, `long` (`10L`), `short`, `byte`: integers. `double`, `float` (`1.5f`): decimals. `boolean`, `char` (`'a'`).
+`Integer`, `Double`, `Boolean`, `Character`: the same as objects, needed in the lists; the change is automatic.
+`(int) 3.9`: `3`, cuts the decimals. `Integer.MAX_VALUE`: the limit; going over it starts again from the negatives.
+`Integer.parseInt(s)`, `Double.parseDouble(s)`: string to number. Throw `NumberFormatException`.
+`String.valueOf(x)`: any value to string. `null`: no object.
+`1_000_000`, `0xFF`, `0b101`: ways to write numbers. `BigInteger`, `BigDecimal`: without limits, in `java.math`.
+@ Read from the keyboard
+|Scanner in = new Scanner(System.in);
+|int n = in.nextInt();
+|in.nextLine();                    // the rest of that line
+|String line = in.nextLine();
+!assert n == 3 && line.equals("a b");
+!!in 3\na b\n
+`in.next()`, `in.nextDouble()`: a word, a decimal. `in.hasNext()`: is there something left?
+@ Conditions and loops
+|if (a > b) {
+|    System.out.println("bigger");
+|} else if (a == b) {
+|    System.out.println("equal");
+|} else {
+|    System.out.println("smaller");
+|}
+!
+!!skip fragment
+|for (int i = 0; i < 3; i++) System.out.println(i);
+|for (String s : List.of("a", "b")) System.out.println(s);
+|
+|int n = 3;
+|while (n > 0) n--;
+|do { n++; } while (n < 3);
+`cond ? x : y`: a condition inside an expression. `break`: leaves the loop. `continue`: next round.
+|String day = "sat";
+|String kind = switch (day) {
+|    case "sat", "sun" -> "weekend";
+|    default -> "work";
+|};
+!assert kind.equals("weekend");
+@ Methods
+|static int area(int w, int h) {
+|    return w * h;
+|}
+|static int sum(int... values) {       // how many you want
+|    int total = 0;
+|    for (int v : values) total += v;
+|    return total;
+|}
+|static <T> T first(List<T> list) {    // for any type
+|    return list.get(0);
+|}
+!void t() { assert area(2, 3) == 6 && sum(1, 2, 3) == 6 && first(List.of("a")).equals("a"); }
+!!top
+`static`: belongs to the class, without an object. Two methods can have the same name with different parameters.
+The arguments are copied; for an object the reference is copied, so a method can change what is inside.
+@ String
+`s.length()`, `s.charAt(i)`, `s.isEmpty()`, `s.isBlank()`: length, a character, empty, only spaces.
+`s.equals(t)`, `s.equalsIgnoreCase(t)`, `s.compareTo(t)`: equal, equal in any case, order. Never `==`.
+`s.substring(i, j)`: from `i` to `j` (excluded). `s.contains(t)`, `s.startsWith(t)`, `s.endsWith(t)`.
+`s.indexOf(t)`, `s.lastIndexOf(t)`: position, or `-1`.
+`s.toUpperCase()`, `s.toLowerCase()`, `s.strip()`, `s.repeat(3)`: a new string; the first one doesn't change.
+`s.replace(a, b)`, `s.replaceAll("\\d+", "#")`: replace text, replace a pattern.
+`s.split(",")`: array. `String.join(", ", list)`: the opposite. `s.toCharArray()`: array of characters.
+`String.format("%5d %.2f %s", n, x, s)` or `"%d".formatted(n)`: with a format.
+`Character.isDigit(c)`, `isLetter(c)`, `toUpperCase(c)`: checks and changes of a character.
+|String text = """
+|    More lines,
+|      with their spaces
+|    """;
+|StringBuilder b = new StringBuilder();
+|for (int i = 0; i < 3; i++) b.append(i).append(' ');
+|b.insert(0, "> ").reverse();
+!assert text.startsWith("More") && b.toString().equals(" 2 1 0 >"); assert "a1b".replaceAll("\\d+", "#").equals("a#b") && "%d".formatted(5).equals("5");
+@ Arrays
+`int[] a = {1, 2, 3};`, `int[] a = new int[5];`: with values, five zeros. The size never changes.
+`a.length`, `a[i]`: size (without brackets), an item. Outside: `ArrayIndexOutOfBoundsException`.
+`int[][] m = new int[3][4];`: rows and columns, `m[i][j]`.
+`Arrays.toString(a)`, `Arrays.sort(a)`, `Arrays.fill(a, 0)`: to print it, sort, fill.
+`Arrays.copyOf(a, n)`, `a.clone()`, `Arrays.equals(a, b)`: copy with another size, copy, compare.
+`Arrays.stream(a).sum()`, `.max().getAsInt()`: sum, biggest.
+!int[] a = {3,1,2}; Arrays.sort(a); assert Arrays.toString(a).equals("[1, 2, 3]") && Arrays.stream(a).sum() == 6 && Arrays.stream(a).max().getAsInt() == 3;
+@ Lists, maps and sets
+# `ArrayList` ↘
+`List<String> l = new ArrayList<>();`: empty list. `List.of("a", "b")`: can't be changed; `new ArrayList<>(List.of(…))`: can be.
+`l.add(x)`, `l.add(i, x)`, `l.addAll(m)`: add at the end, at a position, all of another one.
+`l.get(i)`, `l.set(i, x)`, `l.getFirst()`, `l.getLast()`: read, change, first, last.
+`l.remove(i)`, `l.remove(Integer.valueOf(5))`: remove by position, by value. `l.removeIf(x -> x < 0)`: by a test.
+`l.size()`, `l.isEmpty()`, `l.contains(x)`, `l.indexOf(x)`: size, empty, is it there, where.
+`Collections.sort(l)`, `Collections.reverse(l)`, `Collections.shuffle(l)`, `Collections.max(l)`.
+`l.sort(Comparator.comparing(Person::name).thenComparing(Person::age).reversed())`: by more fields.
+# `HashMap` ↘
+`Map<String, Integer> m = new HashMap<>();`: `TreeMap` keeps the keys sorted, `LinkedHashMap` in order of insertion.
+`m.put(k, v)`, `m.get(k)`, `m.getOrDefault(k, 0)`: add or change, read (`null` if missing), read with a default.
+`m.containsKey(k)`, `m.remove(k)`, `m.size()`, `m.keySet()`, `m.values()`: is it there, remove, how many, keys, values.
+`m.merge(k, 1, Integer::sum)`: adds 1 to the value, or puts 1. `m.computeIfAbsent(k, x -> new ArrayList<>()).add(v)`.
+|Map<String, Integer> ages = new TreeMap<>(Map.of("Ada", 36));
+|for (var e : ages.entrySet())
+|    System.out.println(e.getKey() + " " + e.getValue());
+!ages.merge("Ada", 1, Integer::sum); assert ages.get("Ada") == 37;
+# Others
+`Set<Integer> s = new HashSet<>();`: `add`, `remove`, `contains`; `retainAll(t)` keeps the common ones, `addAll(t)` joins. `TreeSet`: sorted.
+`Deque<Integer> d = new ArrayDeque<>();`: a stack with `push`, `pop`, `peek`; a queue with `add`, `poll`, `peek`.
+`PriorityQueue<Integer> q = new PriorityQueue<>();`: `poll` gives the smallest.
+`Iterator<T>`: to remove while walking, with `it.remove()`.
+@ Classes
+|class Animal {
+|    private final String name;
+|    static int count = 0;
+|
+|    Animal(String name) {
+|        this.name = name;
+|        count++;
+|    }
+|    String getName() { return name; }
+|    String speak() { return "..."; }
+|
+|    @Override public String toString() { return name; }
+|}
+|
+|class Dog extends Animal {
+|    private int age;
+|
+|    Dog(String name, int age) {
+|        super(name);
+|        this.age = age;
+|    }
+|    @Override String speak() { return "Woof"; }
+|}
+!void t() { Animal a = new Dog("Rex", 3); assert a.speak().equals("Woof") && a.toString().equals("Rex"); }
+!!top
+`public`, `protected`, nothing, `private`: everybody, package and children, package, only this class.
+`abstract class`, `abstract void f();`: can't be created, a method to be written by the children. `final`: can't be extended or replaced.
+`equals` and `hashCode`: write both, to use the objects in a `HashMap`.
+|interface Shape {
+|    double area();
+|    default String describe() { return "area " + area(); }
+|}
+|record Circle(double radius) implements Shape {   // ready to use
+|    public double area() { return Math.PI * radius * radius; }
+|}
+|enum Color {
+|    RED("#f00"), BLUE("#00f");
+|    final String code;
+|    Color(String code) { this.code = code; }
+|}
+!void t() { assert new Circle(1).equals(new Circle(1)) && Color.valueOf("RED").code.equals("#f00") && new Circle(2).radius() == 2; }
+!!top
+`record`: constructor, `radius()`, `equals`, `hashCode` and `toString` are written by Java. Its fields can't change.
+`Color.values()`, `Color.valueOf("RED")`, `c.name()`, `c.ordinal()`: all, from the name, name, position.
+|sealed interface Shape permits Circle, Square {}
+|record Circle(double r) implements Shape {}
+|record Square(double side) implements Shape {}
+|
+|static double area(Shape s) {
+|    return switch (s) {
+|        case Circle(double r) -> Math.PI * r * r;
+|        case Square q when q.side() == 0 -> 0;
+|        case Square q -> q.side() * q.side();
+|    };
+|}
+!void t() { assert area(new Square(3)) == 9; }
+!!top
+`if (x instanceof String s) …`: checks the type and gives it a name.
+@ Lambdas and streams
+`x -> x * 2`, `(a, b) -> a + b`, `() -> { … }`: small functions. `String::length`, `System.out::println`: an existing method.
+`Function<A, B>` (`apply`), `Predicate<A>` (`test`), `Consumer<A>` (`accept`), `Supplier<A>` (`get`), `Runnable` (`run`): their types.
+|List<String> names = List.of("Ada", "Bo", "Cleo");
+|List<String> result = names.stream()
+|    .filter(n -> n.length() > 2)
+|    .map(String::toUpperCase)
+|    .sorted()
+|    .toList();
+|int letters = names.stream().mapToInt(String::length).sum();
+|Map<Integer, List<String>> groups =
+|    names.stream().collect(Collectors.groupingBy(String::length));
+!assert result.equals(List.of("ADA", "CLEO")) && letters == 9 && groups.get(2).equals(List.of("Bo"));
+`.limit(n)`, `.skip(n)`, `.distinct()`, `.flatMap(f)`: first, after, without duplicates, one list from many.
+`.count()`, `.anyMatch(f)`, `.allMatch(f)`, `.findFirst()`, `.reduce(0, Integer::sum)`, `.forEach(f)`: the end of the stream.
+`Collectors.joining(", ")`, `toSet()`, `toMap(k, v)`, `counting()`: ways to collect.
+`IntStream.range(0, 5)`, `IntStream.rangeClosed(1, 5)`: numbers.
+`Optional<T>`: `isPresent()`, `get()`, `orElse(x)`, `ifPresent(f)`, `map(f)`: a value that can be missing.
+@ Errors
+|try {
+|    Integer.parseInt("x");
+|} catch (NumberFormatException e) {
+|    System.out.println(e.getMessage());
+|} finally {
+|    System.out.println("always");
+|}
+`throw new IllegalArgumentException("message")`: raises an error. `throws IOException`: the method may raise it.
+`class MyException extends Exception`: must be caught or declared. `extends RuntimeException`: not.
+`NullPointerException`: a method called on `null`. `ClassCastException`: wrong type.
+`ConcurrentModificationException`: a list changed while walking on it: use `removeIf`.
+`cannot find symbol`: the name doesn't exist, or an `import` is missing.
+`incompatible types: possible lossy conversion`: a `double` in an `int`: write `(int)`.
+@ Files
+|Path p = Path.of("a.txt");
+|Files.writeString(p, "first\nsecond\n");
+|String all = Files.readString(p);
+|List<String> lines = Files.readAllLines(p);
+|
+|try (var in = Files.newBufferedReader(p)) {   // closes by itself
+|    String line;
+|    while ((line = in.readLine()) != null) System.out.println(line);
+|}
+!assert lines.size() == 2;
+With `import java.nio.file.*;`. `Files.exists(p)`, `Files.delete(p)`, `Files.createDirectories(p)`, `Files.list(p)`.
+`Files.write(p, lines, StandardOpenOption.APPEND)`: adds at the end.
+@ Numbers, dates, threads
+`Math.abs`, `Math.max`, `Math.min`, `Math.pow`, `Math.sqrt`, `Math.round`, `Math.floor`, `Math.ceil`, `Math.PI`.
+`new Random().nextInt(6) + 1`: a number from 1 to 6. `Math.random()`: a decimal in [0, 1).
+`LocalDate.now()`, `LocalDate.of(2026, 12, 25)`, `d.plusDays(7)`, `d.getDayOfWeek()`: with `java.time`.
+`ChronoUnit.DAYS.between(a, b)`, `d.format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))`: days between, to text.
+`System.currentTimeMillis()`, `System.nanoTime()`: clocks. `Thread.sleep(100)`: waits.
+|Thread t = new Thread(() -> System.out.println("other thread"));
+|t.start();
+|t.join();                        // waits for it to end
+!assert java.time.LocalDate.of(2026, 12, 25).plusDays(7).getYear() == 2027;
+% The main operations on containers
+%: Operation ¦ Array ¦ ArrayList ¦ HashMap ¦ HashSet
+%- Create ¦ int[] a = {1, 2}; ¦ new ArrayList<>() ¦ new HashMap<>() ¦ new HashSet<>()
+%- Fixed values ¦ {1, 2} ¦ List.of(1, 2) ¦ Map.of("a", 1) ¦ Set.of(1, 2)
+%- How many ¦ a.length ¦ l.size() ¦ m.size() ¦ s.size()
+%- Read ¦ a[i] ¦ l.get(i) ¦ m.get(k) ¦ 
+%- Change ¦ a[i] = x ¦ l.set(i, x) ¦ m.put(k, x) ¦ 
+%- Add ¦  ¦ l.add(x) ¦ m.put(k, x) ¦ s.add(x)
+%- Remove ¦  ¦ l.remove(i) ¦ m.remove(k) ¦ s.remove(x)
+%- Contains? ¦  ¦ l.contains(x) ¦ m.containsKey(k)¶m.containsValue(x) ¦ s.contains(x)
+%- Sort ¦ Arrays.sort(a) ¦ Collections.sort(l) ¦ new TreeMap<>(m) ¦ new TreeSet<>(s)
+%- To print ¦ Arrays.toString(a) ¦ l.toString() ¦ m.toString() ¦ s.toString()
