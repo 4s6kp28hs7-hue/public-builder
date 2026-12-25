@@ -920,6 +920,14 @@ final class CodeTextView: UITextView, NSTextStorageDelegate {
         }
     }
     
+    // the text pasted from another app, for the clipboard history (without reading the clipboard)
+    override func paste(_ sender: Any?) {
+        let from = selectedRange.location
+        super.paste(sender)
+        let to = selectedRange.location
+        if to > from { Clips.shared.recordPaste(textStorage.attributedSubstring(from: NSRange(location: from, length: to - from)).string) }
+    }
+
     override func deleteBackward() {
         if !extraSelections.isEmpty && markedTextRange == nil {
             multiDeleteBackward()
@@ -1817,7 +1825,7 @@ struct CodeEditor: UIViewRepresentable {
         Highlighter.apply(to: tv.textStorage, plain: plainText, language: language)
         tv.pendingEdit = nil
         context.coordinator.synced = text
-        tv.autoFocus = (GCKeyboard.coalesced != nil)
+        tv.autoFocus = focused && GCKeyboard.coalesced != nil      // a split editor that comes back isn't the one in use
         tv.completionHandler = { [weak controller] k in controller?.handleKey(k) ?? false }
         tv.onGhostDismiss = { [weak controller] in controller?.inline.clear() }
         if focused || controller.textView == nil { controller.textView = tv }

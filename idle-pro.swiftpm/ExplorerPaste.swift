@@ -19,6 +19,7 @@ extension Workspace {
         guard let provider = NSItemProvider(contentsOf: u) else { return }
         provider.suggestedName = Workspace.displayName(path)
         UIPasteboard.general.setItemProviders([provider], localOnly: false, expirationDate: nil)
+        Clips.shared.ignoreLast()          // a file, not a text
     }
 
     // Paste into a folder of the workspace ("" = the top). done: the paths created (on the main thread)

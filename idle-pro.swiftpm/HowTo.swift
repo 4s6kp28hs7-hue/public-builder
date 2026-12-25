@@ -44,7 +44,7 @@ enum Guide {
                       text: "`⇧⌘P` opens the Command Palette: type a few letters of what you want to do. The bar at the top of the window finds the files, like `⌘P`.",
                       scene: GuideScene(back: [.code], target: .search, after: [.palette])),
             GuideStep(title: "Make room",
-                      text: "The icons at the top right show and hide the parts of the window: the side bar (`⌘B`), the panel with the terminal (`⌘J`), the bar on the right (`⌥⌘B`).",
+                      text: "The icons at the top right show and hide the parts of the window: the side bar (`⌘B`), the panel with the terminal (`⌘J`), the bar on the right (`⌥⌘B`). In a narrow window they open over the code: a tap outside closes them.",
                       scene: GuideScene(back: [.code], target: .title(3, .layoutSidebarLeft)))
         ])
 
@@ -77,8 +77,10 @@ enum Guide {
                       text: "`⌘P` goes to a file, `⌃G` to a line, `⌃-` back to where you were. Go › Go to Definition finds where a name is defined."),
             GuideStep(title: "Work on the lines",
                       text: "`⌘/` comments them, `⌥↑` and `⌥↓` move them, `⌘]` and `⌘[` change the indentation, `⇧⌥F` formats a Python, Go or Zig file."),
+            GuideStep(title: "What you copied",
+                      text: "The clipboard at the top right keeps the texts you copy: a tap copies one again, the pin keeps it at the top. Settings › Editor turns it off."),
             GuideStep(title: "The Cheat Sheet",
-                      text: "`⌥⌘C` opens a summary of the language of the open file, with examples. The menu at the top changes the language, `⌘F` searches.",
+                      text: "`⌥⌘C` opens a summary of the language of the open file, with examples. The menu at the top changes the language, `⌘F` searches. A tap on an entry or on an example copies it.",
                       scene: GuideScene(back: [.code], target: .activity(7, .book)))
         ])
 

@@ -173,6 +173,13 @@ final class TerminalTextView: UITextView {
         super.insertText(TerminalTextView.oneLine(s))
     }
 
+    override func paste(_ sender: Any?) {
+        let from = selectedRange.location
+        super.paste(sender)
+        let to = selectedRange.location
+        if to > from { Clips.shared.recordPaste(textStorage.attributedSubstring(from: NSRange(location: from, length: to - from)).string) }
+    }
+
     override func deleteBackward() {
         if selectedRange.length == 0 && selectedRange.location <= promptLength { return }
         super.deleteBackward()

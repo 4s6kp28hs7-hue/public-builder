@@ -9,7 +9,7 @@ extension ContentView {
 
     func titleBar(_ w: CGFloat) -> some View {
         LaunchGuard.mark("drawing: title bar")
-        let right: CGFloat = 6 * 26 + 12
+        let right: CGFloat = (settings.clipboardHistory ? 7 : 6) * 26 + 12
         // the search box is centered in the window, with the arrows (52 pt) at its left and 8 pt of air on each side.
         // The full menu bar (File, Edit, Selection…) is used only when the search still gets at least 160 pt;
         // otherwise the menus are grouped in the ☰ button, like VS Code in a narrow window (before, in portrait
@@ -36,6 +36,9 @@ extension ContentView {
                     }
                 }
                 .offset(x: -13)
+            } else if cc + 104 >= 120 {
+                // a narrow window: the search without the arrows and the globe (they are in Go and View)
+                commandCenter.frame(width: min(cc + 104, 260))
             }
         }
         .frame(height: VS.titleBarHeight)
@@ -107,6 +110,12 @@ extension ContentView {
                 }
                 .agentControl("title.ai", "The AI app connected: Claude, Gemini or ChatGPT (state, access, address, guide)",
                               selected: showAIMenu) { withAnimation(.easeOut(duration: 0.12)) { showAIMenu.toggle() } }
+            }
+            // the texts copied (Settings › Editor › Clipboard)
+            if settings.clipboardHistory {
+                ActionButton(icon: .clippy, help: "Clipboard: what you copied", active: showClips, agentID: "title.clipboard") {
+                    withAnimation(.easeOut(duration: 0.12)) { showClips.toggle() }
+                }
             }
             // Focus (like iOS): its icon, and the list of your Focus under it
             if LaunchOptions.current.focus {
@@ -597,6 +606,8 @@ extension ContentView {
                 statusDetails(fg, level: 2)
                 statusDetails(fg, level: 1)
                 statusDetails(fg, level: 0)
+                statusDetails(fg, level: -1)       // only where the cursor is
+                Color.clear.frame(width: 0, height: 1)
             }
             pythonStatus(fg)
             StatusItem(fg: fg, help: notifications.doNotDisturb ? "Do Not Disturb" : "Notifications", agentID: "status.notifications") {
@@ -631,12 +642,14 @@ extension ContentView {
                     StatusItem(fg: fg, help: "Select Encoding", agentID: "status.encoding", agentText: "UTF-8", usable: false) { Text("UTF-8") } action: {}
                     StatusItem(fg: fg, help: "Select End of Line Sequence", agentID: "status.eol", agentText: "LF", usable: false) { Text("LF") } action: {}
                 }
+                if level >= 0 {
                 StatusItem(fg: fg, help: "Select Language Mode", agentID: "status.language", agentText: languageName(n), usable: false) {
                     Codicon(.code, size: 14, color: fg)
                     Text(languageName(n))
                 } action: {}
+                }
                 // "Go Live" of the Live Server extension: the page next to the editor, updated while typing
-                if [.html, .css, .javascript].contains(SyntaxLanguage.of(n)) {
+                if level >= 0, [.html, .css, .javascript].contains(SyntaxLanguage.of(n)) {
                     StatusItem(fg: fg, help: showPreview ? "Close the Live Preview" : "Click to run the Live Preview", agentID: "status.goLive") {
                         Codicon(.broadcast, size: 14, color: fg)
                         Text(showPreview ? "Live" : "Go Live")
@@ -644,14 +657,14 @@ extension ContentView {
                 }
             }
             // Aula live: the people in the session (like the Live Share item of VS Code)
-            if live.isActive {
+            if live.isActive && level >= 0 {
                 StatusItem(fg: fg, help: live.role == .host ? "Sharing · code \(live.code)" : "Joined Aula live", agentID: "status.liveShare") {
                     Codicon(.liveShare, size: 14, color: fg)
                     Text("\(live.participants.count)")
                 } action: { showView(.liveShare) }
             }
             // the Claude app connector: connected / working
-            if LaunchOptions.current.connector {
+            if LaunchOptions.current.connector && level >= 0 {
             BridgeStatusItem(fg: fg) {
                 withAnimation(.easeOut(duration: 0.12)) { showAIMenu.toggle() }
             }

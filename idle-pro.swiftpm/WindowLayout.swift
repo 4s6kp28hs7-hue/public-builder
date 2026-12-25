@@ -105,7 +105,7 @@ extension ContentView {
                     FloatScrim(id: "floating.closeChat", label: "Close the bar on the right (tap outside)") { toggleSecondarySideBar() }
                         .transition(.opacity)
                     AnyView(secondarySideBar)
-                        .frame(width: max(200, min(max(CGFloat(pdfWidth), 340), geo.size.width - 36)), height: geo.size.height)
+                        .frame(width: max(200, min(min(max(CGFloat(pdfWidth), 320), 400), geo.size.width - 36)), height: geo.size.height)
                         .modifier(NarrowCard(modern: settings.modernLayout))
                         .shadow(color: Color.black.opacity(0.5), radius: 12)
                         .frame(maxWidth: .infinity, alignment: .trailing)

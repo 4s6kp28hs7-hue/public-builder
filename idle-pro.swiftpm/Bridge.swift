@@ -194,6 +194,8 @@ final class BridgeClient: ObservableObject {
     Prefer the direct tools when one does the job; use computer use for the rest, or to show the user how.
     In a narrow window the side bar and the chat open over the editor (floating.closeSideBar / floating.closeChat close them; the side
     bar closes when a file opens), split terminals and editors go one above the other, or only the active one is shown (editor.groups).
+    title.clipboard shows what was copied (clipboard.item:<n> copies it again, clipboard.pin:<n>, clipboard.delete:<n>, clipboard.clear);
+    an editor without files has welcome.newFile, .openFolder, .goToFile, .guide, welcome.recent:<path>. cheatSheet.copy:<part>/<n> copies.
     A question of Idle Pro or of a web page is a card: question.confirm, question.cancel, question.field. What is deleted goes to the
     Trash, and a notification has Undo (notification.undo:<name>; settings.undoDelete, settings.undoSeconds).
     unsupported_action means that control can't be used yet. Deleting, discarding and publishing ask the user in
@@ -646,7 +648,7 @@ struct ConnectorView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 4))
                 VSButton(title: copied ? "Copied" : "Copy") {
-                    UIPasteboard.general.string = bridge.connectorURL
+                    Clips.copySecret(bridge.connectorURL)
                     copied = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
                 }

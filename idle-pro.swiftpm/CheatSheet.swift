@@ -144,12 +144,14 @@ struct CSGroupView: View {
                             ForEach(Array(part.items.enumerated()), id: \.offset) { pair in
                                 if pair.element.hasPrefix("¶") {
                                     codeBlock(Markup.plain(pair.element))
+                                        .modifier(tap(part, pair.offset, pair.element))
                                 } else {
                                     Text(Markup.attr(pair.element, size: 14, text: Color(white: 0.84),
                                                      code: codeColor, highlight: terms))
                                     .lineSpacing(3)
                                     .fixedSize(horizontal: false, vertical: true)
                                     .frame(maxWidth: .infinity, alignment: .leading)
+                                    .modifier(tap(part, pair.offset, pair.element))
                                 }
                             }
                             if let f = part.footnote {
@@ -167,6 +169,12 @@ struct CSGroupView: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    // a tap copies the entry or the example; its menu has every piece of code
+    private func tap(_ part: CSPart, _ i: Int, _ item: String) -> TapToCopy {
+        let c = Markup.copyText(item)
+        return TapToCopy(id: "cheatSheet.copy:" + Markup.plain(part.title) + "/\(i + 1)", text: c.text, others: c.all)
     }
 
     // long lines scroll, so the indentation stays right
@@ -230,6 +238,11 @@ struct CSTableView: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
     
+    private func cellTap(_ cell: String, _ r: Int, _ c: Int) -> TapToCopy {
+        let t = Markup.copyText(cell)
+        return TapToCopy(id: "cheatSheet.copy:table/\(r + 1).\(c + 1)", text: t.text, others: t.all)
+    }
+
     private func row(_ r: Int) -> some View {
         let item = table.rows[r]
         return HStack(alignment: .top, spacing: 0) {
@@ -247,6 +260,7 @@ struct CSTableView: View {
                 .padding(.horizontal, 10).padding(.vertical, 7)
                 .frame(width: colW, alignment: .leading)
                 .frame(maxHeight: .infinity, alignment: .top)
+                .modifier(cellTap(item.cells[c], r, c))
                 .background(ZStack { Color(white: 0.12); color(c).opacity(0.13) })
             }
         }

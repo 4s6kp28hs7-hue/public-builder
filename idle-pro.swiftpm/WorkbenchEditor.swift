@@ -633,7 +633,7 @@ extension ContentView {
                 if showSymbols && focused { AnyView(symbolBar) }
             }
         } else {
-            watermark
+            startPage(i)
                 .onDrop(of: [UTType.plainText], isTargeted: dropBinding(i)) { providers in
                     acceptTabDrop(providers, to: i)
                 }
@@ -734,38 +734,14 @@ extension ContentView {
     }
 
     // The empty editor: the list of shortcuts of VS Code (without its logo)
-    private var watermark: some View {
-        VStack(spacing: 0) {
-            Spacer()
-            PythonLogo(size: 120)
-                .saturation(0)
-                .opacity(0.08)
-                .padding(.bottom, 36)
-            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
-                watermarkRow("Show All Commands", "⇧ ⌘ P")
-                watermarkRow("Go to File", "⌘ P")
-                watermarkRow("Find in Files", "⇧ ⌘ F")
-                watermarkRow("Start Debugging", "F5")
-                watermarkRow("Toggle Terminal", "⌘ J")
-                watermarkRow("New File", "⌘ N")
-            }
-            Spacer()
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func watermarkRow(_ title: String, _ keys: String) -> some View {
-        GridRow {
-            Text(title)
-                .font(.system(size: 13))
-                .foregroundStyle(VS.fg.opacity(0.6))
-                .gridColumnAlignment(.trailing)
-            HStack(spacing: 3) {
-                ForEach(keys.split(separator: " ").map(String.init), id: \.self) { k in
-                    KeyCap(text: k)
-                }
-            }
-        }
+    private func startPage(_ i: Int) -> some View {
+        StartPage(recent: Array(ws.recentFiles.filter { ws.isListed($0) }.prefix(6)),
+                  onNew: { focusGroup(i); perform(.newFile) },
+                  onOpenFolder: { perform(.openFolder) },
+                  onGoToFile: { focusGroup(i); ExtraCommand.quickOpen.send() },
+                  onGuide: { howTo.shown = true },
+                  onCheatSheet: settings.cheatEnabled ? { focusGroup(i); openSpecial(.cheatSheet) } : nil,
+                  onOpen: { p in focusGroup(i); activate(p) })
     }
 
     // MARK: Symbol bar (for touch typing; off by default when a keyboard is attached)

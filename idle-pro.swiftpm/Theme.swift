@@ -345,6 +345,9 @@ final class SettingsStore: ObservableObject {
     @Published var inlineModel: String { didSet { UserDefaults.standard.set(inlineModel, forKey: "set.inlineModel") } }
     // the notification with Undo after deleting a file or a folder, and how many seconds it stays (0: until it is closed)
     @Published var undoDelete: Bool { didSet { UserDefaults.standard.set(undoDelete, forKey: "set.undoDelete") } }
+    // the history of what is copied (Clipboard.swift), and how many texts it keeps
+    @Published var clipboardHistory: Bool { didSet { UserDefaults.standard.set(clipboardHistory, forKey: "set.clipboardHistory") } }
+    @Published var clipboardItems: Int { didSet { UserDefaults.standard.set(clipboardItems, forKey: "set.clipboardItems") } }
     @Published var undoSeconds: Int { didSet { UserDefaults.standard.set(undoSeconds, forKey: "set.undoSeconds") } }
     static let undoTimes = [5, 10, 20, 30, 60, 0]
     // Customize Layout (like VS Code): the parts of the window that can be hidden
@@ -383,6 +386,8 @@ final class SettingsStore: ObservableObject {
         inlineSuggest = d.object(forKey: "set.inlineSuggest") as? Bool ?? true
         inlineModel = d.string(forKey: "set.inlineModel") ?? ""
         undoDelete = d.object(forKey: "set.undoDelete") as? Bool ?? true
+        clipboardHistory = d.object(forKey: "set.clipboardHistory") as? Bool ?? true
+        clipboardItems = d.object(forKey: "set.clipboardItems") as? Int ?? 50
         undoSeconds = d.object(forKey: "set.undoSeconds") as? Int ?? 10
         showMenuBar = d.object(forKey: "set.showMenuBar") as? Bool ?? true
         showActivityBar = d.object(forKey: "set.showActivityBar") as? Bool ?? true

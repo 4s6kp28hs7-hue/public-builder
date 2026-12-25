@@ -652,6 +652,7 @@ struct ContentView: View {
     @State var showSettings = false              // Settings: a window over everything
     @State var showInterpreter = false           // the "Select Interpreter" quick pick
     @State var showAccount = false               // Accounts: profiles, photo, sync, statistics
+    @State var showClips = false                 // the clipboard history (title bar)
     @State var showFocusMenu = false             // the list of the Focus (title bar)
     @State var focusEditing = false              // the editor of a Focus (new or existing)
     @State var focusToEdit: FocusMode?
@@ -801,7 +802,7 @@ struct ContentView: View {
         if codeEdit != nil { return true }
         return showSettings || showInterpreter || showAccount || compare != nil || py.viz != nil || py.vizLoading
             || gitDiff != nil || gitPick != nil || gitPatch != nil || showPullRequest || showRepoPicker
-            || remote.question != nil || showRemoteKey || showRemotePicker || showFocusMenu || focusEditing || showLayoutMenu || showAIMenu
+            || remote.question != nil || showRemoteKey || showRemotePicker || showClips || showFocusMenu || focusEditing || showLayoutMenu || showAIMenu
             || about.shown || howTo.shown || extensions.inputBox != nil || extensions.quickPick != nil || extensionDetails != nil
             || extensions.trustPrompt != nil || extensions.newExtensionOpen
     }
@@ -878,6 +879,7 @@ struct ContentView: View {
         .frame(width: size.width, height: size.height, alignment: .top)
         .onAppear {
             winWidth = w
+            Clips.shared.start()
             if p.sideFloats { sideFloatsChanged(true) }
         }
         .onChange(of: w) { _, n in winWidth = n }
@@ -1646,6 +1648,11 @@ struct ContentView: View {
     }
 
     @ViewBuilder var focusOverlay: some View {
+        if showClips {
+            ClipboardMenu { showClips = false }
+                .transition(.opacity)
+                .agentWindow("clipboard", "Clipboard: what was copied") { showClips = false }
+        }
         if showFocusMenu {
             FocusMenu(onEdit: { m in
                 showFocusMenu = false

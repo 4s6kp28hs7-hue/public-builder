@@ -5,7 +5,7 @@ enum AppInfo {
     static let version = "2.0.0 Pro"
     // The version of GitHub: the IPA gets it from the build workflow (Info.plist "IdleBuild"); a Swift
     // Playgrounds zip shows the build it will become and the commit it starts from
-    static let playgroundsBuild = "build-137 · b433200 (non-store)"
+    static let playgroundsBuild = "build-138 · 7998068 (non-store)"
     static var build: String { (Bundle.main.object(forInfoDictionaryKey: "IdleBuild") as? String) ?? playgroundsBuild }
     // what the connected AI reads (get_state, the instructions of the connector and of the chats)
     static var forAI: String { "Idle Pro \(version), \(build)" }
@@ -658,6 +658,9 @@ struct SettingsOverlay: View {
          SettingGroup(title: "Files", items: [
             toggle("undoDelete", "Undo after deleting", "When you delete a file or a folder, a notification with Undo appears in the bottom right corner. When it's off, File › Restore Last Deleted still brings it back.", $settings.undoDelete, keywords: "delete trash restore notification toast explorer"),
             undoTimeItem]),
+         SettingGroup(title: "Clipboard", items: [
+            toggle("clipboardHistory", "Keep what you copy", "An icon at the top right shows the texts copied in Idle Pro, and those pasted in the code from other apps. Tap one to copy it again. Keys and passwords are never kept. When it's off nothing new is kept.", $settings.clipboardHistory, keywords: "clipboard copy paste history clips"),
+            clipLimitItem]),
          SettingGroup(title: "View", items: [
             toggle("minimap", "Minimap", "The whole file in small on the right side of the editor: touch or drag it to jump.", $settings.minimap),
             toggle("stickyScroll", "Sticky Scroll", "While you scroll, the lines that open the blocks you're inside (def, class, for, if…) stay pinned at the top. Tap one to jump to it.", $settings.stickyScroll),
@@ -684,6 +687,23 @@ struct SettingsOverlay: View {
                 .padding(.horizontal, 2).frame(height: 28)
                 .background(VS.input, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(VS.inputBorder, lineWidth: 1))
+            )
+        }
+    }
+
+    private var clipLimitItem: SettingItem {
+        let now = settings.clipboardItems
+        return SettingItem(id: "clipboardItems", title: "How many texts to keep", keywords: "clipboard history number") {
+            AnyView(
+                VSMenuControl(id: "settings.clipboardItems", label: "How many copied texts to keep", value: "\(now)") {
+                    Clips.limits.map { n in
+                        VSMenuItem.item("\(n)", checked: n == now) { settings.clipboardItems = n; Clips.shared.limitChanged() }
+                    }
+                } content: {
+                    VSMenuValue(text: "\(now)")
+                }
+                .disabled(!settings.clipboardHistory)
+                .opacity(settings.clipboardHistory ? 1 : 0.45)
             )
         }
     }

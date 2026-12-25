@@ -601,6 +601,9 @@ struct PaletteHost: ViewModifier {
         for c in AICursor.allCases {
             out.append(PaletteItem(id: "ai.cursor." + c.rawValue, title: "AI: Pointer · " + c.title, shortcut: nil) { SettingsStore.shared.aiCursor = c })
         }
+        if SettingsStore.shared.clipboardHistory {
+            out.append(PaletteItem(id: "clipboard", title: "View: Show Clipboard", shortcut: nil) { v.showClips = true })
+        }
         for (name, size) in [("iPad in Portrait", "820"), ("Two Thirds", "782"), ("Half", "585"), ("One Third", "375"), ("Half, Low", "585x480"), ("Off", "off")] {
             out.append(PaletteItem(id: "simulate." + size, title: "Developer: Simulate a Window · " + name, shortcut: nil) { v.ws.notice = v.simulateWindow(size) })
         }
