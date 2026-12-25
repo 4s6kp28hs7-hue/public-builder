@@ -126,7 +126,7 @@ enum Guide {
                       scene: GuideScene(back: [.code], target: .menuBar(4, "Run"), after: [.menu(176, 46, 7)])),
             GuideStep(title: "Go through the steps",
                       text: "Next and Prev move by one step, First and Last go to the ends. One arrow marks the line that just ran, the other the next one.",
-                      scene: GuideScene(back: [.window], target: .button(386, 344, "Next >")))
+                      scene: GuideScene(back: [.memory], target: .button(386, 344, "Next >")))
         ])
 
     private static let notebooks = GuidePage(
@@ -155,7 +155,7 @@ enum Guide {
         ])
 
     private static let web = GuidePage(
-        id: "web", title: "Web Pages and Browser", icon: .globe,
+        id: "web", title: "Web and Browser", icon: .globe,
         intro: "Write a page and see it change while you type.",
         steps: [
             GuideStep(title: "Preview",
@@ -163,7 +163,7 @@ enum Guide {
                       scene: GuideScene(back: [.code], target: .preview, after: [.split])),
             GuideStep(title: "The browser",
                       text: "The globe at the top (`⌥⌘/`) opens a browser in a tab. Its developer tools have the elements, the console and the network of the page.",
-                      scene: GuideScene(back: [.page], target: .globe))
+                      scene: GuideScene(target: .globe, after: [.page]))
         ])
 
     private static let git = GuidePage(
@@ -203,8 +203,8 @@ enum Guide {
                       text: "Tap the AI icon at the top right and follow the steps: Idle Pro prepares a small free bridge in your Cloudflare account, and gives you the address to add to the AI app.",
                       scene: GuideScene(back: [.code], target: .title(0, .sparkle), after: [.window])),
             GuideStep(title: "You stay in control",
-                      text: "Settings › AI decides what it can do and how much its pointer is shown. While it works, Stop is always on screen.",
-                      scene: GuideScene(back: [.code], target: .button(352, 392, "Stop")))
+                      text: "Settings › AI decides what it can do and how much its pointer is shown. While its pointer is on, Stop at the bottom of the window interrupts it.",
+                      scene: GuideScene(back: [.code], target: .button(470, 374, "Stop")))
         ])
 
     private static let extensions = GuidePage(

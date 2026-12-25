@@ -34,8 +34,10 @@ extension Markup {
             guard !buf.isEmpty else { return }
             var run = AttributedString(buf)
             if inCode {
-                run.font = .system(size: size - 1, weight: weight == .regular ? .regular : .semibold,
-                                   design: .monospaced)
+                // a shortcut (⌘R) is too small in the monospaced font
+                let keys = buf.contains { "⌘⇧⌥⌃".contains($0) }
+                run.font = .system(size: keys ? size : size - 1, weight: weight == .regular ? .regular : .semibold,
+                                   design: keys ? .default : .monospaced)
                 run.foregroundColor = code
             } else {
                 var f = Font.system(size: size, weight: bold ? .bold : weight)
@@ -248,6 +250,7 @@ struct CSTableView: View {
                 .background(ZStack { Color(white: 0.12); color(c).opacity(0.13) })
             }
         }
+        .fixedSize(horizontal: false, vertical: true)       // every cell is as tall as its row
         .overlay(alignment: .bottom) {
             Rectangle().fill(Color.white.opacity(0.1)).frame(height: 0.5)
         }

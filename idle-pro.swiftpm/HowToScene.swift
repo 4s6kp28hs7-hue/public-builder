@@ -2,7 +2,9 @@ import SwiftUI
 
 // The pictures of How to Use: a silhouette of the window where only the control to press is real, and a white
 // pointer that goes there and clicks. Everything is drawn, so it is sharp at every size and follows theme and accent.
-// The canvas is always 800 × 450 points and is scaled to the width of the page.
+// The canvas is always 800 × 464 points and is scaled to the width of the page.
+
+private let canvasHeight: CGFloat = 464      // the window is 450 high; below, the space for the pointer
 
 struct GuideScene {
     var back: [GuidePiece] = []          // what is behind, besides the window
@@ -11,7 +13,7 @@ struct GuideScene {
 }
 
 enum GuidePiece {
-    case code, output, palette, split, window, cells, page, chat, message
+    case code, output, palette, split, window, memory, cells, page, chat, message
     case menu(CGFloat, CGFloat, Int)     // the top left corner and the rows
     case menuUp(CGFloat, CGFloat, Int)
 }
@@ -57,9 +59,9 @@ struct GuideTarget {
     static func menuBar(_ i: Int, _ name: String) -> GuideTarget {
         GuideTarget(46 + 32 * CGFloat(i), 15, 44, 26, .text(name), "the menu " + name)
     }
-    static func file(_ name: String) -> GuideTarget { GuideTarget(66, 138, 118, 26, .both(.python, name), "a file") }
+    static func file(_ name: String) -> GuideTarget { GuideTarget(66, 138, 134, 26, .both(.python, name), "a file") }
     static func tab(_ name: String) -> GuideTarget { GuideTarget(244, 57, 106, 26, .both(.python, name), "a tab") }
-    static func prompt(_ s: String) -> GuideTarget { GuideTarget(248, 332, 158, 26, .code(s), "the terminal") }
+    static func prompt(_ s: String) -> GuideTarget { GuideTarget(248, 328, 158, 26, .code(s), "the terminal") }
     static func panelAction(_ i: Int, _ icon: CI) -> GuideTarget {
         GuideTarget(676 + 26 * CGFloat(i), 304, 26, 24, .icon(icon), "the + of the terminal")
     }
@@ -109,7 +111,7 @@ private struct GuidePainter {
         if !chat { for x in [644, 690, 716, 752] as [CGFloat] { bar(x, 64, 12, 12) } }
         bar(250, 312, 52, 8, true); bar(318, 312, 44); bar(378, 312, 44)
         if !chat { for i in 0..<4 { bar(682 + 26 * CGFloat(i), 310, 13, 12) } }
-        g.fill(Path(CGRect(x: 0, y: 422, width: 800, height: 28)), with: .color(VS.statusBar.opacity(0.55)))
+        g.fill(Path(CGRect(x: 0, y: 422, width: 800, height: 28)), with: .color(VS.statusBar.opacity(0.22)))
         bar(18, 430, 12, 11, true); bar(48, 432, 44); bar(640, 432, 36); bar(694, 432, 40); bar(752, 432, 20)
     }
 
@@ -127,7 +129,7 @@ private struct GuidePainter {
         switch p {
         case .code: code(280, chat ? 0.62 : 1)
         case .output:
-            for (i, w) in ([150, 220, 96] as [CGFloat]).enumerated() { bar(252, 366 + 15 * CGFloat(i), w, 8, true) }
+            for (i, w) in ([150, 220, 96] as [CGFloat]).enumerated() { bar(252, 369 + 14 * CGFloat(i), w, 8, true) }
         case .split:
             box(CGRect(x: 511, y: 86, width: 274, height: 207), card, radius: 4)
             code(546, 0.62)
@@ -138,6 +140,7 @@ private struct GuidePainter {
         case .cells: cells()
         case .page: page()
         case .window: floating()
+        case .memory: memory()
         case .palette:
             menu(CGRect(x: 270, y: 46, width: 280, height: 176), rows: 6)
         case .menu(let x, let y, let n):
@@ -194,8 +197,41 @@ private struct GuidePainter {
         for i in 0..<n { bar(r.minX + 16, r.minY + 15 + 25 * CGFloat(i), widths[i % widths.count] * r.width / 176, 8, i == 0) }
     }
 
+    // the window of Visualize: the code, the variables and the arrows to the objects
+    private func memory() {
+        g.fill(Path(CGRect(x: 0, y: 0, width: 800, height: canvasHeight)), with: .color(.black.opacity(0.4)))
+        box(CGRect(x: 110, y: 54, width: 580, height: 336), VS.editor)
+        bar(128, 70, 120, 10, true)
+        let lines: [(CGFloat, CGFloat)] = [(0, 120), (0, 150), (20, 104), (20, 134), (0, 90), (0, 128)]
+        for (i, l) in lines.enumerated() {
+            let y = 108 + 24 * CGFloat(i)
+            bar(132, y, 8)
+            bar(152 + l.0, y, l.1, 8, i == 3)
+        }
+        box(CGRect(x: 350, y: 98, width: 130, height: 150), VS.sideBar, radius: 6)
+        for i in 0..<4 {
+            let y = 116 + 32 * CGFloat(i)
+            bar(362, y, 40); bar(424, y - 5, 44, 18, true)
+        }
+        for i in 0..<2 {
+            let y = 104 + 76 * CGFloat(i)
+            for c in 0..<3 { box(CGRect(x: 548 + 38 * CGFloat(c), y: y, width: 38, height: 34), VS.input, radius: 2); bar(559 + 38 * CGFloat(c), y + 13, 16) }
+            arrow(from: CGPoint(x: 460, y: 120 + 64 * CGFloat(i)), to: CGPoint(x: 542, y: y + 17))
+        }
+    }
+
+    private func arrow(from a: CGPoint, to b: CGPoint) {
+        var p = Path()
+        p.move(to: a)
+        p.addCurve(to: b, control1: CGPoint(x: a.x + 45, y: a.y), control2: CGPoint(x: b.x - 45, y: b.y))
+        p.move(to: CGPoint(x: b.x - 8, y: b.y - 5))
+        p.addLine(to: b)
+        p.addLine(to: CGPoint(x: b.x - 8, y: b.y + 5))
+        g.stroke(p, with: .color(VS.accent.opacity(0.8)), lineWidth: 2)
+    }
+
     private func floating() {
-        g.fill(Path(CGRect(x: 0, y: 0, width: 800, height: 450)), with: .color(.black.opacity(0.4)))
+        g.fill(Path(CGRect(x: 0, y: 0, width: 800, height: canvasHeight)), with: .color(.black.opacity(0.4)))
         box(CGRect(x: 150, y: 54, width: 500, height: 336), VS.editor)
         box(CGRect(x: 150, y: 54, width: 130, height: 336), VS.sideBar)
         bar(166, 70, 98, 16)
@@ -218,6 +254,9 @@ struct GuideSceneView: View {
     @State private var pressed = false
     @State private var opened = false
 
+    // the red dot is seen better on the color of the editor
+    private var dot: Bool { if case .dot = scene.target.content { return true } else { return false } }
+
     private var hasChat: Bool {
         scene.back.contains { if case .chat = $0 { return true } else { return false } }
     }
@@ -225,18 +264,18 @@ struct GuideSceneView: View {
     // the tip of the pointer: on the control, or away from it before the movement
     private var tip: CGPoint {
         let r = scene.target.rect
-        let end = CGPoint(x: r.midX + min(6, r.width * 0.2), y: r.midY + 4)
+        let end = CGPoint(x: r.midX + min(6, r.width * 0.2), y: min(r.midY + 4, canvasHeight - 34))
         if arrived { return end }
         return CGPoint(x: end.x + (end.x > 400 ? -170 : 190), y: end.y + (end.y > 225 ? -120 : 130))
     }
 
     var body: some View {
         Color.clear
-            .aspectRatio(800.0 / 450.0, contentMode: .fit)
+            .aspectRatio(800 / canvasHeight, contentMode: .fit)
             .overlay {
                 GeometryReader { geo in
                     drawing
-                        .frame(width: 800, height: 450, alignment: .topLeading)
+                        .frame(width: 800, height: canvasHeight, alignment: .topLeading)
                         .scaleEffect(geo.size.width / 800, anchor: .topLeading)
                 }
             }
@@ -256,7 +295,7 @@ struct GuideSceneView: View {
                 let p = GuidePainter(g: g)
                 for x in scene.after { p.piece(x, chat: hasChat) }
             }
-            .frame(width: 800, height: 450)
+            .frame(width: 800, height: canvasHeight)
             .opacity(opened ? 1 : 0)
             pointer
         }
@@ -269,7 +308,7 @@ struct GuideSceneView: View {
             p.files(from: scene.target.inSideBar ? 4 : 0)
             for x in scene.back { p.piece(x, chat: hasChat) }
         }
-        .frame(width: 800, height: 450)
+        .frame(width: 800, height: canvasHeight)
     }
 
     private var control: some View {
@@ -277,7 +316,7 @@ struct GuideSceneView: View {
         let shape = RoundedRectangle(cornerRadius: min(8, r.height / 3), style: .continuous)
         return content
             .frame(width: r.width, height: r.height)
-            .background(VS.accent, in: shape)
+            .background(dot ? VS.editor : VS.accent, in: shape)
             .background { shape.inset(by: -5).fill(VS.accent.opacity(0.28)) }
             .shadow(color: VS.accent.opacity(0.45), radius: 12)
             .scaleEffect(pressed ? 0.88 : 1)
