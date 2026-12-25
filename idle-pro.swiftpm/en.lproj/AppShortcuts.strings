@@ -1,0 +1,13 @@
+"Run a file in ${applicationName}" = "Run a file in ${applicationName}";
+"Run a program with ${applicationName}" = "Run a program with ${applicationName}";
+"Run Python with ${applicationName}" = "Run Python with ${applicationName}";
+"Open a file in ${applicationName}" = "Open a file in ${applicationName}";
+"Create a file in ${applicationName}" = "Create a file in ${applicationName}";
+"New file in ${applicationName}" = "New file in ${applicationName}";
+"Ask ${applicationName}" = "Ask ${applicationName}";
+"Ask the local AI of ${applicationName}" = "Ask the local AI of ${applicationName}";
+"Search in ${applicationName}" = "Search in ${applicationName}";
+"Convert a file with ${applicationName}" = "Convert a file with ${applicationName}";
+"Run the tests in ${applicationName}" = "Run the tests in ${applicationName}";
+"Sync ${applicationName}" = "Sync ${applicationName}";
+"Turn on a Focus in ${applicationName}" = "Turn on a Focus in ${applicationName}";

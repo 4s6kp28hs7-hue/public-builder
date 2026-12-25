@@ -9,6 +9,7 @@ import AppleProductTypes
 
 let package = Package(
     name: "Idle",
+    defaultLocalization: "en",
     platforms: [
         .iOS("26.0")
     ],

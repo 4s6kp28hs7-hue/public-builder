@@ -117,7 +117,7 @@ jobs:
         run: |
           APP=$(find build/Build/Products -name "*.app" -maxdepth 3 | head -1)
           grep -i "appintentsmetadataprocessor\[.*\(warning\|error\)\|appintentsnltrainingprocessor\[" build.log | cut -c1-300 || true
-          ls -la "$APP/Metadata.appintents"
+          ls -la "$APP" "$APP/Metadata.appintents" "$APP"/*.lproj
           python3 - "$APP/Metadata.appintents/extract.actionsdata" <<'PY' | tee shortcuts.txt
           import json, sys
           d = json.load(open(sys.argv[1]))
@@ -153,6 +153,11 @@ jobs:
           $PB -c "Delete :LSSupportsOpeningDocumentsInPlace" "$PLIST" 2>/dev/null || true
           $PB -c "Add :LSSupportsOpeningDocumentsInPlace bool true" "$PLIST"
           $PB -c "Print :UIFileSharingEnabled" "$PLIST"
+          # Siri: anche «Idle Pro», oltre a «Idle»
+          $PB -c "Delete :INAlternativeAppNames" "$PLIST" 2>/dev/null || true
+          $PB -c "Add :INAlternativeAppNames array" "$PLIST"
+          $PB -c "Add :INAlternativeAppNames:0 dict" "$PLIST"
+          $PB -c "Add :INAlternativeAppNames:0:INAlternativeAppName string Idle Pro" "$PLIST"
           # MarkItDown: la trascrizione dell'audio con il riconoscimento vocale di iPadOS
           $PB -c "Delete :NSSpeechRecognitionUsageDescription" "$PLIST" 2>/dev/null || true
           $PB -c "Add :NSSpeechRecognitionUsageDescription string Idle Pro writes down what is said in the audio and video files you convert to Markdown." "$PLIST"

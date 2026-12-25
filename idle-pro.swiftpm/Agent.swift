@@ -205,6 +205,15 @@ final class AgentTools {
         if ClaudeActivity.shared.follow { openFile?(path, r?.lowerBound) }
     }
 
+    // The same function asked by the user with a shortcut (ShortcutActions.swift): no AI is working, so no level of access,
+    // no pointer and no orange lines; the paths stay inside the folder
+    func forShortcut(_ name: String, _ input: [String: Any]) async -> AgentResult {
+        if let bad = AgentTools.pathOutsideFolder(input) {
+            return AgentResult(text: "\"\(bad)\" is outside the folder open in Idle Pro.", isError: true)
+        }
+        return await perform(name, input)
+    }
+
     private func perform(_ name: String, _ input: [String: Any]) async -> AgentResult {
         guard let ws = ws else { return AgentResult(text: "No folder is open in Idle Pro.", isError: true) }
         let path = AgentTools.cleanPath(input["path"] as? String ?? "")

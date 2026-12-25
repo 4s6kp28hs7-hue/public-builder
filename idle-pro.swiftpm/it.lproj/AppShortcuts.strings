@@ -1,0 +1,14 @@
+/* Le frasi per Siri: a sinistra quelle di ShortcutActions.swift */
+"Run a file in ${applicationName}" = "Esegui un file con ${applicationName}";
+"Run a program with ${applicationName}" = "Esegui un programma con ${applicationName}";
+"Run Python with ${applicationName}" = "Esegui Python con ${applicationName}";
+"Open a file in ${applicationName}" = "Apri un file con ${applicationName}";
+"Create a file in ${applicationName}" = "Crea un file con ${applicationName}";
+"New file in ${applicationName}" = "Nuovo file in ${applicationName}";
+"Ask ${applicationName}" = "Chiedi a ${applicationName}";
+"Ask the local AI of ${applicationName}" = "Chiedi all'IA locale di ${applicationName}";
+"Search in ${applicationName}" = "Cerca in ${applicationName}";
+"Convert a file with ${applicationName}" = "Converti un file con ${applicationName}";
+"Run the tests in ${applicationName}" = "Esegui i test di ${applicationName}";
+"Sync ${applicationName}" = "Sincronizza ${applicationName}";
+"Turn on a Focus in ${applicationName}" = "Attiva un Focus di ${applicationName}";

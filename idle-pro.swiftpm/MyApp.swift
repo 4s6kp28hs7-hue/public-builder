@@ -4,6 +4,9 @@ import SwiftUI
 struct MyApp: App {
     init() {
         LaunchGuard.begin()
+        // The phrases of Siri are in Italian too (it.lproj), the interface isn't: it stays all in English, also the parts of iPadOS
+        let languages = Locale.preferredLanguages
+        if languages.first?.hasPrefix("en") != true { UserDefaults.standard.set(["en"] + languages, forKey: "AppleLanguages") }
         // The shared stores are created here, one at a time and before any view is drawn (creating them
         // the first time while SwiftUI is drawing the title bar crashed the app). Each step is marked:
         // if something still goes wrong, the safe start screen says exactly where.

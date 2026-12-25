@@ -2340,7 +2340,10 @@ struct WorkbenchChanges: ViewModifier {
         }
         view.chat.tools.windowTool = { name, input in await v.agentWindowTool(name, input) }
         // Shortcuts and Siri work in this window
-        ShortcutHub.shared.attach(view.chat.tools)
+        ShortcutHub.shared.attach(view.chat.tools) { q in
+            v.openChat()
+            v.chat.ask(q)
+        }
         // the Claude app (connector) works in this window
         LaunchGuard.mark("Claude connector")
         if LaunchOptions.current.connector { BridgeClient.shared.attach(view.chat.tools) }

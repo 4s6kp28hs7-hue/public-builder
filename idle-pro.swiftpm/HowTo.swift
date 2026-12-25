@@ -23,7 +23,7 @@ struct GuidePage: Identifiable {
 
 enum Guide {
     static let pages: [GuidePage] = [
-        start, files, editor, run, debugger, visualize, notebooks, tests, web, git, chats, aiApp, extensions, remote, personal,
+        start, files, editor, run, debugger, visualize, notebooks, tests, web, git, chats, aiApp, siri, extensions, remote, personal,
         GuidePage(id: "languages", title: "Languages", icon: .fileCode,
                   intro: "What runs on this iPad. A language with a download asks for it once, then it works offline. ▷ or `⌘R` runs the open file, whatever its language is."),
         GuidePage(id: "shortcuts", title: "Shortcuts", icon: .keyboard,
@@ -207,6 +207,18 @@ enum Guide {
             GuideStep(title: "You stay in control",
                       text: "Settings › AI decides what it can do and how much its pointer is shown. While its pointer is on, Stop at the bottom of the window interrupts it.",
                       scene: GuideScene(back: [.code], target: .button(470, 374, "Stop")))
+        ])
+
+    private static let siri = GuidePage(
+        id: "siri", title: "Shortcuts App and Siri", icon: .runAll,
+        intro: "The Shortcuts app of the iPad can use Idle Pro: run a program, change a file, ask the local AI.",
+        steps: [
+            GuideStep(title: "Add an action",
+                      text: "In Shortcuts create a shortcut and search `Idle`: the actions run files and code, read and write files, search, convert to Markdown, use Git and change theme. Idle Pro opens for a moment, then the next action gets the result."),
+            GuideStep(title: "A program that asks something",
+                      text: "Run File has Answers: write one answer on each line, and they go to `input()` in order. A program is stopped after a minute."),
+            GuideStep(title: "With your voice",
+                      text: "Say the name of your shortcut to Siri. Some actions work without making one: \"Run a file in Idle\", \"Ask Idle\", in Italian \"Esegui un file con Idle\", \"Chiedi a Idle\".")
         ])
 
     private static let extensions = GuidePage(
