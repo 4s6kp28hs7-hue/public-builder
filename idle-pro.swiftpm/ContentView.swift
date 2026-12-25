@@ -880,6 +880,7 @@ struct ContentView: View {
         .onAppear {
             winWidth = w
             Clips.shared.start()
+            Backup.announce()
             if p.sideFloats { sideFloatsChanged(true) }
         }
         .onChange(of: w) { _, n in winWidth = n }

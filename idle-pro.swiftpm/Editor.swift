@@ -922,10 +922,18 @@ final class CodeTextView: UITextView, NSTextStorageDelegate {
     
     // the text pasted from another app, for the clipboard history (without reading the clipboard)
     override func paste(_ sender: Any?) {
-        let from = selectedRange.location
+        // a text of another app arrives a moment after the command: it is taken when it goes in (shouldChangeTextIn)
+        pasteAsked = Date()
         super.paste(sender)
-        let to = selectedRange.location
-        if to > from { Clips.shared.recordPaste(textStorage.attributedSubstring(from: NSRange(location: from, length: to - from)).string) }
+    }
+    var pasteAsked: Date?
+
+    func notePaste(_ s: String) {
+        guard let t = pasteAsked else { return }
+        if Date().timeIntervalSince(t) > 20 { pasteAsked = nil; return }     // (it may wait for "Allow Paste")
+        guard s.utf16.count > 1 else { return }
+        pasteAsked = nil
+        Clips.shared.recordPaste(s)
     }
 
     override func deleteBackward() {
@@ -1997,6 +2005,7 @@ struct CodeEditor: UIViewRepresentable {
         }
         
         func textView(_ tv: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            (tv as? CodeTextView)?.notePaste(text)
             if busy || tv.markedTextRange != nil { return true }
             if let ctv = tv as? CodeTextView, ctv.programmatic { return true }
             

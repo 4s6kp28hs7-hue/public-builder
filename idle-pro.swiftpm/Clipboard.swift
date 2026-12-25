@@ -350,7 +350,7 @@ struct StartPage: View {
         VStack(alignment: .leading, spacing: 2) {
             title("Start")
             StartRow(id: "welcome.newFile", icon: .newFile, title: "New File…", keys: "⌘N", action: onNew)
-            StartRow(id: "welcome.openFolder", icon: .folderOpened, title: "Open Folder…", keys: "⌘O", action: onOpenFolder)
+            StartRow(id: "welcome.openFolder", icon: .folderOpened, title: "Open Folder…", keys: "⇧⌘O", action: onOpenFolder)
             StartRow(id: "welcome.goToFile", icon: .search, title: "Go to File…", keys: "⌘P", action: onGoToFile)
             if let c = onCheatSheet { StartRow(id: "welcome.cheatSheet", icon: .book, title: "Cheat Sheet", keys: "⌥⌘C", action: c) }
             StartRow(id: "welcome.guide", icon: .info, title: "How to Use", keys: "", action: onGuide)

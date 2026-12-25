@@ -5,7 +5,7 @@ enum AppInfo {
     static let version = "2.0.0 Pro"
     // The version of GitHub: the IPA gets it from the build workflow (Info.plist "IdleBuild"); a Swift
     // Playgrounds zip shows the build it will become and the commit it starts from
-    static let playgroundsBuild = "build-138 · 7998068 (non-store)"
+    static let playgroundsBuild = "build-139 · 05b279b (non-store)"
     static var build: String { (Bundle.main.object(forInfoDictionaryKey: "IdleBuild") as? String) ?? playgroundsBuild }
     // what the connected AI reads (get_state, the instructions of the connector and of the chats)
     static var forAI: String { "Idle Pro \(version), \(build)" }
@@ -1017,8 +1017,28 @@ struct SettingsOverlay: View {
 
     // MARK: Storage (StorageView.swift)
 
+    private var backupItems: [SettingItem] {
+        var list = [
+            SettingItem(id: "backup.save", title: "Save a backup",
+                        detail: "One file with your settings, themes, icons, profiles, shortcuts and extensions. Passwords, tokens, API keys, chats and your files aren't in it.",
+                        keywords: "backup copy export save settings profiles") {
+                AnyView(SettingsButton(title: "Save…", id: "settings.backup.save", label: "Save a backup") { Backup.save() })
+            },
+            SettingItem(id: "backup.restore", title: "Restore a backup", detail: "You choose the file, then what to take from it.",
+                        keywords: "backup import restore open settings") {
+                AnyView(SettingsButton(title: "Open…", id: "settings.backup.restore", label: "Restore a backup", secondary: true) { Backup.choose() })
+            }]
+        if Backup.canUndo {
+            list.append(SettingItem(id: "backup.undo", title: "Undo Last Restore", detail: "Back to how it was before.", keywords: "backup undo restore") {
+                AnyView(SettingsButton(title: "Undo…", id: "settings.backup.undo", label: "Undo the last restore", secondary: true) { Backup.undo() })
+            })
+        }
+        return list
+    }
+
     private var storageGroups: [SettingGroup] {
-        [SettingGroup(title: "Space on this iPad", items: [
+        [SettingGroup(title: "Backup", items: backupItems),
+         SettingGroup(title: "Space on this iPad", items: [
             SettingItem(id: "storage.total", title: "", keywords: "space used size free", wide: true) { AnyView(StorageBar()) }]),
          SettingGroup(title: "What takes room", items: StorageKind.allCases.map { k in
             SettingItem(id: "storage." + k.rawValue, title: "", keywords: k.title + " " + k.detail + " storage space delete free", wide: true) {

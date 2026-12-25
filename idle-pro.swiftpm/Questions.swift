@@ -18,6 +18,8 @@ struct AppQuestion {
     var userOnly = false                         // permissions, the connector: an AI never answers
     var agent: AIAgent? = nil                    // the AI that asks: its logo
     var field: String? = nil                     // the text of a field to fill in
+    var checks: [QuestionCheck] = []             // things to choose (question.check:<id>), all on at the start
+    var onChecks: ((Set<String>) -> Void)? = nil // with the ones left on, instead of action
     var onCancel: () -> Void = {}
     let action: (String) -> Void
 
@@ -37,14 +39,22 @@ struct AppQuestion {
     }
 }
 
+struct QuestionCheck: Identifiable {
+    let id: String
+    let title: String
+    var detail = ""
+}
+
 final class QuestionModel: ObservableObject {
     let question: AppQuestion
     @Published var text: String
+    @Published var checked: Set<String>
     var answer: (Bool) -> Void = { _ in }
 
     init(_ q: AppQuestion) {
         question = q
         text = q.field ?? ""
+        checked = Set(q.checks.map(\.id))
     }
 }
 
@@ -121,15 +131,23 @@ final class QuestionController: UIViewController {
 
     func finish(_ ok: Bool) {
         guard !answered else { return }
+        if ok && !model.question.checks.isEmpty && model.checked.isEmpty { return }      // nothing chosen
         answered = true
         let q = model.question
         let text = model.text
+        let checked = model.checked
         var done = false
         let end = { [weak self] in
             guard !done else { return }
             done = true
             if let b = self?.before, b.window != nil { b.becomeFirstResponder() }
-            if ok { q.action(text) } else { q.onCancel() }
+            if !ok {
+                q.onCancel()
+            } else if let f = q.onChecks {
+                f(checked)
+            } else {
+                q.action(text)
+            }
         }
         guard let from = presentingViewController else { end(); return }
         // in the background the animation wouldn't end
@@ -174,13 +192,14 @@ struct QuestionCard: View {
                 }
             }
             if q.field != nil { field }
+            if !q.checks.isEmpty { checks }
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
                 if let c = q.cancel {
                     SettingsButton(title: c, id: "question.cancel", secondary: true) { model.answer(false) }
                 }
                 SettingsButton(title: q.button, id: "question.confirm", label: q.button + ": " + q.title,
-                               destructive: q.destructive, sensitive: q.sensitive) { model.answer(true) }
+                               enabled: q.checks.isEmpty || !model.checked.isEmpty, destructive: q.destructive, sensitive: q.sensitive) { model.answer(true) }
             }
         }
         .padding(18)
@@ -201,6 +220,38 @@ struct QuestionCard: View {
         Text(q.message).font(.system(size: 13)).foregroundStyle(VS.fg)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var checks: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(q.checks) { c in
+                let on = model.checked.contains(c.id)
+                Button { toggle(c.id) } label: {
+                    HStack(alignment: .top, spacing: 8) {
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(on ? VS.accent : VS.input)
+                            .frame(width: 18, height: 18)
+                            .overlay(RoundedRectangle(cornerRadius: 3).stroke(on ? VS.accent : VS.inputBorder, lineWidth: 1))
+                            .overlay { if on { Codicon(.check, size: 14, color: Color.white) } }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(c.title).font(.system(size: 13)).foregroundStyle(VS.fg)
+                            if !c.detail.isEmpty {
+                                Text(c.detail).font(.system(size: 11)).foregroundStyle(VS.descFg).lineLimit(3)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.vertical, 5)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .agentControl("question.check:" + c.id, c.title, role: "checkbox", selected: on) { toggle(c.id) }
+            }
+        }
+    }
+
+    private func toggle(_ id: String) {
+        if model.checked.contains(id) { model.checked.remove(id) } else { model.checked.insert(id) }
     }
 
     private var field: some View {

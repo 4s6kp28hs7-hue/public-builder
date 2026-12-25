@@ -604,6 +604,8 @@ struct PaletteHost: ViewModifier {
         if SettingsStore.shared.clipboardHistory {
             out.append(PaletteItem(id: "clipboard", title: "View: Show Clipboard", shortcut: nil) { v.showClips = true })
         }
+        out.append(PaletteItem(id: "backup.save", title: "Preferences: Save a Backup…", shortcut: nil) { Backup.save() })
+        out.append(PaletteItem(id: "backup.restore", title: "Preferences: Restore a Backup…", shortcut: nil) { Backup.choose() })
         for (name, size) in [("iPad in Portrait", "820"), ("Two Thirds", "782"), ("Half", "585"), ("One Third", "375"), ("Half, Low", "585x480"), ("Off", "off")] {
             out.append(PaletteItem(id: "simulate." + size, title: "Developer: Simulate a Window · " + name, shortcut: nil) { v.ws.notice = v.simulateWindow(size) })
         }

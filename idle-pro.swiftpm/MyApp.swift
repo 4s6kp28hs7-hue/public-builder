@@ -7,6 +7,7 @@ struct MyApp: App {
         // The shared stores are created here, one at a time and before any view is drawn (creating them
         // the first time while SwiftUI is drawing the title bar crashed the app). Each step is marked:
         // if something still goes wrong, the safe start screen says exactly where.
+        LaunchGuard.mark("backup"); Backup.applyPending()      // a backup to restore: before the stores read their values
         LaunchGuard.mark("settings"); _ = SettingsStore.shared
         LaunchGuard.mark("profiles"); _ = AccountStore.shared
         LaunchGuard.mark("statistics"); _ = CodingStats.shared

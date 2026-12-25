@@ -242,6 +242,8 @@ enum Guide {
             GuideStep(title: "Focus",
                       text: "The moon at the top starts a Focus: it can silence the notifications and change theme, text size and extensions. When it ends everything goes back as it was.",
                       scene: GuideScene(back: [.code], target: .title(1, nil, symbol: "moon"))),
+            GuideStep(title: "Backup",
+                      text: "Settings › Storage saves your settings, themes, icons, profiles, shortcuts and extensions in one file, and restores them. Keys and passwords stay out."),
             GuideStep(title: "Profiles",
                       text: "The picture at the bottom left opens Accounts: every profile has its own settings, theme and statistics. A folder of iCloud Drive keeps them the same on your devices.",
                       scene: GuideScene(back: [.code], target: .account))
