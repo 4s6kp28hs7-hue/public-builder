@@ -74,7 +74,7 @@ def commands(lang):
         "r": ("a.R", ["Rscript a.R"]), "zig": ("a.zig", ["python3 -m ziglang run a.zig"]),
         "rust": ("a.rs", ["rustc --edition 2024 a.rs -o a", "./a"]),
         "kotlin": ("a.kt", [f"{KT} a.kt -include-runtime -d a.jar -nowarn", f"{JAVA} -ea -jar a.jar"]),
-        "swift": ("a.swift", ["swiftc -swift-version 6 -suppress-warnings a.swift -o a", "./a"]), "sql": ("a.sql", ["sqlite3 -bail :memory: < a.sql"]),
+        "swift": ("a.swift", ["swiftc -swift-version 6 -suppress-warnings a.swift -o a -lm", "./a"]), "sql": ("a.sql", ["sqlite3 -bail :memory: < a.sql"]),
         "csharp": ("a.cs", []),
     }.get(lang)
 

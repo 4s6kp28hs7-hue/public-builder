@@ -3910,7 +3910,9 @@ Arrays, dictionaries and strings are copied when they are assigned.
 |
 |let all = try await withThrowingTaskGroup(of: Int.self) { group in
 |    for i in 1...3 { group.addTask { try await load(i) } }
-|    return try await group.reduce(0, +)
+|    var total = 0
+|    for try await x in group { total += x }
+|    return total
 |}
 |actor Counter {                     // one at a time
 |    var value = 0

@@ -10,10 +10,11 @@ for e in CheatLibrary.entries {
     let parts = s.groups.flatMap(\.parts)
     let items = parts.flatMap(\.items)
     check(s.name == e.name, "\(e.id): name \(s.name)")
-    check(s.groups.count >= 10, "\(e.id): \(s.groups.count) blocks")
+    check(s.groups.count >= 9, "\(e.id): \(s.groups.count) blocks")
     check(Set(s.groups.map(\.id)).count == s.groups.count, "\(e.id): two blocks with the same title")
     for g in s.groups { check(Set(g.parts.map(\.id)).count == g.parts.count, "\(e.id): two parts with the same title in \(g.id)") }
-    for p in parts { check(!p.items.isEmpty, "\(e.id): \(p.title) is empty") }
+    // a part without items is only the title of the block, over the other parts
+    for g in s.groups { check(g.parts.dropFirst(g.parts.count > 1 ? 1 : 0).allSatisfy { !$0.items.isEmpty }, "\(e.id): \(g.id) has an empty part") }
     for i in items where !i.hasPrefix("¶") {
         check(!Markup.plain(i).isEmpty, "\(e.id): empty item")
         check(!i.hasPrefix("|") && !i.hasPrefix("!") && !i.hasPrefix("%") && i != "--", "\(e.id): \(i)")

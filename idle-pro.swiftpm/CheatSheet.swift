@@ -137,28 +137,30 @@ struct CSGroupView: View {
                     .padding(.horizontal, 14).padding(.vertical, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(color)
-                    VStack(alignment: .leading, spacing: part.spacing) {
-                        ForEach(Array(part.items.enumerated()), id: \.offset) { pair in
-                            if pair.element.hasPrefix("¶") {
-                                codeBlock(Markup.plain(pair.element))
-                            } else {
-                                Text(Markup.attr(pair.element, size: 14, text: Color(white: 0.84),
-                                                 code: codeColor, highlight: terms))
-                                .lineSpacing(3)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                    if !part.items.isEmpty {         // otherwise only the title, over the next part
+                        VStack(alignment: .leading, spacing: part.spacing) {
+                            ForEach(Array(part.items.enumerated()), id: \.offset) { pair in
+                                if pair.element.hasPrefix("¶") {
+                                    codeBlock(Markup.plain(pair.element))
+                                } else {
+                                    Text(Markup.attr(pair.element, size: 14, text: Color(white: 0.84),
+                                                     code: codeColor, highlight: terms))
+                                    .lineSpacing(3)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }
+                            if let f = part.footnote {
+                                Rectangle().fill(Color.white.opacity(0.15)).frame(width: 80, height: 1)
+                                Text(Markup.attr(f, size: 12, text: Color(white: 0.7), code: codeColor))
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }
-                        if let f = part.footnote {
-                            Rectangle().fill(Color.white.opacity(0.15)).frame(width: 80, height: 1)
-                            Text(Markup.attr(f, size: 12, text: Color(white: 0.7), code: codeColor))
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(ZStack { Color(white: 0.12); color.opacity(0.13) })
                     }
-                    .padding(14)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(ZStack { Color(white: 0.12); color.opacity(0.13) })
                 }
             }
         }
