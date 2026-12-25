@@ -5,7 +5,7 @@ enum AppInfo {
     static let version = "2.0.0 Pro"
     // The version of GitHub: the IPA gets it from the build workflow (Info.plist "IdleBuild"); a Swift
     // Playgrounds zip shows the build it will become and the commit it starts from
-    static let playgroundsBuild = "build-130 · d85f063 (non-store)"
+    static let playgroundsBuild = "build-132 · 1e0f5be (non-store)"
     static var build: String { (Bundle.main.object(forInfoDictionaryKey: "IdleBuild") as? String) ?? playgroundsBuild }
     // what the connected AI reads (get_state, the instructions of the connector and of the chats)
     static var forAI: String { "Idle Pro \(version), \(build)" }
@@ -1046,7 +1046,13 @@ struct SettingsOverlay: View {
                               detail: AppInfo.build + "\nDeveloped by \(AppInfo.author)", keywords: "about build version credits") {
             AnyView(SettingsButton(title: "About Idle Pro", id: "settings.about-idle-pro") { AboutPresenter.shared.shown = true })
         }
-        var out = [SettingGroup(title: "Idle Pro", items: [app])]
+        let guide = SettingItem(id: "about.howto", title: "How to Use", detail: "The guide, with the languages that run on the iPad.", keywords: "help guide languages") {
+            AnyView(SettingsButton(title: "Open", id: "settings.openHowTo", label: "Open How to Use", secondary: true) {
+                onClose()
+                HowToPresenter.shared.shown = true
+            })
+        }
+        var out = [SettingGroup(title: "Idle Pro", items: [app, guide])]
         if let open = onOpen {
             let keys = SettingItem(id: "about.keys", title: "Keyboard Shortcuts",
                                    detail: "See and change the shortcut of every command.", keywords: "keybindings") {

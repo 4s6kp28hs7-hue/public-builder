@@ -1,4 +1,4 @@
-= Rust | 2024 · runs over SSH
+= Rust | · 2024 edition · runs over SSH
 @ Basics
 |fn main() {
 |    let name = "Ada";

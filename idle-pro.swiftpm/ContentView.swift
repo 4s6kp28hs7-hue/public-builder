@@ -683,6 +683,7 @@ struct ContentView: View {
     @ObservedObject var extensions = ExtensionHost.shared
     @ObservedObject var live = LiveShare.shared
     @ObservedObject var about = AboutPresenter.shared
+    @ObservedObject var howTo = HowToPresenter.shared
     @ObservedObject var notifications = AppNotifications.shared
     @State var extensionDetails: ExtensionManifest?
     @State var showRemotePicker = false
@@ -821,7 +822,7 @@ struct ContentView: View {
         return showSettings || showInterpreter || showAccount || compare != nil || py.viz != nil || py.vizLoading
             || gitDiff != nil || gitPick != nil || gitPatch != nil || showPullRequest || showRepoPicker
             || remote.question != nil || showRemoteKey || showRemotePicker || showFocusMenu || focusEditing || showLayoutMenu || showAIMenu
-            || about.shown || extensions.inputBox != nil || extensions.quickPick != nil || extensionDetails != nil
+            || about.shown || howTo.shown || extensions.inputBox != nil || extensions.quickPick != nil || extensionDetails != nil
             || extensions.trustPrompt != nil || extensions.newExtensionOpen
     }
 
@@ -1690,6 +1691,7 @@ struct ContentView: View {
             layoutMenuOverlay
             aiMenuOverlay
             aboutOverlay
+            howToOverlay
         }
     }
 
@@ -1713,6 +1715,14 @@ struct ContentView: View {
                 withAnimation(.easeOut(duration: 0.15)) { focusEditing = false }
                 focusToEdit = nil
             }
+        }
+    }
+
+    // Help › How to Use
+    @ViewBuilder var howToOverlay: some View {
+        if howTo.shown {
+            HowToOverlay { withAnimation(.easeOut(duration: 0.15)) { howTo.shown = false } }
+                .transition(.opacity)
         }
     }
 

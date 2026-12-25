@@ -1,4 +1,4 @@
-= JavaScript | ES2025 · runs in the app
+= JavaScript | · ES2025 · runs in the app
 @ Basics
 `let x = 5`: a variable. `const x = 5`: can't be assigned again (what it contains can still change). `var`: old, avoid it.
 `// comment`, `/* comment */`: until the end of the line, on more lines.

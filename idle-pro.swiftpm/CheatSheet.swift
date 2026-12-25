@@ -233,6 +233,7 @@ struct CSTableView: View {
         return HStack(alignment: .top, spacing: 0) {
             Text(Markup.attr(item.label, size: 13, text: Color(white: 0.84), code: Color(white: 0.95),
                              highlight: terms))
+            .fixedSize(horizontal: false, vertical: true)       // never cut with "…"
             .padding(.horizontal, 12).padding(.vertical, 7)
             .frame(width: labelW, alignment: .leading)
             .frame(maxHeight: .infinity, alignment: .top)
@@ -240,6 +241,7 @@ struct CSTableView: View {
                 let text = item.cells[c].replacingOccurrences(of: "¶", with: "\n")
                 Text(Markup.attr(text, size: 13, text: Color(white: 0.8),
                                  code: color(c).csLighter(0.62), highlight: terms))
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 10).padding(.vertical, 7)
                 .frame(width: colW, alignment: .leading)
                 .frame(maxHeight: .infinity, alignment: .top)
@@ -297,7 +299,7 @@ struct CheatSheetOverlay: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 14) {
-                        Color.clear.frame(height: 0).id("top")
+                        Color.clear.frame(height: 2).id("top")     // with the spacing, the space at the top
                         if !terms.isEmpty {
                             resultsLabel(result.count)
                         }
@@ -312,7 +314,7 @@ struct CheatSheetOverlay: View {
                                 .frame(maxWidth: .infinity, alignment: .trailing)
                         }
                     }
-                    .padding(16)
+                    .padding([.horizontal, .bottom], 16)
                     .frame(maxWidth: 900)
                     .frame(maxWidth: .infinity)
                     .id(sheet.id)
@@ -383,7 +385,7 @@ struct CheatSheetOverlay: View {
                 .foregroundStyle(Theme.blue)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Cheat Sheet").font(.system(size: 20, weight: .bold))
-                Text(sheet.note)
+                Text(sheet.id == "politecnico" ? sheet.note : sheet.name + " " + sheet.note)
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)

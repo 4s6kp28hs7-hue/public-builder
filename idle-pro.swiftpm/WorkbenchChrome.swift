@@ -419,6 +419,7 @@ extension ContentView {
     
     private func helpMenu() -> [VSMenuItem] {
         var m: [VSMenuItem] = []
+        m.append(VSMenuItem.item("How to Use") { howTo.shown = true })
         m.append(VSMenuItem.item("Show All Commands", "⇧⌘P") { ExtraCommand.commandPalette.send() })
         if settings.cheatEnabled {
             m.append(VSMenuItem.item("Cheat Sheet", "⌥⌘C") { openSpecial(.cheatSheet) })

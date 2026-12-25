@@ -152,6 +152,7 @@ struct AppMenus: Commands {
         
         // Help menu
         CommandGroup(replacing: .help) {
+            Button("How to Use") { HowToPresenter.shared.shown = true }
             Button("Cheat Sheet") { AppCommand.cheatSheet.send() }
         }
     }

@@ -601,6 +601,7 @@ struct PaletteHost: ViewModifier {
         for c in AICursor.allCases {
             out.append(PaletteItem(id: "ai.cursor." + c.rawValue, title: "AI: Pointer · " + c.title, shortcut: nil) { SettingsStore.shared.aiCursor = c })
         }
+        out.append(PaletteItem(id: "howto", title: "Help: How to Use", shortcut: nil) { v.howTo.shown = true })
         if SettingsStore.shared.cheatEnabled {
             for e in CheatLibrary.entries {
                 out.append(PaletteItem(id: "cheat." + e.id, title: "Help: Cheat Sheet · " + e.name, shortcut: nil) {

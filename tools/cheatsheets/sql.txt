@@ -1,4 +1,4 @@
-= SQL | SQLite 3 · runs in the app
+= SQL | · SQLite 3 · runs in the app
 @ Basics
 Every command ends with `;`. Uppercase and lowercase are the same in the commands; it is usual to write them uppercase.
 `-- comment`, `/* comment */`: until the end of the line, on more lines.

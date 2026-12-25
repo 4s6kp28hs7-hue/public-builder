@@ -27,6 +27,7 @@ struct MyApp: App {
         RenderWatch.watch("extensions", ExtensionHost.shared)
         RenderWatch.watch("Python versions", PythonStore.shared)
         RenderWatch.watch("About", AboutPresenter.shared)
+        RenderWatch.watch("How to Use", HowToPresenter.shared)
         RenderWatch.watch("Aula live", LiveShare.shared)
         RenderWatch.watch("remote", RemoteSession.shared)
         RenderWatch.watch("sparks", SparkCenter.shared)

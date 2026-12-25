@@ -1,4 +1,4 @@
-= CSS | runs in the app with HTML
+= CSS | · runs in the app with HTML
 @ How it is written
 |/* comment */
 |p {

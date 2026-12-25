@@ -592,7 +592,7 @@ A file can start directly with the code. In bigger programs it goes in `static v
 """##
 
     static let css = ##"""
-= CSS | runs in the app with HTML
+= CSS | · runs in the app with HTML
 @ How it is written
 |/* comment */
 |p {
@@ -1019,7 +1019,7 @@ Only the fields with a capital letter go in the JSON.
 """##
 
     static let html = ##"""
-= HTML | Living Standard · runs in the app
+= HTML | · Living Standard · runs in the app
 @ The page
 |<!DOCTYPE html>
 |<html lang="en">
@@ -1416,7 +1416,7 @@ With `import java.nio.file.*;`. `Files.exists(p)`, `Files.delete(p)`, `Files.cre
 """##
 
     static let javascript = ##"""
-= JavaScript | ES2025 · runs in the app
+= JavaScript | · ES2025 · runs in the app
 @ Basics
 `let x = 5`: a variable. `const x = 5`: can't be assigned again (what it contains can still change). `var`: old, avoid it.
 `// comment`, `/* comment */`: until the end of the line, on more lines.
@@ -3284,7 +3284,7 @@ Brackets of a call can be left out. A name with `?` answers true or false, one w
 """##
 
     static let rust = ##"""
-= Rust | 2024 · runs over SSH
+= Rust | · 2024 edition · runs over SSH
 @ Basics
 |fn main() {
 |    let name = "Ada";
@@ -3535,7 +3535,7 @@ Every value has one owner. When the owner ends, the value is freed. Giving it aw
 """##
 
     static let sql = ##"""
-= SQL | SQLite 3 · runs in the app
+= SQL | · SQLite 3 · runs in the app
 @ Basics
 Every command ends with `;`. Uppercase and lowercase are the same in the commands; it is usual to write them uppercase.
 `-- comment`, `/* comment */`: until the end of the line, on more lines.
