@@ -1,0 +1,34 @@
+name: Prova icona
+on:
+  push:
+    branches: [icona-prova]
+    paths-ignore: ["risultati/**"]
+permissions:
+  contents: write
+jobs:
+  icona:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Immagini con il vetro
+        run: |
+          ls -d /Applications/Xcode*.app; xcodebuild -version
+          APP=$(ls -d "$(xcode-select -p)/../Applications/Icon Composer.app" /Applications/Xcode*.app/Contents/Applications/"Icon Composer.app" 2>/dev/null | head -1)
+          TOOL=$(find "$APP" -name ictool | head -1); echo "$TOOL"
+          "$TOOL" --help || true
+          rm -rf risultati; mkdir -p risultati
+          for V in A B C; do for R in Default Dark TintedLight TintedDark ClearLight ClearDark; do
+            "$TOOL" $V/AppIcon.icon --export-image --output-file risultati/$V-$R.png --platform iOS --rendition $R --width 512 --height 512 --scale 1 || echo "ERRORE $V $R"
+          done; done
+          ls -l risultati
+      - name: Prova di compilazione
+        run: |
+          mkdir -p /tmp/out
+          xcrun actool A/AppIcon.icon --compile /tmp/out --app-icon AppIcon --platform iphoneos --minimum-deployment-target 17.0 --target-device ipad --target-device iphone --output-partial-info-plist /tmp/out/p.plist --errors --warnings | tee risultati/actool.txt
+          ls -l /tmp/out | tee -a risultati/actool.txt
+      - name: Salva i risultati
+        if: always()
+        run: |
+          git config user.name "icona-prova"; git config user.email "actions@users.noreply.github.com"
+          git add risultati && git commit -m "Risultati della prova" && git push || true
