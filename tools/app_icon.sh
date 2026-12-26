@@ -5,11 +5,17 @@
 set -euo pipefail
 APP="$1"; CAT="$2"; ICON="$(cd "$(dirname "$0")/.." && pwd)/icon/AppIcon.icon"
 T=$(mktemp -d); mkdir "$T/out"
-names() { xcrun assetutil --info "$1" | python3 -c 'import json,sys; print("\n".join(sorted({x["Name"] for x in json.load(sys.stdin) if x.get("Name")})))'; }
+names() { xcrun assetutil --info "$1" 2>/dev/null | python3 -c 'import json,sys; print("\n".join(sorted({x["Name"] for x in json.load(sys.stdin) if x.get("Name")})))'; }
 
 CAR=$(find "$APP" -maxdepth 2 -name Assets.car | head -1)
 [ -n "$CAR" ] || { echo "error: Assets.car non trovato"; exit 1; }
 cp -R "$CAT" "$T/Assets.xcassets"; rm -rf "$T/Assets.xcassets/AppIcon.appiconset"
+# il colore d'accento di Package.swift (.presetColor(.red)): lo aggiunge Playgrounds mentre compila, qui va rimesso
+mkdir "$T/Assets.xcassets/__PresetAccentColor.colorset"
+cat > "$T/Assets.xcassets/__PresetAccentColor.colorset/Contents.json" <<'J'
+{ "colors" : [ { "color" : { "platform" : "ios", "reference" : "systemRedColor" }, "idiom" : "universal" } ],
+  "info" : { "author" : "xcode", "version" : 1 } }
+J
 xcrun actool "$T/Assets.xcassets" "$ICON" --compile "$T/out" --app-icon AppIcon --platform iphoneos \
   --minimum-deployment-target 26.0 --target-device ipad --target-device iphone \
   --output-partial-info-plist "$T/icon.plist" --errors --warnings --output-format human-readable-text
