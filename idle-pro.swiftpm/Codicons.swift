@@ -134,7 +134,6 @@ enum CI: UInt32 {
     case layoutPanelJustify = 0xEBF0
     case layoutPanelRight = 0xEBF1
     case layoutCentered = 0xEBF7
-    case circleOutline = 0xEABC
     case robot = 0xEC20
     case eyeClosed = 0xEAE7
     case eye = 0xEA70

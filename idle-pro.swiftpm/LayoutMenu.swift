@@ -92,7 +92,7 @@ extension ContentView {
     @ViewBuilder private var layoutQuickRows: some View {
         let center = settings.quickInputCenter
         layoutChoice("quickInput:top", .arrowUp, "Top", !center, section: "Quick Input Position") { settings.quickInputCenter = false }
-        layoutChoice("quickInput:center", .circleOutline, "Center", center) { settings.quickInputCenter = true }
+        layoutChoice("quickInput:center", .debugBreakpointUnverified, "Center", center) { settings.quickInputCenter = true }
     }
 
     @ViewBuilder private var layoutDensityRows: some View {
