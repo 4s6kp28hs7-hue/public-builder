@@ -1,0 +1,32 @@
+name: Prova icone colorate
+on:
+  push:
+    branches: [icona-colori]
+    paths-ignore: ["risultati/**"]
+permissions:
+  contents: write
+jobs:
+  icona:
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prova
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -o pipefail
+          X=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1); sudo xcode-select -s "$X"
+          mkdir -p risultati
+          gh release download build-157 -R ${{ github.repository }} -p '*.ipa' -O /tmp/a.ipa
+          mkdir /tmp/a && cd /tmp/a && unzip -q ../a.ipa && cd - >/dev/null
+          APP=$(ls -d /tmp/a/Payload/*.app)
+          { ls -l "$APP/Assets.car"; tools/app_icon.sh "$APP" idle-pro.swiftpm/Assets.xcassets; plutil -lint "$APP/Info.plist"; ls -l "$APP" | grep -iE "car|icon"; } 2>&1 | tee risultati/prova.txt
+      - name: Immagini
+        if: always()
+        run: |
+          X=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          for i in icon/*.icon; do for R in Default Dark; do
+            "$X/Contents/Applications/Icon Composer.app/Contents/Executables/ictool" "$i" --export-image --output-file "risultati/$(basename "$i" .icon)-$R.png" --platform iOS --rendition $R --width 256 --height 256 --scale 1 >/dev/null || true
+          done; done
+          git config user.name "icona"; git config user.email "actions@users.noreply.github.com"
+          git add risultati && git commit -qm "Risultati" && git push
