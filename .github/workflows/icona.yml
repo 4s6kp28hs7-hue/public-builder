@@ -7,41 +7,36 @@ permissions:
   contents: write
 jobs:
   icona:
-    strategy:
-      fail-fast: false
-      matrix:
-        mac: [macos-26, macos-15-intel]
-    runs-on: ${{ matrix.mac }}
-    timeout-minutes: 20
+    runs-on: macos-15-intel
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - name: Immagini con il vetro
+      - uses: actions/checkout@v4
+        with: { ref: computer-use, path: app }
+      - name: Immagini grandi
         run: |
-          D=risultati/${{ matrix.mac }}; rm -rf $D; mkdir -p $D
-          sw_vers
-          ls -d /Applications/Xcode*.app/Contents/Applications/"Icon Composer.app" | sort -Vr > /tmp/apps
-          while read -r APP; do
-            TOOL="$APP/Contents/Executables/ictool"; echo "== $TOOL"
-            if "$TOOL" A/AppIcon.icon --export-image --output-file $D/A-Default.png --platform iOS --rendition Default --width 512 --height 512 --scale 1; then MODE=new; break; fi
-            if "$TOOL" A/AppIcon.icon --export-preview iOS Light 512 512 1 $D/A-Default.png; then MODE=old; break; fi
-          done < /tmp/apps
-          echo "$TOOL $MODE" | tee $D/strumento.txt
-          for V in A B C; do for X in Default Dark TintedLight TintedDark ClearLight ClearDark; do
-            if [ "$MODE" = new ]; then
-              "$TOOL" $V/AppIcon.icon --export-image --output-file $D/$V-$X.png --platform iOS --rendition $X --width 512 --height 512 --scale 1 || echo "ERRORE $V $X"
-            else
-              O=$X; [ $X = Default ] && O=Light
-              "$TOOL" $V/AppIcon.icon --export-preview iOS $O 512 512 1 $D/$V-$X.png || echo "ERRORE $V $X"
-            fi
-          done; done
-          ls -l $D
-      - name: Prova di compilazione
+          X=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1); sudo xcode-select -s "$X"; xcodebuild -version
+          D=risultati/finale; mkdir -p $D
+          for R in Default Dark TintedLight TintedDark ClearLight ClearDark; do
+            "$X/Contents/Applications/Icon Composer.app/Contents/Executables/ictool" icon/AppIcon.icon --export-image --output-file $D/$R.png --platform iOS --rendition $R --width 1024 --height 1024 --scale 1
+          done
+      - name: Dentro l'ultima build
+        env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          mkdir -p /tmp/out
-          xcrun actool A/AppIcon.icon --compile /tmp/out --app-icon AppIcon --platform iphoneos --minimum-deployment-target 17.0 --target-device ipad --target-device iphone --output-partial-info-plist /tmp/out/p.plist --errors --warnings | tee risultati/${{ matrix.mac }}/actool.txt
-          ls -l /tmp/out | tee -a risultati/${{ matrix.mac }}/actool.txt
+          set -o pipefail
+          TAG=$(gh api "repos/${{ github.repository }}/releases?per_page=1" --jq '.[0].tag_name')
+          gh release download "$TAG" -R ${{ github.repository }} -p '*.ipa' -O /tmp/a.ipa
+          mkdir /tmp/a && cd /tmp/a && unzip -q ../a.ipa && cd - >/dev/null
+          APP=$(ls -d /tmp/a/Payload/*.app)
+          { echo "$TAG"; /usr/libexec/PlistBuddy -c "Print :CFBundleIcons" "$APP/Info.plist"; ls "$APP" | grep -iE "car|icon"; 
+            tools/app_icon.sh "$APP" app/idle-pro.swiftpm/Assets.xcassets
+            plutil -lint "$APP/Info.plist"; ls -l "$APP" | grep -iE "car|icon"
+            xcrun assetutil --info "$APP/Assets.car" | python3 -c 'import json,sys
+          for x in json.load(sys.stdin):
+              if "AppIcon" in str(x.get("Name")): print(x.get("AssetType"),x.get("Name"),x.get("Appearance"),x.get("RenditionName"))' | sort | uniq -c
+          } 2>&1 | tee risultati/finale/prova.txt
       - name: Salva i risultati
         if: always()
         run: |
           git config user.name "icona-prova"; git config user.email "actions@users.noreply.github.com"
-          git add risultati && git commit -m "Risultati della prova" && for i in 1 2 3; do git pull --rebase origin icona-prova && git push && break; sleep 3; done
+          git add risultati && git commit -m "Risultati della prova" && git push
