@@ -1,0 +1,1 @@
+/Applications/Xcode_26.3.app/Contents/Applications/Icon Composer.app/Contents/Executables/ictool new
