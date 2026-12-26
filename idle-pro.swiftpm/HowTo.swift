@@ -258,7 +258,7 @@ enum Guide {
         intro: "Settings (`⌘,`) has a search box: write what you want to change.",
         steps: [
             GuideStep(title: "Colors, icons and text",
-                      text: "Appearance has the themes, the accent color and the colors of the code, and you can make your own. Icons changes the ones of the files, Editor the size of the text.",
+                      text: "Appearance has the themes, the accent color and the colors of the code, and you can make your own. The icon on the Home Screen takes the accent color too. Icons changes the ones of the files, Editor the size of the text.",
                       scene: GuideScene(back: [.code], target: .gear, after: [.window])),
             GuideStep(title: "Focus",
                       text: "The moon at the top starts a Focus: it can silence the notifications and change theme, text size and extensions. When it ends everything goes back as it was.",

@@ -5,7 +5,7 @@ enum AppInfo {
     static let version = "2.0.0 Pro"
     // The version of GitHub: the IPA gets it from the build workflow (Info.plist "IdleBuild"); a Swift
     // Playgrounds zip shows the build it will become and the commit it starts from
-    static let playgroundsBuild = "build-158 · 66596bf (non-store)"
+    static let playgroundsBuild = "build-159 · 99e53dd (non-store)"
     static var build: String { (Bundle.main.object(forInfoDictionaryKey: "IdleBuild") as? String) ?? playgroundsBuild }
     // what the connected AI reads (get_state, the instructions of the connector and of the chats)
     static var forAI: String { "Idle Pro \(version), \(build)" }
@@ -395,7 +395,8 @@ struct SettingsOverlay: View {
         [SettingGroup(title: "Accent color", items: [
             SettingItem(id: "accent", title: "Accent color",
                         detail: "Buttons, selections and highlights. In your own themes any part can follow it.",
-                        keywords: "colour wheel hex", wide: true) { AnyView(accentRow) }]),
+                        keywords: "colour wheel hex", wide: true) { AnyView(accentRow) },
+            toggle("homeIconFollows", "Color the icon on the Home Screen", "The icon of Idle Pro takes the accent color; with a color of yours, the nearest one. iPadOS shows a message every time it changes. When it's off the icon is the classic one.", $settings.homeIconFollows, keywords: "app icon home screen accent")]),
          SettingGroup(title: "Color theme", items: [
             SettingItem(id: "theme", title: "Color theme",
                         detail: "The colors of the whole window. Press and hold one of your themes to edit or delete it.",
@@ -1230,54 +1231,6 @@ struct ChatKeyRow: View {
         guard !keyField.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         library.setKey(keyField, for: agent)
         keyField = ""
-    }
-}
-
-// MARK: - About (from Settings and from Help › About Idle)
-
-final class AboutPresenter: ObservableObject {
-    static let shared = AboutPresenter()
-    @Published var shown = false
-}
-
-// The card of the About window (the dimmed background and the animation are in ContentView.aboutOverlay)
-struct AboutOverlay: View {
-    let onClose: () -> Void
-
-    var body: some View {
-        VStack(spacing: 14) {
-                Image("AboutIcon")
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: 168, height: 168)
-                    .clipShape(RoundedRectangle(cornerRadius: 168 * 0.2237, style: .continuous))
-                    .shadow(color: Color.black.opacity(0.45), radius: 18, y: 8)
-                    .padding(.top, 8)
-                Text("Idle Pro").font(.system(size: 26, weight: .semibold)).foregroundStyle(Color.white)
-                VStack(spacing: 4) {
-                    Text("Version \(AppInfo.version)").font(.callout).foregroundStyle(.secondary)
-                    Text(AppInfo.build).font(.callout.monospaced()).foregroundStyle(.secondary)
-                        .copyMenu { AppInfo.build }
-                    Text("Developed by \(AppInfo.author)").font(.callout.weight(.semibold)).foregroundStyle(Color.white)
-                    Text(AppInfo.year).font(.callout).foregroundStyle(.secondary)
-                    Text("Icons: Codicons © Microsoft, CC BY 4.0 · Files: Material Icon Theme © Material Extensions and Devicon © konpa (MIT)")
-                        .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                        .padding(.top, 6)
-                    Text("DevTools: chii and chobitsu © liriliri (MIT), Chrome DevTools frontend © The Chromium Authors (BSD) · Markdown: marked © Christopher Jeffrey (MIT) · Local models: llama.cpp © The ggml authors (MIT) · MarkItDown © Microsoft (MIT), with pdfminer.six and pdfplumber (MIT), mammoth (BSD 2-Clause), python-pptx, openpyxl, markdownify and Beautiful Soup (MIT), xlrd and olefile (BSD)")
-                        .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    Text("C/C++: clang and lld (LLVM, Apache 2.0 with LLVM exceptions) via YoWASP, wasi-libc and libc++ of wasi-sdk · TypeScript \(TSHost.version) © Microsoft (Apache 2.0) · Lua © Lua.org, PUC-Rio (MIT) · Ruby © Yukihiro Matsumoto and others (BSD 2-Clause), ruby.wasm (MIT) · Java: javac of OpenJDK (GPL 2 with the Classpath Exception) and TeaVM © Alexey Andreev (Apache 2.0), as packaged by LiveCodes · Go © The Go Authors (BSD 3-Clause), as packaged by WASM-OJ · C#: .NET and Roslyn © .NET Foundation and contributors (MIT), as packaged by LiveCodes · PHP: this product includes PHP software, freely available from http://www.php.net/software/ (PHP License 3.01), with SQLite (public domain), PCRE2 (BSD), timelib (MIT), Lexbor (Apache 2.0) and uriparser (BSD) · Perl © Larry Wall and others (Artistic License), built with parts of zeroperl © United States Writing Corporation (MIT) · R © The R Foundation and others (GPL 2 and 3), as packaged by webR © George Stagg and Posit (GPL 3; source at github.com/r-wasm/webr), with Noto fonts © Google (SIL OFL) · Zig © Zig contributors (MIT) with LLVM (Apache 2.0 with LLVM exceptions), as packaged by Homescoop")
-                        .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                }
-            }
-            .padding(.horizontal, 40).padding(.top, 28).padding(.bottom, 32)
-            .frame(width: 380)
-            .background(VS.widget, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(VS.widgetBorder, lineWidth: 1))
-            .shadow(color: Color.black.opacity(0.5), radius: 24, y: 8)
-            // Esc closes it (a tap outside too)
-            .background {
-                Button("", action: onClose).keyboardShortcut(.cancelAction).opacity(0).allowsHitTesting(false)
-            }
     }
 }
 

@@ -44,15 +44,15 @@ struct AccentPreset: Identifiable {
     var id: String { name }
     
     static let all: [AccentPreset] = [
-        AccentPreset(name: "VS Code Blue", hex: 0x0078D4),
-        AccentPreset(name: "Indigo", hex: 0x5B6CFF),
+        AccentPreset(name: "Indigo", hex: 0x5B6CFF),          // the default one is the first; then around the color wheel
         AccentPreset(name: "Purple", hex: 0x9B5DE5),
         AccentPreset(name: "Pink", hex: 0xE5489B),
         AccentPreset(name: "Red", hex: 0xE5484D),
         AccentPreset(name: "Orange", hex: 0xF08A24),
         AccentPreset(name: "Yellow", hex: 0xD9A800),
         AccentPreset(name: "Green", hex: 0x2EA043),
-        AccentPreset(name: "Teal", hex: 0x12A89D)
+        AccentPreset(name: "Teal", hex: 0x12A89D),
+        AccentPreset(name: "VS Code Blue", hex: 0x0078D4)
     ]
 }
 
@@ -299,6 +299,7 @@ final class SettingsStore: ObservableObject {
     @Published var accentHex: UInt32 {
         didSet {
             UserDefaults.standard.set(Int(accentHex), forKey: "set.accent")
+            if accentHex != oldValue { HomeIcon.follow() }
             if background.linked?.isEmpty == false { reloadTheme() }       // some parts of the theme follow the accent
         }
     }
@@ -344,6 +345,13 @@ final class SettingsStore: ObservableObject {
     @Published var inlineSuggest: Bool { didSet { UserDefaults.standard.set(inlineSuggest, forKey: "set.inlineSuggest") } }
     @Published var inlineModel: String { didSet { UserDefaults.standard.set(inlineModel, forKey: "set.inlineModel") } }
     // the notification with Undo after deleting a file or a folder, and how many seconds it stays (0: until it is closed)
+    // the icon on the Home Screen takes the accent color (HomeIcon.swift)
+    @Published var homeIconFollows: Bool {
+        didSet {
+            UserDefaults.standard.set(homeIconFollows, forKey: "set.homeIcon")
+            if homeIconFollows != oldValue { HomeIcon.follow() }
+        }
+    }
     @Published var undoDelete: Bool { didSet { UserDefaults.standard.set(undoDelete, forKey: "set.undoDelete") } }
     // the history of what is copied (Clipboard.swift), and how many texts it keeps
     @Published var clipboardHistory: Bool { didSet { UserDefaults.standard.set(clipboardHistory, forKey: "set.clipboardHistory") } }
@@ -397,6 +405,7 @@ final class SettingsStore: ObservableObject {
         inlineSuggest = d.object(forKey: "set.inlineSuggest") as? Bool ?? true
         inlineModel = d.string(forKey: "set.inlineModel") ?? ""
         explorerSort = ExplorerSort(rawValue: d.string(forKey: "set.explorerSort") ?? "") ?? .name
+        homeIconFollows = d.object(forKey: "set.homeIcon") as? Bool ?? true
         undoDelete = d.object(forKey: "set.undoDelete") as? Bool ?? true
         clipboardHistory = d.object(forKey: "set.clipboardHistory") as? Bool ?? true
         clipboardItems = d.object(forKey: "set.clipboardItems") as? Int ?? 50

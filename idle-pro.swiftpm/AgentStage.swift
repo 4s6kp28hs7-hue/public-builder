@@ -140,6 +140,7 @@ enum AgentStage {
         case "workbench.colorTheme": return (.appearance, "settings.theme:" + v)
         case "workbench.syntaxColors": return (.appearance, "settings.syntax:" + v)
         case "workbench.accentColor": return (.appearance, "settings.accentHex")
+        case "idle.homeIcon.followsAccent": return (.appearance, "settings.homeIconFollows")
         case "workbench.layout.modern": return (.layout, "settings.modernLayout")
         case "terminal.hideWhileTyping": return (.layout, "settings.hideTerminalWhileTyping")
         case "editor.fontSize": return (.editor, "settings.fontSize.increase")

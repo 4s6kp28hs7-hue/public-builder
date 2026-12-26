@@ -1,0 +1,38 @@
+import Foundation
+
+// MARK: - What's New (About › What's New, Help › What's New)
+// The newest first, in short sentences for who uses the app. A build that brings something the user can see adds a
+// block at the top; the oldest ones go away (about 8 stay).
+
+struct WhatsNew: Identifiable {
+    let build: Int
+    let title: String
+    let lines: [String]
+    var id: Int { build }
+
+    static let all: [WhatsNew] = [
+        WhatsNew(build: 158, title: "Your color, also outside", lines: [
+            "The icon on the Home Screen takes the accent color. You can turn it off in Settings › Appearance.",
+            "A new About, with What's New and all the credits in their own page.",
+            "Sticky Scroll no longer covers the start of the next function."]),
+        WhatsNew(build: 157, title: "A new icon", lines: [
+            "A new icon made of glass, and the new logo in the title bar and on the start page."]),
+        WhatsNew(build: 156, title: "Faster in long files", lines: [
+            "Typing in long files with docstrings is lighter.",
+            "The number of errors counts only the open folder.",
+            "The local AI leaves the memory sooner on iPads with little of it."]),
+        WhatsNew(build: 155, title: "Safer notebooks", lines: [
+            "A notebook that can't be read is never changed: you can open it as text and fix it.",
+            "Tags, attachments and the outputs that aren't shown stay in the file.",
+            "Only the tabs of the panel that don't fit go in the … menu."]),
+        WhatsNew(build: 152, title: "Git", lines: [
+            "Switching branch never writes over a file that was just changed.",
+            "A stash keeps the name you give it, and never writes over your changes."]),
+        WhatsNew(build: 149, title: "Your layout", lines: [
+            "The side bar on the left or on the right, the panel on any side, compact lists and tabs, a centered editor: all in Customize Layout."]),
+        WhatsNew(build: 142, title: "Explorer in your order", lines: [
+            "Sort the files by name, by date, or move them where you want."]),
+        WhatsNew(build: 141, title: "Shortcuts and Siri", lines: [
+            "29 actions for the Shortcuts app: run a file, ask the local AI, commit and more."])
+    ]
+}

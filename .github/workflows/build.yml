@@ -98,6 +98,7 @@ jobs:
         continue-on-error: true
         run: |
           APP=$(find "$PROJ_DIR/build/Build/Products" -name "*.app" -maxdepth 3 | head -1)
+          python3 tools/app_icons.py --check
           tools/app_icon.sh "$APP" "$PROJ_DIR/Assets.xcassets"
 
       # il framework di llama.cpp dev'essere dentro l'app, altrimenti non si apre

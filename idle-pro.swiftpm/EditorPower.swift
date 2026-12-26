@@ -543,7 +543,7 @@ extension CodeTextView {
         guard topY > 1 else { return [] }
         let g = layoutManager.glyphIndex(for: CGPoint(x: 0, y: topY + 1), in: textContainer)
         let firstChar = min(layoutManager.characterIndexForGlyph(at: g), ns.length - 1)
-        var line = self.line(forChar: firstChar)
+        let line = self.line(forChar: firstChar)
 
         // comments: skipped when looking for the headers, but a comment indented inside a block
         // still belongs to it (scrolling through the comments of a method shows its "def")
@@ -558,28 +558,30 @@ extension CodeTextView {
             return (cols, trimmed)
         }
 
-        // the header lines take room: the first line "under" them is the one that matters
-        var result: [Int] = []
-        for _ in 0..<3 {
+        // the blocks (at most 5, the inner ones) that contain a line, from the outer one
+        func headers(_ line: Int) -> [Int] {
             var probe = line
             while probe <= starts.count, info(probe, comments: true) == nil, probe - line < 200 { probe += 1 }
-            guard probe <= starts.count, var level = info(probe, comments: true)?.indent else { return result }
-            var headers: [Int] = []
+            guard probe <= starts.count, var level = info(probe, comments: true)?.indent else { return [] }
+            var out: [Int] = []
             var k = probe - 1
             while k >= 1 && level > 0 && probe - k < 3000 {
                 if let i = info(k), i.indent < level {
-                    if i.text.hasSuffix(":") { headers.append(k) }
+                    if i.text.hasSuffix(":") { out.append(k) }
                     level = i.indent
                 }
                 k -= 1
             }
-            let found = Array(headers.reversed().suffix(5))
-            if found == result { break }
-            result = found
-            line = self.line(forChar: firstChar) + found.count
-            if line > starts.count { break }
+            return Array(out.reversed().suffix(5))
         }
-        return result
+
+        // the header lines take room: with n of them, the first line that is seen is the one n below. As many as the
+        // blocks around that line: near the end of a block they go away one by one, and don't cover the next one
+        for n in stride(from: 5, to: 0, by: -1) where line + n <= starts.count {
+            let h = headers(line + n)
+            if h.count >= n { return Array(h.prefix(n)) }
+        }
+        return []
     }
 
     // Scrolls so that a line is the first one on screen and puts the cursor there

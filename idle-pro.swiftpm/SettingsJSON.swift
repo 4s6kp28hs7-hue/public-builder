@@ -22,6 +22,7 @@ enum SettingsJSON {
             ("workbench.colorTheme", q(themeName(s.backgroundID))),
             ("workbench.syntaxColors", q(syntaxName(s.syntaxThemeID))),
             ("workbench.accentColor", q(Hex.string(s.accentHex))),
+            ("idle.homeIcon.followsAccent", b(s.homeIconFollows)),
             ("workbench.layout.modern", b(s.modernLayout)),
             ("editor.fontSize", String(Int(s.editorFontSize))),
             ("editor.minimap.enabled", b(s.minimap)),
@@ -131,6 +132,7 @@ enum SettingsJSON {
             if let o = (v as? String).flatMap({ ExplorerSort(rawValue: $0) }) { s.explorerSort = o }
             else { problems.append("idle.explorer.sortOrder must be " + ExplorerSort.allCases.map(\.rawValue).joined(separator: ", ")) }
         }
+        bool("idle.homeIcon.followsAccent") { s.homeIconFollows = $0 }
         bool("idle.undoDelete.enabled") { s.undoDelete = $0 }
         if let v = obj["idle.undoDelete.seconds"] {
             if let n = v as? Int, (0...600).contains(n) { s.undoSeconds = n }
@@ -178,7 +180,7 @@ enum SettingsJSON {
                                   "workbench.layout.modern", "editor.fontSize", "editor.minimap.enabled",
                                   "editor.stickyScroll.enabled", "editor.bracketPairColorization.enabled",
                                   "editor.inlineSuggest.enabled", "idle.inlineSuggest.model", "idle.inlineSuggest.style", "idle.localModels.pictureDetail",
-                                  "idle.inlineProblems.enabled", "window.menuBarVisibility", "idle.explorer.sortOrder", "idle.undoDelete.enabled", "idle.undoDelete.seconds", "idle.clipboard.enabled", "idle.clipboard.items",
+                                  "idle.inlineProblems.enabled", "window.menuBarVisibility", "idle.explorer.sortOrder", "idle.homeIcon.followsAccent", "idle.undoDelete.enabled", "idle.undoDelete.seconds", "idle.clipboard.enabled", "idle.clipboard.items",
                                   "workbench.activityBar.visible", "workbench.statusBar.visible", "workbench.sideBar.location", "workbench.panel.defaultLocation",
                                   "idle.panel.alignment", "idle.centeredLayout.enabled", "window.density.editorTabHeight", "idle.density.listsAndBars", "idle.quickInput.position",
                                   "editor.guides.indentation", "editor.quickSuggestions", "terminal.hideWhileTyping",

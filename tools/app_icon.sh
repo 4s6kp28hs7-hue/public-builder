@@ -16,14 +16,20 @@ cat > "$T/Assets.xcassets/__PresetAccentColor.colorset/Contents.json" <<'J'
 { "colors" : [ { "color" : { "platform" : "ios", "reference" : "systemRedColor" }, "idiom" : "universal" } ],
   "info" : { "author" : "xcode", "version" : 1 } }
 J
-xcrun actool "$T/Assets.xcassets" "$ICON" --compile "$T/out" --app-icon AppIcon --platform iphoneos \
+# le icone negli altri colori d'accento (tools/app_icons.py): l'app le mette con setAlternateIconName (HomeIcon.swift)
+OTHERS=(); ALT=()
+for i in "$(dirname "$ICON")"/AppIcon?*.icon; do
+  OTHERS+=("$i"); ALT+=(--alternate-app-icon "$(basename "$i" .icon)")
+done
+xcrun actool "$T/Assets.xcassets" "$ICON" "${OTHERS[@]}" --compile "$T/out" --app-icon AppIcon "${ALT[@]}" --platform iphoneos \
   --minimum-deployment-target 26.0 --target-device ipad --target-device iphone \
   --output-partial-info-plist "$T/icon.plist" --errors --warnings --output-format human-readable-text
 
 # nessuna immagine dell'app deve mancare nel catalogo nuovo
 names "$CAR" > "$T/prima"; names "$T/out/Assets.car" > "$T/dopo"
 echo "Immagini prima: $(wc -l < "$T/prima"), dopo: $(wc -l < "$T/dopo")"
-MISSING=$(comm -23 "$T/prima" "$T/dopo" || true)
+# (i pezzi delle icone, AppIcon…/Color-1, cambiano nome da soli)
+MISSING=$(comm -23 "$T/prima" "$T/dopo" | grep -v "^AppIcon.*/" || true)
 if [ -n "$MISSING" ]; then echo "error: mancano nel catalogo nuovo:"; echo "$MISSING"; exit 1; fi
 
 cp "$T/out/Assets.car" "$CAR"
@@ -33,4 +39,9 @@ $PB -c "Delete :CFBundleIcons" "$APP/Info.plist" 2>/dev/null || true
 $PB -c "Delete :CFBundleIcons~ipad" "$APP/Info.plist" 2>/dev/null || true
 $PB -c "Merge $T/icon.plist" "$APP/Info.plist"
 $PB -c "Print :CFBundleIcons" "$APP/Info.plist"
+for i in "${OTHERS[@]}"; do
+  N=$(basename "$i" .icon)
+  $PB -c "Print :CFBundleIcons~ipad:CFBundleAlternateIcons:$N" "$APP/Info.plist" >/dev/null || { echo "error: manca l'icona $N"; exit 1; }
+done
+echo "Icone colorate: ${#OTHERS[@]}"
 echo "Icona di Icon Composer nell'app: ok"

@@ -57,8 +57,11 @@ extension ContentView {
     // the logo of the app before the menus, in the color of the theme (asked by Tommaso, not the whole icon): About
     private var appIconButton: some View {
         Button { about.shown = true } label: {
+            // the same empty space on its left (the edge of the window) and on its right (the word File, which has 8 of
+            // its own): the logo is in the middle of a square of 38
             AppLogo(size: 16, color: VS.accent)
-                .frame(width: 26, height: 26)
+                .padding(.leading, 8)
+                .frame(width: 30, height: 26)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -75,7 +78,6 @@ extension ContentView {
                 }
             }
         }
-        .padding(.leading, 4)
         .fixedSize()
         .onGeometryChange(for: CGFloat.self, of: { proxy in proxy.size.width },
                           action: { newValue in menuBarWidth = newValue })
@@ -453,7 +455,8 @@ extension ContentView {
         m.append(VSMenuItem.item("Documentation") { openDocs() })
         m.append(VSMenuItem.separator)
         m.append(VSMenuItem.item("Accounts…") { openAccount() })
-        m.append(VSMenuItem.item("About Idle") { AboutPresenter.shared.shown = true })
+        m.append(VSMenuItem.item("What's New") { AboutPresenter.shared.open(.news) })
+        m.append(VSMenuItem.item("About Idle Pro") { AboutPresenter.shared.open(.main) })
         return m
     }
     
