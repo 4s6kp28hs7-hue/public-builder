@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>com.apple.actool.compilation-results</key>
+	<dict>
+		<key>output-files</key>
+		<array>
+			<string>/tmp/out/AppIcon60x60@2x.png</string>
+			<string>/tmp/out/AppIcon76x76@2x~ipad.png</string>
+			<string>/tmp/out/Assets.car</string>
+			<string>/tmp/out/p.plist</string>
+		</array>
+	</dict>
+</dict>
+</plist>
+total 4200
+-rw-r--r--  1 runner  wheel     8987 Dec 26 17:47 AppIcon60x60@2x.png
+-rw-r--r--  1 runner  wheel    12488 Dec 26 17:47 AppIcon76x76@2x~ipad.png
+-rw-r--r--  1 runner  wheel  2117512 Dec 26 17:47 Assets.car
+-rw-r--r--  1 runner  wheel      713 Dec 26 17:47 p.plist
