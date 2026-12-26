@@ -10,13 +10,27 @@ Dict {
 AppIcon60x60@2x.png
 AppIcon76x76@2x~ipad.png
 Assets.car
-2026-12-26 18:20:20.355 AssetCatalogSimulatorAgent[1910:10428] The filter 'CIPortraitEffectSpillCorrection' is not implemented in the bundle at /Library/Developer/CoreSimulator/Volumes/iOS_23C54/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS 26.2.simruntime/Contents/Resources/RuntimeRoot/System/Library/CoreImage/PortraitFilters.cifilter.
+2026-12-26 18:22:31.059 AssetCatalogSimulatorAgent[1648:8832] The filter 'CIPortraitEffectSpillCorrection' is not implemented in the bundle at /Library/Developer/CoreSimulator/Volumes/iOS_23C54/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS 26.2.simruntime/Contents/Resources/RuntimeRoot/System/Library/CoreImage/PortraitFilters.cifilter.
 /* com.apple.actool.compilation-results */
-/var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/T/tmp.VKUmdQY9jK/icon.plist
-/var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/T/tmp.VKUmdQY9jK/out/AppIcon60x60@2x.png
-/var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/T/tmp.VKUmdQY9jK/out/AppIcon76x76@2x~ipad.png
-/var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/T/tmp.VKUmdQY9jK/out/Assets.car
+/var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/T/tmp.mpBVq4Zz7y/icon.plist
+/var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/T/tmp.mpBVq4Zz7y/out/AppIcon60x60@2x.png
+/var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/T/tmp.mpBVq4Zz7y/out/AppIcon76x76@2x~ipad.png
+/var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/T/tmp.mpBVq4Zz7y/out/Assets.car
 
+Immagini prima:       29, dopo:       42
+Dict {
+    CFBundlePrimaryIcon = Dict {
+        CFBundleIconFiles = Array {
+            AppIcon60x60
+        }
+        CFBundleIconName = AppIcon
+    }
+}
+Icona di Icon Composer nell'app: ok
+/tmp/a/Payload/Idle.app/Info.plist: OK
+-rw-r--r--  1 runner  wheel     10170 Dec 26 18:22 AppIcon60x60@2x.png
+-rw-r--r--  1 runner  wheel     14508 Dec 26 18:22 AppIcon76x76@2x~ipad.png
+-rw-r--r--  1 runner  wheel  36206696 Dec 26 18:22 Assets.car
 CoreUI: Expecting a kCSIElementSignature but didn't find it: 'AppIcon_Assets/Gradient-2'
 carutil: couldn't materialize rendition 'AppIcon_Assets/Gradient-2' skipping
 CoreUI: Expecting a kCSIElementSignature but didn't find it: 'AppIcon_Assets/Gradient-1'
@@ -39,6 +53,27 @@ CoreUI: Expecting a kCSIElementSignature but didn't find it: 'IconGroup'
 carutil: couldn't materialize rendition 'AppIcon/Group 2' skipping
 CoreUI: Expecting a kCSIElementSignature but didn't find it: 'AppIcon.iconstack'
 carutil: couldn't materialize rendition 'AppIcon' skipping
-Immagini prima:       29, dopo:       41
-error: mancano nel catalogo nuovo:
-__PresetAccentColor
+   1 Color AppIcon_Assets/Color-1 None None
+   1 Color AppIcon_Assets/Color-2 None None
+   1 Color AppIcon_Assets/Color-3 None None
+   1 Color AppIcon_Assets/Color-4 None None
+   1 Color AppIcon_Assets/Color-5 None None
+   1 Color AppIcon_Assets/Color-6 None None
+   1 Color AppIcon_Assets/Color-7 None None
+   2 Icon Image AppIcon ISAppearanceTintable AppIcon1024x1024_ISAppearanceTintable_0375005D-8D50-495F-9DB4-C67297EF354D-1648-00000026D4ADC3C1.png
+   2 Icon Image AppIcon None AppIcon1024x1024_UIAppearanceAny_4BF9D18E-F94E-4836-B227-C76341AD0B5A-1648-00000025AC72BD51.png
+   2 Icon Image AppIcon UIAppearanceDark AppIcon1024x1024_UIAppearanceDark_5F1A7D31-0D4A-4EEF-964D-A2C522868EAE-1648-0000002661F48AEA.png
+   2 MultiSized Image AppIcon None None
+   1 Unknown AppIcon ISAppearanceTintable None
+   1 Unknown AppIcon UIAppearanceDark None
+   1 Unknown AppIcon UIAppearanceLight None
+   1 Unknown AppIcon_Assets/Gradient-1 None None
+   1 Unknown AppIcon_Assets/Gradient-2 None None
+   1 Unknown AppIcon/Group 2 ISAppearanceTintable None
+   1 Unknown AppIcon/Group 2 UIAppearanceDark None
+   1 Unknown AppIcon/Group 2 UIAppearanceLight None
+   1 Unknown AppIcon/Group ISAppearanceTintable None
+   1 Unknown AppIcon/Group UIAppearanceDark None
+   1 Unknown AppIcon/Group UIAppearanceLight None
+   1 Vector AppIcon_Assets/corto None image.svg
+   1 Vector AppIcon_Assets/lungo None image.svg
