@@ -378,6 +378,8 @@ final class GitStore: ObservableObject {
                     let changedHere = headLocal != l.base[p]?.local || working[p].map(GitHash.blob) != headLocal
                     if !changedHere {
                         if r == nil { deletes.append(p); l.base[p] = nil } else { download.append(p) }
+                    } else if let r = r, working[p].map(GitHash.blob) == r {
+                        download.append(p)          // the same text on both sides: no conflict, no copy
                     } else {
                         conflicts.append(p)
                         if r == nil { l.base[p] = nil } else { download.append(p); copies.append(p) }
