@@ -1209,8 +1209,8 @@ final class AgentUI {
                         items: list.filter { $0.info.role != "window" && !$0.info.isPressMenu }.map { (key: $0.key, frame: $0.frame) }, window: w)
         remember(list)
         // the picture is packed away from the interface, which otherwise stopped for a moment at every screenshot
-        let packed = await Task.detached(priority: .userInitiated) { img.jpegData(compressionQuality: 0.72)?.base64EncodedString() }.value
-        guard let packed else { return AgentResult(text: "The window can't be captured now.", isError: true) }
+        let jpeg = await Task.detached(priority: .userInitiated) { img.jpegData(compressionQuality: 0.72)?.base64EncodedString() }.value
+        guard let packed = jpeg else { return AgentResult(text: "The window can't be captured now.", isError: true) }
         let size = "\(Int(w.bounds.width * s))×\(Int(w.bounds.height * s))"
         var text = "Screenshot of the Idle Pro window (\(size) pixels: tap_point and scroll use these pixels)."
         if withMarks {
