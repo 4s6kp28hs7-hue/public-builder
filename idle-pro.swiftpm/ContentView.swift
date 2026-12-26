@@ -160,8 +160,11 @@ struct TerminalOutputView: View {
             }
             // the panel got shorter or taller (keyboard closed, sash dragged, panel opened low): keep the
             // prompt in view, like the VS Code terminal does
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
-                DispatchQueue.main.async { scrollToEnd(proxy, lines) }
+            // (narrower too: the terminal is split or the chat opens, and the lines wrap; again after the animation)
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
+                for wait in [0.0, 0.3] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + wait) { scrollToEnd(proxy, lines) }
+                }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { scrollToEnd(proxy, lines) }

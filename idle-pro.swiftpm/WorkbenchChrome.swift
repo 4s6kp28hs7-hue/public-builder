@@ -636,8 +636,10 @@ extension ContentView {
                         editor.columnMode = false
                     }
                 }
-                CursorStatusItem(fg: fg, cursor: editor.cursor)
-                if !narrow && level >= 2 {
+                // a notebook, a picture…: the line was the one of the file open before
+                let code = Workspace.isText(n) && Workspace.ext(n) != "ipynb"
+                if code { CursorStatusItem(fg: fg, cursor: editor.cursor) }
+                if code && !narrow && level >= 2 {
                     StatusItem(fg: fg, help: "Select Indentation", agentID: "status.indentation", agentText: "Spaces: 4", usable: false) { Text("Spaces: 4") } action: {}
                     StatusItem(fg: fg, help: "Select Encoding", agentID: "status.encoding", agentText: "UTF-8", usable: false) { Text("UTF-8") } action: {}
                     StatusItem(fg: fg, help: "Select End of Line Sequence", agentID: "status.eol", agentText: "LF", usable: false) { Text("LF") } action: {}

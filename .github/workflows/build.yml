@@ -192,6 +192,7 @@ jobs:
 
       # copia di riserva per 2 giorni: l'IPA "vera" è nella Release (lo spazio degli artifact è limitato)
       - uses: actions/upload-artifact@v4
+        continue-on-error: true      # una copia in più: se GitHub non risponde, la Release si fa lo stesso
         with:
           name: IdlePro-ipa
           path: ${{ env.PROJ_DIR }}/IdlePro.ipa

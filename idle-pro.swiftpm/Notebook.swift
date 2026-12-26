@@ -457,35 +457,46 @@ struct NotebookView: View {
 
     // MARK: Toolbar: + Code, + Markdown, Run All, Restart, Clear All Outputs… and the kernel
 
+    // when there is no room for the names: first the kernel and the actions are left with their icon, never cut names
     private var toolbar: some View {
+        ViewThatFits(in: .horizontal) {
+            toolbar(names: true, kernel: true)
+            toolbar(names: true, kernel: false)
+            toolbar(names: false, kernel: false)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func toolbar(names: Bool, kernel: Bool) -> some View {
         HStack(spacing: 2) {
             toolButton(.add, "Code") { model.insert(markdown: false, after: model.selected) }
             toolButton(.add, "Markdown") { model.insert(markdown: true, after: model.selected) }
             VS.border.frame(width: 1, height: 16).padding(.horizontal, 4)
             if model.running != nil {
-                toolButton(.debugStop, "Interrupt") { model.interrupt() }
+                toolButton(.debugStop, "Interrupt", named: names) { model.interrupt() }
             } else {
-                toolButton(.runAll, "Run All") { model.runAll() }
+                toolButton(.runAll, "Run All", named: names) { model.runAll() }
             }
-            toolButton(.debugRestart, "Restart") { model.restart() }
-            toolButton(.clearAll, "Clear All Outputs") { model.clearOutputs() }
+            toolButton(.debugRestart, "Restart", named: names) { model.restart() }
+            toolButton(.clearAll, "Clear All Outputs", named: names) { model.clearOutputs() }
             Spacer(minLength: 8)
-            kernelLabel
+            kernelLabel(named: kernel)
         }
         .padding(.horizontal, 8)
         .frame(height: 34)
     }
 
-    private func toolButton(_ icon: CI, _ title: String, _ action: @escaping () -> Void) -> some View {
+    private func toolButton(_ icon: CI, _ title: String, named: Bool = true, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 4) {
                 Codicon(icon, size: 14, color: VS.fg)
-                Text(title).font(.system(size: 12)).foregroundStyle(VS.fg).lineLimit(1)
+                if named { Text(title).font(.system(size: 12)).foregroundStyle(VS.fg).lineLimit(1).fixedSize() }
             }
             .padding(.horizontal, 6).frame(height: 24)
             .contentShape(Rectangle())
         }
         .buttonStyle(HoverButtonStyle())
+        .help(title)
         .agentControl("notebook." + title.lowercased().replacingOccurrences(of: " ", with: "-"), title + " (notebook)", action: action)
     }
 
@@ -494,13 +505,15 @@ struct NotebookView: View {
     // the number of the cell an insert bar comes after (0 = the bar at the top)
     private func afterNo(_ id: String?) -> Int { id.flatMap { i in model.cells.firstIndex { $0.id == i } }.map { $0 + 1 } ?? 0 }
 
-    private var kernelLabel: some View {
+    private func kernelLabel(named: Bool) -> some View {
         HStack(spacing: 6) {
             Circle()
                 .fill(kernelColor)
                 .frame(width: 7, height: 7)
-            Text("Python \(PythonStore.shared.active.python) (Pyodide)")
-                .font(.system(size: 12)).foregroundStyle(VS.descFg).lineLimit(1)
+            if named {
+                Text("Python \(PythonStore.shared.active.python) (Pyodide)")
+                    .font(.system(size: 12)).foregroundStyle(VS.descFg).lineLimit(1).fixedSize()
+            }
         }
         .padding(.horizontal, 8)
         .help(py.ready ? (model.running != nil ? "Busy" : "Idle") : "Loading Python…")

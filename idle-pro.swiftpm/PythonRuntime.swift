@@ -1608,6 +1608,7 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
         try:
             with warnings.catch_warnings():
                 warnings.filterwarnings("ignore", message=".*non-interactive.*")
+                warnings.filterwarnings("ignore", message=".*non-GUI backend.*")
                 tree = ast.parse(code, "<cell>", "exec")
                 last = None
                 if tree.body and isinstance(tree.body[-1], ast.Expr):
