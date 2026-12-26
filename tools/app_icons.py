@@ -26,14 +26,14 @@ def icon(hexa):
 
 bad = []
 for name, h in presets:
-    if name == DEFAULT: continue
     out = ROOT / "icon" / ("AppIcon" + name.replace(" ", "") + ".icon")
-    text = icon(h)
+    # Indigo: la copia esatta dell'icona dell'app, serve per tornare al colore classico (HomeIcon.swift)
+    text = (BASE / "icon.json").read_text() if name == DEFAULT else icon(h)
     if "--check" in sys.argv:
         if not (out / "icon.json").exists() or (out / "icon.json").read_text() != text: bad.append(out.name)
         continue
     (out / "Assets").mkdir(parents=True, exist_ok=True)
     for f in (BASE / "Assets").iterdir(): shutil.copy(f, out / "Assets" / f.name)
     (out / "icon.json").write_text(text)
-print("Da rifare: " + ", ".join(bad) if bad else f"{len(presets) - 1} icone colorate ✓")
+print("Da rifare: " + ", ".join(bad) if bad else f"{len(presets)} icone colorate ✓")
 sys.exit(1 if bad else 0)

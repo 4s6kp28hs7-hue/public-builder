@@ -3,11 +3,26 @@ import UIKit
 
 // MARK: - The icon on the Home Screen in the accent color (asked by Tommaso on 26 Dec)
 // The colored icons (icon/AppIcon<Name>.icon, made by tools/app_icons.py) are put in the app by tools/app_icon.sh.
-// Indigo is the icon of the app. About and the loading screen always show the classic one.
+// Indigo is the icon of the app, and there is a copy of it with the others (AppIconIndigo): from iPadOS 26.1 going back
+// to the icon of the app (nil) can leave the old color on the Home Screen, while the Dock is right (seen by Tommaso on
+// 26 Dec; developer.apple.com/forums/thread/809474). So after a color the classic icon is the copy, never nil. About and the loading screen always show the classic one.
 // iPadOS tells the user every time the icon changes: only when it really changes, and a moment after the last color.
 
 enum HomeIcon {
     private static var work: DispatchWorkItem?          // only on the main thread, like the settings
+
+    private static var changing = false                 // one change at a time
+    private static var repair = false
+
+    // once, at the first launch with the copy: an icon left with the old color by nil (builds 158 and before)
+    @MainActor static func repairOnce() {
+        let d = UserDefaults.standard
+        guard !d.bool(forKey: "homeIcon.repaired"), UIApplication.shared.supportsAlternateIcons else { return }
+        d.set(true, forKey: "homeIcon.repaired")
+        guard d.object(forKey: "set.accent") != nil, UIApplication.shared.alternateIconName == nil else { return }
+        repair = true
+        follow()
+    }
 
     static func follow() {
         work?.cancel()
@@ -18,7 +33,7 @@ enum HomeIcon {
 
     @MainActor private static func apply() {
         let app = UIApplication.shared
-        guard app.supportsAlternateIcons else { return }
+        guard app.supportsAlternateIcons, !changing else { return }
         // not on screen now (a shortcut, a sync): when the app comes back
         guard app.applicationState == .active else {
             NotificationCenter.default.removeObserver(waiter)
@@ -26,10 +41,20 @@ enum HomeIcon {
             return
         }
         let s = SettingsStore.shared
-        let name = s.homeIconFollows ? icon(for: s.accentHex) : nil
+        let accent = s.accentHex, follows = s.homeIconFollows
+        var name = follows ? icon(for: accent) : nil
+        if name == nil, repair || app.alternateIconName != nil { name = "AppIconIndigo" }
+        repair = false
         guard name != app.alternateIconName else { return }
+        changing = true
         app.setAlternateIconName(name) { e in
-            if let e { DispatchQueue.main.async { Perf.note("The icon of the Home Screen didn't change: \(e.localizedDescription)") } }
+            DispatchQueue.main.async {
+                changing = false
+                if let e { Perf.note("The icon of the Home Screen didn't change: \(e.localizedDescription)") }
+                // another color was picked in the meantime
+                let s = SettingsStore.shared
+                if s.accentHex != accent || s.homeIconFollows != follows { follow() }
+            }
         }
     }
 

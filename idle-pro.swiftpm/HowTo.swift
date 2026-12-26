@@ -214,7 +214,7 @@ enum Guide {
                       text: "Tap the AI icon at the top right and follow the steps: Idle Pro prepares a small free bridge in your Cloudflare account, and gives you the address to add to the AI app.",
                       scene: GuideScene(back: [.code], target: .title(0, .sparkle), after: [.window])),
             GuideStep(title: "You stay in control",
-                      text: "Settings › AI decides what it can do and how much its pointer is shown: with Full it also opens the settings it changes. While its pointer is on, Stop at the bottom of the window interrupts it.",
+                      text: "Settings › AI decides what it can do and how much its pointer is shown: with Full it also opens the settings it changes. If Settings or another window is open when it starts, it closes it to show its work. While its pointer is on, Stop at the bottom of the window interrupts it.",
                       scene: GuideScene(back: [.code], target: .button(470, 374, "Stop")))
         ])
 

@@ -43,6 +43,7 @@ enum AgentShow {
     static func before(_ name: String, _ input: [String: Any], _ ws: Workspace?, _ editor: EditorController?) async {
         turn += 1
         await AgentStage.finish()
+        await AgentStage.clear(name, input)
         guard AICursor.current == .full, !own.contains(name), let w = AgentUI.targetWindow(),
               UIApplication.shared.applicationState == .active else { return }
         let path = AgentTools.cleanPath(input["path"] as? String ?? "")

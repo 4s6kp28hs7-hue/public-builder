@@ -10,6 +10,50 @@ import UIKit
 enum AgentStage {
     private static var close: String?            // the ✕ of the window opened here
 
+    // MARK: What covers the workbench (26 Dec, asked by Tommaso)
+    // Settings, About, a menu… left open by the user: the AI worked behind them and nothing could be seen. They close when
+    // the AI starts something that shows in the workbench, whatever its pointer. Never the windows where something would be
+    // lost or that wait for the user (questions, forms, the changes proposed), the AI panel (it has Stop), and not while the
+    // user is typing in a field.
+
+    private static let covers: Set<String> = ["settings.close", "about.close", "howto.close", "customizeLayout.close",
+                                              "clipboard.close", "focus.close", "interpreter.close", "extension.close", "menu.close"]
+    private static let inWorkbench: Set<String> = ["open_file", "write_file", "edit_file", "delete_file", "rename_file",
+                                                   "create_folder", "folder", "local_history", "pdf", "run_file", "run_python", "terminal_run",
+                                                   "terminals", "tests", "debug", "editor", "search_files", "git", "layout", "run_command",
+                                                   "notebook_edit", "notebook_run", "browser_open", "browser_run_js",
+                                                   "browser_manage", "browser_devtools", "live_preview", "visualize", "remote"]
+    private static let reads: Set<String> = ["read_file", "notebook_read"]          // only Full shows them
+
+    static func clear(_ name: String, _ input: [String: Any]) async {
+        guard UIApplication.shared.applicationState == .active, let w = AgentUI.targetWindow(),
+              w.rootViewController?.presentedViewController == nil else { return }
+        let full = AICursor.current == .full
+        var keep: Set<String> = []
+        switch name {
+        case "tap_element", "long_press", "type_text":
+            // only for a control that is under the window
+            let id = (input["element"] as? String ?? input["target"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+            guard !id.isEmpty, AgentUI.shared.isCovered(id, in: w) else { return }
+        case "layout" where full && layoutRow(input["action"] as? String ?? "", input["value"] as? String ?? "") != nil:
+            keep = ["customizeLayout.close"]
+        default:
+            guard inWorkbench.contains(name) || (full && reads.contains(name)) else { return }
+        }
+        for _ in 0..<3 {
+            let open = AgentUI.shared.items(in: w).filter { covers.contains($0.info.id) && !keep.contains($0.info.id) && $0.info.enabled }
+            // the ✕ if there is one, or the window itself
+            guard let it = open.first(where: { $0.info.role != "window" }) ?? open.first, let act = it.info.action else { return }
+            if AgentUI.firstResponder(in: w) is UITextField { return }
+            if full, it.info.role != "window", it.info.id != "menu.close" {
+                guard await press(it.info.id, w, { true }) else { return }
+            } else {
+                act()
+                try? await Task.sleep(nanoseconds: 300_000_000)
+            }
+        }
+    }
+
     // MARK: Opening and closing
 
     // the next action, or an error: at once, without the pointer

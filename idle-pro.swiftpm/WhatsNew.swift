@@ -11,6 +11,10 @@ struct WhatsNew: Identifiable {
     var id: Int { build }
 
     static let all: [WhatsNew] = [
+        WhatsNew(build: 159, title: "Nothing in the way", lines: [
+            "When the AI starts to work, Settings and the other windows left open close by themselves.",
+            "Going back to the classic color also changes the icon on the Home Screen.",
+            "About has the dark colors of the rest of the app."]),
         WhatsNew(build: 158, title: "Your color, also outside", lines: [
             "The icon on the Home Screen takes the accent color. You can turn it off in Settings › Appearance.",
             "A new About, with What's New and all the credits in their own page.",

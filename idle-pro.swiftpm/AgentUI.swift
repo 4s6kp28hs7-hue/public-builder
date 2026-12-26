@@ -194,6 +194,13 @@ final class AgentUI {
         return top
     }
 
+    // a control of the workbench that is under Settings, a window or a menu
+    func isCovered(_ id: String, in w: UIWindow) -> Bool {
+        guard let v = anchorView(id, in: w) as? AgentAnchorView, v.layer_ <= AgentLayer.floating else { return false }
+        return !items(in: w).contains { $0.info.id == id }
+            && anchors.allObjects.contains { $0.window === w && $0.layer_ > AgentLayer.floating && visibleFrame($0, w) != nil }
+    }
+
     // What Claude can't use, said in the list: system alerts and pickers are only for the user
     func blocker(_ w: UIWindow) -> String? {
         guard let p = presented(w) else { return nil }

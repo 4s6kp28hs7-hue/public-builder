@@ -22,6 +22,7 @@ struct MyApp: App {
         if o.connector { LaunchGuard.mark("Claude connector"); _ = BridgeClient.shared }
         if o.browser { LaunchGuard.mark("browser"); _ = BrowserStore.shared }
         LaunchGuard.mark("stores ready")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { MainActor.assumeIsolated { HomeIcon.repairOnce() } }
         // the changes of the shared stores are counted during the launch (an endless redraw says who)
         guard o.watchdogs else { return }
         RenderWatch.watch("settings", SettingsStore.shared)

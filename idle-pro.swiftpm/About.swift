@@ -27,7 +27,7 @@ struct AboutOverlay: View {
     var body: some View {
         card
             .frame(maxWidth: 380)
-            .background(VS.widget, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(VS.editor, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(VS.widgetBorder, lineWidth: 1))
             .shadow(color: Color.black.opacity(0.5), radius: 24, y: 8)
@@ -62,7 +62,7 @@ struct AboutOverlay: View {
                 .frame(width: 112, height: 112)
                 .clipShape(RoundedRectangle(cornerRadius: 112 * 0.2237, style: .continuous))
                 .shadow(color: Color.black.opacity(0.4), radius: 14, y: 6)
-            Text("Idle Pro").font(.system(size: 24, weight: .semibold)).foregroundStyle(Color.white).padding(.top, 14)
+            Text("Idle Pro").font(.system(size: 24, weight: .semibold)).foregroundStyle(VS.tabActiveFg).padding(.top, 14)
             Text("Version \(AppInfo.version)").font(.system(size: 13)).foregroundStyle(VS.descFg).padding(.top, 2)
             buildButton
             rows.padding(.top, 16)
@@ -104,7 +104,7 @@ struct AboutOverlay: View {
             line
             AboutRow(id: "about.credits", icon: .file, title: "Acknowledgements", opens: true) { about.page = .credits }
         }
-        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(VS.sideBar, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(VS.widgetBorder, lineWidth: 1))
     }
@@ -143,6 +143,7 @@ struct AboutOverlay: View {
                 ActionButton(icon: .close, help: "Close About (Esc)", size: 26, agentID: "about.closeButton", action: onClose)
             }
             .padding(.horizontal, 10).frame(height: 40)
+            .background(VS.titleBar)
             VS.widgetBorder.frame(height: 1)
             ScrollView {
                 content()
@@ -158,7 +159,7 @@ struct AboutOverlay: View {
             ForEach(WhatsNew.all) { n in
                 VStack(alignment: .leading, spacing: 7) {
                     HStack(alignment: .firstTextBaseline) {
-                        Text(n.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.white)
+                        Text(n.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(VS.tabActiveFg)
                         Spacer(minLength: 8)
                         Text("Build \(n.build)").font(.system(size: 11)).foregroundStyle(VS.descFg)
                     }
@@ -179,7 +180,7 @@ struct AboutOverlay: View {
                 .font(.system(size: 13)).foregroundStyle(VS.fg)
             ForEach(Credits.all) { g in
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(g.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.white)
+                    Text(g.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(VS.tabActiveFg)
                     ForEach(g.items) { c in
                         VStack(alignment: .leading, spacing: 1) {
                             Text(c.name).font(.system(size: 13)).foregroundStyle(VS.fg)

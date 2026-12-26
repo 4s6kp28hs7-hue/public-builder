@@ -54,14 +54,19 @@ extension ContentView {
 
     static let menuTitles = ["File", "Edit", "Selection", "View", "Go", "Run", "Terminal", "Help"]
 
+    private var logoCenter: CGFloat {
+        guard settings.showActivityBar, !settings.sideBarRight else { return 24 }
+        return VS.activityBarWidth / 2 + (settings.modernLayout ? VS.cardGap : 0)
+    }
+
     // the logo of the app before the menus, in the color of the theme (asked by Tommaso, not the whole icon): About
     private var appIconButton: some View {
         Button { about.shown = true } label: {
-            // the same empty space on its left (the edge of the window) and on its right (the word File, which has 8 of
-            // its own): the logo is in the middle of a square of 38
+            // in line with the icons of the activity bar, and with the same empty space on its left (the edge of the
+            // window) and on its right (the word File, which has 8 of its own)
             AppLogo(size: 16, color: VS.accent)
-                .padding(.leading, 8)
-                .frame(width: 30, height: 26)
+                .frame(width: logoCenter * 2, height: 26)
+                .padding(.trailing, -8)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
