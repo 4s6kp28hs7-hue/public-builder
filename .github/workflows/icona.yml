@@ -7,28 +7,41 @@ permissions:
   contents: write
 jobs:
   icona:
-    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, macos-15-intel]
+    runs-on: ${{ matrix.mac }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Immagini con il vetro
         run: |
-          ls -d /Applications/Xcode*.app; xcodebuild -version
-          APP="/Applications/Xcode_26.6.app/Contents/Applications/Icon Composer.app"
-          TOOL=$(find "$APP" -name ictool | head -1); echo "$TOOL"
-          "$TOOL" --help || true
-          rm -rf risultati; mkdir -p risultati
-          for V in A B C; do for R in Default Dark TintedLight TintedDark ClearLight ClearDark; do
-            "$TOOL" $V/AppIcon.icon --export-image --output-file risultati/$V-$R.png --platform iOS --rendition $R --width 512 --height 512 --scale 1 || echo "ERRORE $V $R"
+          D=risultati/${{ matrix.mac }}; rm -rf $D; mkdir -p $D
+          sw_vers
+          ls -d /Applications/Xcode*.app/Contents/Applications/"Icon Composer.app" | sort -Vr > /tmp/apps
+          while read -r APP; do
+            TOOL="$APP/Contents/Executables/ictool"; echo "== $TOOL"
+            if "$TOOL" A/AppIcon.icon --export-image --output-file $D/A-Default.png --platform iOS --rendition Default --width 512 --height 512 --scale 1; then MODE=new; break; fi
+            if "$TOOL" A/AppIcon.icon --export-preview iOS Light 512 512 1 $D/A-Default.png; then MODE=old; break; fi
+          done < /tmp/apps
+          echo "$TOOL $MODE" | tee $D/strumento.txt
+          for V in A B C; do for X in Default Dark TintedLight TintedDark ClearLight ClearDark; do
+            if [ "$MODE" = new ]; then
+              "$TOOL" $V/AppIcon.icon --export-image --output-file $D/$V-$X.png --platform iOS --rendition $X --width 512 --height 512 --scale 1 || echo "ERRORE $V $X"
+            else
+              O=$X; [ $X = Default ] && O=Light
+              "$TOOL" $V/AppIcon.icon --export-preview iOS $O 512 512 1 $D/$V-$X.png || echo "ERRORE $V $X"
+            fi
           done; done
-          ls -l risultati
+          ls -l $D
       - name: Prova di compilazione
         run: |
           mkdir -p /tmp/out
-          xcrun actool A/AppIcon.icon --compile /tmp/out --app-icon AppIcon --platform iphoneos --minimum-deployment-target 17.0 --target-device ipad --target-device iphone --output-partial-info-plist /tmp/out/p.plist --errors --warnings | tee risultati/actool.txt
-          ls -l /tmp/out | tee -a risultati/actool.txt
+          xcrun actool A/AppIcon.icon --compile /tmp/out --app-icon AppIcon --platform iphoneos --minimum-deployment-target 17.0 --target-device ipad --target-device iphone --output-partial-info-plist /tmp/out/p.plist --errors --warnings | tee risultati/${{ matrix.mac }}/actool.txt
+          ls -l /tmp/out | tee -a risultati/${{ matrix.mac }}/actool.txt
       - name: Salva i risultati
         if: always()
         run: |
           git config user.name "icona-prova"; git config user.email "actions@users.noreply.github.com"
-          git add risultati && git commit -m "Risultati della prova" && git push || true
+          git add risultati && git commit -m "Risultati della prova" && for i in 1 2 3; do git pull --rebase origin icona-prova && git push && break; sleep 3; done
