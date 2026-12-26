@@ -23,7 +23,7 @@ enum AICursor: String, CaseIterable, Identifiable {
         switch self {
         case .off: return "The pointer of the AI is never shown."
         case .normal: return "The pointer appears when the AI taps, types or drags in the app."
-        case .full: return "Every action is shown when possible: the pointer goes to the file, the line or the terminal the AI is working on, and Explorer opens to show the file. Each action takes about half a second more."
+        case .full: return "Every action is shown when possible: the pointer goes to the file, the line or the terminal the AI is working on. Explorer opens to show the file, Settings or Customize Layout to show what changes. Each action takes a little longer."
         }
     }
 
@@ -42,24 +42,36 @@ enum AgentShow {
 
     static func before(_ name: String, _ input: [String: Any], _ ws: Workspace?, _ editor: EditorController?) async {
         turn += 1
+        await AgentStage.finish()
         guard AICursor.current == .full, !own.contains(name), let w = AgentUI.targetWindow(),
               UIApplication.shared.applicationState == .active else { return }
         let path = AgentTools.cleanPath(input["path"] as? String ?? "")
+        // a setting, the position of a bar: its window opens and the pointer goes on the row (AgentStage.swift)
+        if await AgentStage.show(name, input, w) { return }
+        // a command of the palette: its name for a moment, like the keys of press_shortcut
+        if name == "run_command", let c = input["command"] as? String, !c.isEmpty { AgentOverlay.shared.showKeys(c, in: w) }
+        // the code at a line: the pointer goes there after, when the line is in sight
+        if name == "editor" || name == "open_file", input["line"] != nil, path.isEmpty || ws?.activeName == path { return }
         // a change in the file on screen: straight to the lines
         if name == "edit_file", let ws = ws, ws.activeName == path, let old = input["old_text"] as? String,
            let n = line(of: old, in: ws.content(of: path)), let r = codeRect(n...n, editor, w) {
             await AgentPointer.shared.move(to: CGPoint(x: r.minX + 8, y: r.midY), in: w, on: editor?.textView)
             return
         }
-        if let it = visible(places(name, input, path, ws), w) { await go(it, w); return }
+        if let it = visible(places(name, input, path, ws), w, anyTab: name == "layout") { await go(it, w); return }
         // what the AI works on isn't in sight: it is shown first, then the pointer goes there (24 Dec, chosen by Tommaso).
-        // The pointer never stops on an icon that only stands for something: if nothing can be shown it stays where it is
+        // The pointer never stops on an icon that only stands for something: if nothing can be shown it leaves (26 Dec:
+        // it stayed where it was, and seemed to work there)
         if fileTools.contains(name), let ws = ws, let place = row(of: path, ws) {
             await showFile(place, ws, w)
+        } else if name == "app_screenshot" || name == "get_ui_tree" {
+            return          // it only looks: the pointer stays where the last action was
         } else if name == "extensions", ["install", "uninstall", "enable", "disable"].contains(input["action"] as? String ?? "") {
             let id = "extension:" + (input["id"] as? String ?? "")
             guard ws?.showSide?(.extensions, true) == true, await open("activity.extensions", .extensions, ws, w) else { return }
             if let it = await appears([id], w) { await go(it, w) }
+        } else {
+            AgentPointer.shared.hide()
         }
     }
 
@@ -67,12 +79,12 @@ enum AgentShow {
                                                  "create_folder", "folder", "local_history", "pdf", "run_file",
                                                  "notebook_read", "notebook_edit", "notebook_run"]
 
-    private static func visible(_ ids: [String], _ w: UIWindow) -> AgentUI.Item? {
+    private static func visible(_ ids: [String], _ w: UIWindow, anyTab: Bool = false) -> AgentUI.Item? {
         guard !ids.isEmpty else { return nil }
         let list = AgentUI.shared.items(in: w)
         for id in ids {
             // the tab of a panel stands for its content only when it is the one shown
-            if let it = list.first(where: { $0.info.id == id && (!id.hasPrefix("panel.tab:") || $0.info.selected) }) { return it }
+            if let it = list.first(where: { $0.info.id == id && (anyTab || !id.hasPrefix("panel.tab:") || $0.info.selected) }) { return it }
         }
         return nil
     }
@@ -117,7 +129,7 @@ enum AgentShow {
     }
 
     // a control that is about to be drawn: up to half a second, and until it stops moving
-    private static func appears(_ ids: [String], _ w: UIWindow) async -> AgentUI.Item? {
+    static func appears(_ ids: [String], _ w: UIWindow) async -> AgentUI.Item? {
         var last: CGRect?
         for _ in 0..<8 {
             try? await Task.sleep(nanoseconds: 70_000_000)
@@ -130,7 +142,10 @@ enum AgentShow {
 
     // MARK: After the action: what changed (it doesn't hold the answer)
 
-    static func after(_ name: String, _ path: String, _ ws: Workspace?, _ editor: EditorController?) {
+    static func after(_ name: String, _ input: [String: Any], _ ws: Workspace?, _ editor: EditorController?) {
+        let path = AgentTools.cleanPath(input["path"] as? String ?? "")
+        let started = turn
+        AgentStage.finishSlowly { started == turn }
         guard AICursor.current == .full, let w = AgentUI.targetWindow(), UIApplication.shared.applicationState == .active else { return }
         let mine = turn
         let lines = ClaudeActivity.shared.lines
@@ -152,6 +167,26 @@ enum AgentShow {
                 }) else { return }
                 guard mine == turn else { return }
                 await AgentPointer.shared.move(to: CGPoint(x: it.frame.minX + min(90, it.frame.width / 2), y: it.frame.midY), in: w, on: it.view)
+            }
+        case "editor", "open_file":
+            guard let n = input["line"] as? Int, n > 0 else { return }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 550_000_000)
+                guard mine == turn, path.isEmpty || ws?.activeName == path, let r = codeRect(n...n, editor, w) else { return }
+                await AgentPointer.shared.move(to: CGPoint(x: r.minX + 8, y: r.midY), in: w, on: editor?.textView)
+            }
+        case "layout":
+            // where the tab or the group is now
+            let ids: [String]
+            switch input["action"] as? String ?? "" {
+            case "split", "layout": ids = ["editor.tabs.4", "editor.tabs.3", "editor.tabs.2", "editor.tabs.1"]
+            case "move_tab": ids = ["editor.tab:" + path]
+            default: return
+            }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                guard mine == turn, let it = visible(ids, w) else { return }
+                await go(it, w)
             }
         case "app_screenshot":
             AgentPointer.shared.sweep(in: w)
@@ -181,7 +216,7 @@ enum AgentShow {
         case "get_output": return ["panel.tab:output"]
         case "get_problems": return ["panel.tab:problems"]
         case "search_files": return ["search.query"]
-        case "git": return ["scm.commit"]
+        case "git": return ["scm.commitButton"]
         case "extensions": return (input["id"] as? String).map { ["extension:" + $0] } ?? []
         case "tests": return ["testing.runAll"]
         case "debug": return debugButton(action).map { [$0] } ?? []
@@ -191,11 +226,13 @@ enum AgentShow {
             switch action {
             case "view": return ["activity." + value]
             case "hide_side_bar": return ["title.toggleSideBar"]
-            case "panel": return ["panel.tab:" + value]
+            case "panel": return ["panel.tab:" + value, "title.togglePanel"]
             case "hide_panel": return ["panel.hide"]
             case "maximize_panel": return ["panel.maximize"]
             case "right": return ["title.toggleSecondarySideBar"]
-            case "side_bar_position", "panel_position", "align_panel", "centered": return ["title.customizeLayout"]
+            case "close_tab": return ["editor.tab:" + path + "/close", "editor.tab:" + path]
+            case "move_tab": return ["editor.tab:" + path]
+            case "close_group": return (input["group"] as? Int).map { ["editor.tabs.\($0 + 1)"] } ?? []
             default: return []
             }
         default:

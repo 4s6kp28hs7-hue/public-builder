@@ -403,8 +403,16 @@ extension ContentView {
 
     // what the bars take on each side of the window (the pets and the overlays of the extensions stay out of them)
     var barInsets: (left: CGFloat, right: CGFloat) {
-        let w = (settings.showActivityBar ? VS.activityBarWidth : 0) + (showSidebar && !narrow ? plan(winWidth).side : 0)
-        return settings.sideBarRight ? (0, w) : (w, 0)
+        let p = plan(winWidth)
+        // over a panel that goes under them there is only the activity bar to avoid
+        let flat = showPanel && !panelMaximized && settings.panelPosition == .bottom
+        let right = settings.sideBarRight
+        let a = settings.panelAlignment
+        let underSide = flat && (a == .justify || a == (right ? .right : .left))
+        let underChat = flat && (a == .justify || a == (right ? .left : .right))
+        let side = (settings.showActivityBar ? VS.activityBarWidth : 0) + (showSidebar && !narrow && !underSide ? p.side : 0)
+        let chat = secondaryOpen && !p.chatFloats && !underChat ? p.chat : 0
+        return right ? (chat, side) : (side, chat)
     }
 }
 

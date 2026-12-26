@@ -188,12 +188,12 @@ final class AgentTools {
         activity.begin(doing)
         // the pointer shows where it works (Settings › AI, "Full"): the action itself doesn't change
         await AgentShow.before(name, input, ws, editor)
-        if activity.halted { return AgentResult(text: AgentTools.stoppedText, isError: true) }
+        if activity.halted { await AgentStage.finish(); return AgentResult(text: AgentTools.stoppedText, isError: true) }
         // an extension written while this tool runs is stamped with the AI at work
         ExtMakers.working = AIAgent.current
         let r = await perform(name, input)
         ExtMakers.working = nil
-        if !r.isError { AgentShow.after(name, AgentTools.cleanPath(input["path"] as? String ?? ""), ws, editor) }
+        if !r.isError { AgentShow.after(name, input, ws, editor) } else { await AgentStage.finish() }
         activity.end()
         return r
     }

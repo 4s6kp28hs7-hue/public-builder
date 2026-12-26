@@ -57,7 +57,7 @@ extension ContentView {
                 }
                 .padding(6)
             }
-            .frame(maxHeight: 620)
+            .frame(maxHeight: 670)
             .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: 560)

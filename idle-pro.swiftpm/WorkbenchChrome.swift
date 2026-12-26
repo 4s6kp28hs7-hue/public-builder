@@ -10,13 +10,17 @@ extension ContentView {
     func titleBar(_ w: CGFloat) -> some View {
         LaunchGuard.mark("drawing: title bar")
         let right: CGFloat = (settings.clipboardHistory ? 7 : 6) * 26 + 12
-        // the search box is centered in the window, with the arrows (52 pt) at its left and 8 pt of air on each side.
-        // The full menu bar (File, Edit, Selection…) is used only when the search still gets at least 160 pt;
-        // otherwise the menus are grouped in the ☰ button, like VS Code in a narrow window (before, in portrait
-        // the full menus took the space and the search disappeared)
-        func center(_ left: CGFloat) -> CGFloat { min(600, w - 2 * max(left + 8, right) - 2 * 52 - 16) }
-        let full = settings.showMenuBar && w >= 640 && center(menuBarWidth) >= 160
-        let cc = center(full ? menuBarWidth : 34)
+        // The search box is as wide as in VS Code (38% of the window, at most 600) and in the center of the window.
+        // The full menu bar (File, Edit, Selection…) comes first: the search gets shorter and moves to the right to
+        // leave it room (26 Dec, asked by Tommaso). Only when less than 160 pt are left the menus are grouped in ☰
+        let around: CGFloat = 86                       // the arrows on its left, the globe on its right
+        let menusWidth = menuBarWidth + 12
+        let left = w - right - menusWidth - around          // for the search, between the menus and the buttons
+        let full = settings.showMenuBar && w >= 640 && left >= 160
+        let inCenter = min(600, w * 0.38, w - 2 * max((full ? menusWidth : 42), right) - 2 * 56)
+        let cc = full ? max(inCenter, min(300, left)) : max(inCenter, min(260, w - 2 * right - 112))
+        // from the left: the search in the center of the window, moved only if the menus or the buttons are in the way
+        let x = min(max(w / 2 - cc / 2 - 56, full ? menusWidth : 42), w - right - cc - around)
         return ZStack {
             HStack(spacing: 0) {
                 if full { menuBar } else { compactMenu }
@@ -35,7 +39,9 @@ extension ContentView {
                                  active: activeSpecial == .browser, agentID: "title.browser") { openBrowser() }
                     }
                 }
-                .offset(x: -13)
+                .fixedSize()
+                .padding(.leading, max(0, x))
+                .frame(maxWidth: .infinity, alignment: .leading)
             } else if cc + 104 >= 120 {
                 // a narrow window: the search without the arrows and the globe (they are in Go and View)
                 commandCenter.frame(width: min(cc + 104, 260))

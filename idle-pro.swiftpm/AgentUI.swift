@@ -236,6 +236,11 @@ final class AgentUI {
 
     func add(_ v: AgentAnchorView) { anchors.add(v) }
 
+    // also when it is scrolled away
+    func anchorView(_ id: String, in w: UIWindow) -> UIView? {
+        anchors.allObjects.first { $0.window === w && $0.info.id == id && $0.info.role != "window" }
+    }
+
     // The smallest text that can be copied at a point (copyMenu, ContextMenus.swift). An AI doesn't see these anchors
     func copyable(at p: CGPoint, in w: UIWindow) -> (info: AgentControlInfo, frame: CGRect)? {
         var best: (info: AgentControlInfo, frame: CGRect)?
@@ -473,7 +478,18 @@ final class AgentUI {
         case problem(String)
     }
 
+    // "<id>.close" is also the window itself, as wide as the screen: a tap on it went to the bottom left corner. A window
+    // with its ✕ is closed with the ✕ (26 Dec, seen by Tommaso)
     func find(_ ref: String) -> Found {
+        let f = locate(ref)
+        guard case .item(let it, let w) = f, it.info.role == "window", it.info.action != nil else { return f }
+        let buttons = items(in: w).filter { $0.info.role == "button" && $0.info.enabled && $0.info.action != nil && $0.frame.width < 60 }
+        if let x = buttons.first(where: { $0.info.id == it.info.id })
+            ?? buttons.first(where: { $0.info.label == "Close" || $0.info.label.hasPrefix("Close (") }) { return .item(x, w) }
+        return f
+    }
+
+    private func locate(_ ref: String) -> Found {
         guard let w = AgentUI.targetWindow() else { return .problem("Idle Pro isn't on screen.") }
         if let b = blocker(w) { return .problem(b) }
         var key = ref.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -909,6 +925,10 @@ final class AgentUI {
             await AgentPointer.shared.move(to: end, in: w)
             resize(d)
             try? await Task.sleep(nanoseconds: 300_000_000)
+            // it stopped before (a limit), or both margins moved: the pointer goes where the line is
+            if let now = items(in: w).first(where: { $0.info.id == src.info.id }) {
+                await AgentPointer.shared.move(to: CGPoint(x: now.frame.midX, y: now.frame.midY), in: w, on: now.view)
+            }
             return AgentResult(text: "Dragged \(src.key) (\"\(src.info.label)\") by \(Int(d)) points." + changes(since: before, in: w),
                                detail: src.info.label)
         }
@@ -1018,7 +1038,14 @@ final class AgentUI {
             }
             r = responder.next
         }
-        // 2. a command of the palette with that shortcut
+        // 2. the keys of the menu bar of iPadOS that open the palette
+        let opens: [(String, ExtraCommand)] = [("⇧⌘P", .commandPalette), ("⌘P", .quickOpen), ("⌃G", .goToLine)]
+        if let o = opens.first(where: { AgentUI.combo($0.0) == k }) {
+            o.1.send()
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            return AgentResult(text: "Pressed \(k.label)." + changes(since: before, in: w), detail: k.label)
+        }
+        // 3. a command of the palette with that shortcut
         if let item = commands.first(where: { c in
             guard let s = c.shortcut, AgentUI.chord(s) == nil else { return false }
             return AgentUI.combo(s) == k

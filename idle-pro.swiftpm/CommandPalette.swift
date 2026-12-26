@@ -503,6 +503,7 @@ struct CommandPaletteOverlay: View {
             }
         }
         .fixedSize(horizontal: false, vertical: true)
+        .clipped()          // the rows went on under the card, behind the keyboard
     }
 
     private func itemLabel(_ item: PaletteItem) -> String {
