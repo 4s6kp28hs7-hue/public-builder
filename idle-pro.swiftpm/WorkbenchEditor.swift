@@ -1052,7 +1052,7 @@ extension ContentView {
                 }
                 lintProblems
                 extProblems
-                if py.errorLine == nil && lint.errorCount + lint.warningCount == 0 && extensions.diagnostics.isEmpty {
+                if py.errorLine == nil && lint.errorCount(ws) + lint.warningCount(ws) == 0 && extensions.diagnostics.isEmpty {
                     Text("No problems have been detected in the workspace.")
                         .font(.system(size: 13))
                         .foregroundStyle(VS.fg)

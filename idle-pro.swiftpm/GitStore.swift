@@ -361,6 +361,7 @@ final class GitStore: ObservableObject {
 
             // 1. What changed on GitHub
             var conflicts: [String] = []
+            var beside: [String] = []           // the names of the copies left next to them
             if rh != l.commit {
                 busy = "Downloading…"
                 let treeSha = try await api.treeOfCommit(l.owner, l.repo, rh)
@@ -399,7 +400,11 @@ final class GitStore: ObservableObject {
                     l.base[p] = GitEntry(remote: r, local: GitHash.blob(t))
                     if copies.contains(p) {
                         // both changed it: the iPad's version stays, GitHub's is saved next to it
-                        if !preferLocal { writes[GitStore.freeName(p, "GitHub", ws, writes)] = t }
+                        if !preferLocal {
+                            let to = GitStore.freeName(p, "GitHub", ws, writes)
+                            beside.append(to)
+                            writes[to] = t
+                        }
                     } else {
                         writes[p] = t
                     }
@@ -460,9 +465,9 @@ final class GitStore: ObservableObject {
             refreshStatus(ws)
             if !conflicts.isEmpty {
                 let names = conflicts.map(Workspace.displayName).joined(separator: ", ")
-                info = preferLocal
-                    ? "Synced."
-                    : "Changed both here and on GitHub: \(names). Your version stays; GitHub's is in a file \"(GitHub)\" next to it."
+                let copies = beside.sorted().map(Workspace.displayName).joined(separator: ", ")
+                let where_ = copies.isEmpty ? "" : "; GitHub's is in \(copies)"
+                info = preferLocal ? "Synced." : "Changed both here and on GitHub: \(names). Your version stays\(where_)."
             } else {
                 info = "Synced with \(l.fullName)."
             }
@@ -748,12 +753,15 @@ extension GitStore {
         }
         var writes: [String: String] = [:]
         var apart: [String] = []
+        var beside: [String] = []
         for (p, t) in s.files {
             let now = headCache[p]?.local
             let moved = s.base != nil && now != s.base?[p] && now != t.map(GitHash.blob)
             if moved { apart.append(p) }
             if let t = t {
-                writes[moved ? GitStore.freeName(p, "stash", ws, writes) : p] = t
+                let to = moved ? GitStore.freeName(p, "stash", ws, writes) : p
+                if moved { beside.append(to) }
+                writes[to] = t
             } else if !moved {
                 ws.delete(p)
             }
@@ -761,8 +769,10 @@ extension GitStore {
         if !writes.isEmpty { ws.applyPythonWrites(writes) }
         if !apart.isEmpty {
             refreshStatus(ws)
-            info = "Changed after the stash: " + apart.sorted().map(Workspace.displayName).joined(separator: ", ")
-                + ". The new version stays, the one of the stash is in a file \"(stash)\" next to it. The stash is still in the list."
+            let names = apart.sorted().map(Workspace.displayName).joined(separator: ", ")
+            let copies = beside.sorted().map(Workspace.displayName).joined(separator: ", ")
+            let where_ = copies.isEmpty ? "" : ", the one of the stash is in \(copies)"
+            info = "Changed after the stash: \(names). The new version stays\(where_). The stash is still in the list."
             return
         }
         if pop {

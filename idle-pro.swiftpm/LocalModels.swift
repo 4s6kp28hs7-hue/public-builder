@@ -1179,11 +1179,14 @@ final class LocalModels: ObservableObject {
 
     func suggestTime(_ m: LocalModel) -> Double? { (UserDefaults.standard.dictionary(forKey: "localModels.suggestTimes") as? [String: Double])?[m.id] }
 
-    // a model nobody uses leaves the memory after five minutes
+    // a model nobody uses leaves the memory after five minutes; after one on an iPad with little of it: with the model
+    // open the whole app stops for half a second or more now and then, and opening it again takes a few seconds
+    static let restAfter: TimeInterval = ProcessInfo.processInfo.physicalMemory < 6_000_000_000 ? 60 : 300
+
     private func used() {
         lastUse = Date()
         idle?.invalidate()
-        idle = Timer.scheduledTimer(withTimeInterval: 300, repeats: false) { _ in
+        idle = Timer.scheduledTimer(withTimeInterval: LocalModels.restAfter, repeats: false) { _ in
             MainActor.assumeIsolated { if LocalModels.shared.phase == .ready { LocalModels.shared.close() } }
         }
     }

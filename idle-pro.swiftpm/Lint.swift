@@ -35,8 +35,14 @@ final class LintStore: ObservableObject {
 
     func list(_ key: String) -> [LintIssue] { issues[key] ?? [] }
 
-    var errorCount: Int { issues.values.reduce(0) { $0 + $1.filter(\.error).count } }
-    var warningCount: Int { issues.values.reduce(0) { $0 + $1.filter { !$0.error }.count } }
+    // only the files that are in the open folder: the ones of another folder, or deleted, stayed in the count
+    private func listed(_ ws: Workspace) -> [LintIssue] {
+        let folder = ws.fileKey("")
+        return issues.filter { $0.key.hasPrefix(folder) && !$0.value.isEmpty && ws.names.contains(String($0.key.dropFirst(folder.count))) }
+            .flatMap(\.value)
+    }
+    func errorCount(_ ws: Workspace) -> Int { listed(ws).filter(\.error).count }
+    func warningCount(_ ws: Workspace) -> Int { listed(ws).filter { !$0.error }.count }
 
     // a moment after the last change
     func schedule(_ key: String, _ text: String, _ py: PythonRunner, delay: Double = 1.0) {

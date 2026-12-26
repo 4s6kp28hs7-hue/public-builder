@@ -959,22 +959,51 @@ final class CodeTextView: UITextView, NSTextStorageDelegate {
         let ns = textStorage.string as NSString
         let len = ns.length
         // the web languages have comments and strings over many lines: the whole file (if not huge)
-        if len < 6000 || (language != .python && len < 30000) || ns.range(of: "\"\"\"").location != NSNotFound || ns.range(of: "'''").location != NSNotFound {
-            rehighlight()
-            return
-        }
         let loc = min(r0.location, len)
         let end = min(NSMaxRange(r0), len)
         let lines = ns.lineRange(for: NSRange(location: loc, length: end - loc))
+        let triples = CodeTextView.tripleQuotes(ns)
+        if len < 6000 || (language != .python && (len < 30000 || triples > 0)) {
+            rehighlight()
+            return
+        }
+        // a docstring opened or closed changes the color of the lines after it: the whole file. Otherwise only these
+        // lines (a long file with docstrings was colored again in full at every pause)
+        if triples != coloredTriples || CodeTextView.tripleQuotes(ns, in: lines) > 0 {
+            rehighlight()
+            return
+        }
         Highlighter.apply(to: textStorage, plain: plainText, range: lines, language: language)
+        if triples > 0, case .string = AutoPair.context(ns, lines.location) {
+            // inside a docstring
+            textStorage.addAttribute(.foregroundColor, value: UIColor(hex: SyntaxTheme.current.string), range: lines)
+        }
         typingAttributes = Highlighter.baseAttributes
         // the colors relaid out these lines: numbers and guides are drawn again on the new layout
         gutter.setNeedsDisplay()
         guides.setNeedsDisplay()
     }
     
+    private var coloredTriples = 0          // the triple quotes of the file when it was last colored in full
+
+    private static func tripleQuotes(_ ns: NSString, in range: NSRange? = nil) -> Int {
+        var n = 0
+        let all = range ?? NSRange(location: 0, length: ns.length)
+        for q in ["\"\"\"", "'''"] {
+            var from = all
+            while from.length >= 3 {
+                let r = ns.range(of: q, options: .literal, range: from)
+                if r.location == NSNotFound { break }
+                n += 1
+                from = NSRange(location: NSMaxRange(r), length: NSMaxRange(all) - NSMaxRange(r))
+            }
+        }
+        return n
+    }
+
     func rehighlight() {
         pendingEdit = nil
+        coloredTriples = CodeTextView.tripleQuotes(textStorage.string as NSString)
         // setting textColor again rewrote the whole text (and could reset the undo history): only when it changes
         if textColor != Highlighter.base { textColor = Highlighter.base }
         Highlighter.apply(to: textStorage, plain: plainText, language: language)

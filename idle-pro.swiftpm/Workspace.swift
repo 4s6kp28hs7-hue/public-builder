@@ -188,7 +188,13 @@ final class Workspace: ObservableObject {
     }
     
     var rootURL: URL { root }
-    @Published private(set) var rootPath = ""
+    @Published private(set) var rootPath = "" {
+        didSet {
+            // the error of the last run belongs to a file of the folder that was open before
+            guard !oldValue.isEmpty, oldValue != rootPath else { return }
+            DispatchQueue.main.async { PythonRunner.current?.clearError() }
+        }
+    }
     
     private var expandedKey: String { "ws.expanded." + scopeKey }
     private var orderKey: String { "ws.order." + scopeKey }

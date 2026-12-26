@@ -599,11 +599,11 @@ extension ContentView {
             } action: { sheet = .folder }
             gitStatusItems(fg)
             StatusItem(fg: fg, help: "Problems", agentID: "status.problems",
-                       agentText: "\((py.errorLine == nil ? 0 : 1) + lint.errorCount + extensions.diagnosticErrors) errors, \(lint.warningCount + extensions.diagnosticWarnings) warnings") {
+                       agentText: "\((py.errorLine == nil ? 0 : 1) + lint.errorCount(ws) + extensions.diagnosticErrors) errors, \(lint.warningCount(ws) + extensions.diagnosticWarnings) warnings") {
                 Codicon(.error, size: 14, color: fg)
-                Text("\((py.errorLine == nil ? 0 : 1) + lint.errorCount + extensions.diagnosticErrors)")
+                Text("\((py.errorLine == nil ? 0 : 1) + lint.errorCount(ws) + extensions.diagnosticErrors)")
                 Codicon(.warning, size: 14, color: fg).padding(.leading, 2)
-                Text("\(lint.warningCount + extensions.diagnosticWarnings)")
+                Text("\(lint.warningCount(ws) + extensions.diagnosticWarnings)")
             } action: { togglePanel(.problems) }
             if tests.chordPending {
                 StatusItem(fg: fg, help: tests.chordKey == "⌘K" ? "⌘K Z Zen Mode · ⌘K ⌘I Show Hover · ⌘K ⌘S Keyboard Shortcuts"

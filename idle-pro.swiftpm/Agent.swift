@@ -157,7 +157,30 @@ final class AgentTools {
     // MARK: Running a tool
 
     // Every tool goes through here: the status bar and the editor show what Claude is doing
-    func call(_ name: String, _ input: [String: Any], access: AgentAccess) async -> AgentResult {
+    // A true/false or a number that arrives as text ("true", "12": a chat that knows an older list of the tools sends
+    // the parameters it doesn't know like that) becomes what the tool expects; otherwise it was ignored
+    static func typed(_ name: String, _ input: [String: Any]) -> [String: Any] {
+        guard let spec = allSpecs.first(where: { $0.name == name }),
+              let props = spec.schema["properties"] as? [String: Any] else { return input }
+        var out = input
+        for (k, v) in input {
+            guard let t = (v as? String)?.trimmingCharacters(in: .whitespaces),
+                  let kind = (props[k] as? [String: Any])?["type"] as? String else { continue }
+            switch kind {
+            case "boolean":
+                if t.lowercased() == "true" { out[k] = true } else if t.lowercased() == "false" { out[k] = false }
+            case "integer":
+                if let i = Int(t) { out[k] = i }
+            case "number":
+                if let d = Double(t) { out[k] = d }
+            default: break
+            }
+        }
+        return out
+    }
+
+    func call(_ name: String, _ sent: [String: Any], access: AgentAccess) async -> AgentResult {
+        let input = AgentTools.typed(name, sent)
         if !access.allows(name) {
             let need = AgentAccess.level(of: name)
             return AgentResult(text: "Not allowed: \(name) needs \"\(need.title)\" access, and Idle Pro is set to \"\(access.title)\" (the user can change it in Idle Pro, in the AI panel).",
