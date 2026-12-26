@@ -107,16 +107,16 @@ struct ExtActivityItem: View {
 
     var body: some View {
         Button(action: action) {
-            ExtSymbol(name: view.icon, size: 24, color: (active || hover) ? VS.activityFg : VS.activityInactive)
+            ExtSymbol(name: view.icon, size: VS.activityIcon, color: (active || hover) ? VS.activityFg : VS.activityInactive)
                 .frame(width: VS.activityBarWidth, height: VS.activityBarWidth)
                 .background {
                     if VS.modern && (active || hover) {
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
                             .fill(active ? Color(hex: 0x313233) : VS.listHover)
-                            .frame(width: 32, height: 32)
+                            .frame(width: VS.activityMark, height: VS.activityMark)
                     }
                 }
-                .overlay(alignment: .leading) {
+                .overlay(alignment: SettingsStore.shared.sideBarRight ? .trailing : .leading) {
                     if active && !VS.modern { indicator.frame(width: 2) }
                 }
                 .contentShape(Rectangle())

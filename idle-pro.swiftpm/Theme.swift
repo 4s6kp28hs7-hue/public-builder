@@ -356,6 +356,15 @@ final class SettingsStore: ObservableObject {
     @Published var showMenuBar: Bool { didSet { UserDefaults.standard.set(showMenuBar, forKey: "set.showMenuBar") } }
     @Published var showActivityBar: Bool { didSet { UserDefaults.standard.set(showActivityBar, forKey: "set.showActivityBar") } }
     @Published var showStatusBar: Bool { didSet { UserDefaults.standard.set(showStatusBar, forKey: "set.showStatusBar") } }
+    // where the parts are (WindowFrames.swift)
+    @Published var sideBarRight: Bool { didSet { UserDefaults.standard.set(sideBarRight, forKey: "set.sideBarRight") } }
+    @Published var panelPosition: PanelPosition { didSet { UserDefaults.standard.set(panelPosition.rawValue, forKey: "set.panelPosition") } }
+    @Published var panelAlignment: PanelAlignment { didSet { UserDefaults.standard.set(panelAlignment.rawValue, forKey: "set.panelAlignment") } }
+    @Published var centeredLayout: Bool { didSet { UserDefaults.standard.set(centeredLayout, forKey: "set.centeredLayout") } }
+    @Published var quickInputCenter: Bool { didSet { UserDefaults.standard.set(quickInputCenter, forKey: "set.quickInputCenter") } }
+    // density: the tabs of the editor (window.density.editorTabHeight of VS Code), and the lists with the bars
+    @Published var compactTabs: Bool { didSet { UserDefaults.standard.set(compactTabs, forKey: "set.compactTabs") } }
+    @Published var compactBars: Bool { didSet { UserDefaults.standard.set(compactBars, forKey: "set.compactBars") } }
     
     // the icons of the files and of the folders (FileIcons.swift)
     @Published var fileIcons: FileIconPrefs { didSet { if fileIcons != oldValue { fileIcons.save() } } }
@@ -395,6 +404,13 @@ final class SettingsStore: ObservableObject {
         showMenuBar = d.object(forKey: "set.showMenuBar") as? Bool ?? true
         showActivityBar = d.object(forKey: "set.showActivityBar") as? Bool ?? true
         showStatusBar = d.object(forKey: "set.showStatusBar") as? Bool ?? true
+        sideBarRight = d.bool(forKey: "set.sideBarRight")
+        panelPosition = PanelPosition(rawValue: d.string(forKey: "set.panelPosition") ?? "") ?? .bottom
+        panelAlignment = PanelAlignment(rawValue: d.string(forKey: "set.panelAlignment") ?? "") ?? .center
+        centeredLayout = d.bool(forKey: "set.centeredLayout")
+        quickInputCenter = d.bool(forKey: "set.quickInputCenter")
+        compactTabs = d.bool(forKey: "set.compactTabs")
+        compactBars = d.bool(forKey: "set.compactBars")
     }
     
 
@@ -483,13 +499,17 @@ enum VS {
     static let cardRadius: CGFloat = 8
     static let cardGap: CGFloat = 4
     
-    // Sizes of the VS Code workbench (at 100% zoom)
-    static let titleBarHeight: CGFloat = 35
-    static let activityBarWidth: CGFloat = 48
-    static let tabHeight: CGFloat = 35
+    // Sizes of the VS Code workbench (at 100% zoom), and the compact ones (Customize Layout › Density)
+    private static var tight: Bool { SettingsStore.shared.compactBars }
+    static var titleBarHeight: CGFloat { tight ? 30 : 35 }            // also the titles of the side bar and of the panel
+    static var activityBarWidth: CGFloat { tight ? 36 : 48 }
+    static var activityIcon: CGFloat { tight ? 18 : 24 }
+    static var activityMark: CGFloat { tight ? 28 : 32 }              // the square behind the active icon
+    static let tabHeight: CGFloat = 35                                // the headers of the windows
+    static var editorTabHeight: CGFloat { SettingsStore.shared.compactTabs ? 22 : 35 }
     static let breadcrumbHeight: CGFloat = 22
-    static let statusBarHeight: CGFloat = 22
-    static let rowHeight: CGFloat = 22
+    static var statusBarHeight: CGFloat { tight ? 20 : 22 }
+    static var rowHeight: CGFloat { tight ? 18 : 22 }
     static let uiFont = Font.system(size: 13)
     static let smallFont = Font.system(size: 11)
     static let headerFont = Font.system(size: 11, weight: .bold)

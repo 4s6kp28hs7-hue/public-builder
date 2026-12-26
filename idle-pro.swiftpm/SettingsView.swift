@@ -5,7 +5,7 @@ enum AppInfo {
     static let version = "2.0.0 Pro"
     // The version of GitHub: the IPA gets it from the build workflow (Info.plist "IdleBuild"); a Swift
     // Playgrounds zip shows the build it will become and the commit it starts from
-    static let playgroundsBuild = "build-147 · 61a693e (non-store)"
+    static let playgroundsBuild = "build-148 · d1298e0 (non-store)"
     static var build: String { (Bundle.main.object(forInfoDictionaryKey: "IdleBuild") as? String) ?? playgroundsBuild }
     // what the connected AI reads (get_state, the instructions of the connector and of the chats)
     static var forAI: String { "Idle Pro \(version), \(build)" }
@@ -757,10 +757,51 @@ struct SettingsOverlay: View {
         if !layout.isEmpty {
             out.append(SettingGroup(title: "Parts of the window", items: layout.map(layoutItem)))
         }
+        out.append(SettingGroup(title: "Position", items: positionItems))
+        out.append(SettingGroup(title: "Density", items: [
+            toggle("compactTabs", "Compact tabs", "Lower tabs over the code, like the compact ones of VS Code.", $settings.compactTabs, keywords: "density small height customize layout"),
+            toggle("compactBars", "Compact lists and bars", "More rows in Explorer and in the other lists; a thinner activity bar, title bar and status bar.", $settings.compactBars, keywords: "density small height rows explorer customize layout")]))
         out.append(SettingGroup(title: "Style and panels", items: [
             toggle("modernLayout", "Modern UI (rounded cards)", "Like VS Code 2026: side bar, editor and panel are separate cards with rounded corners and a small gap. Turn it off for the classic layout, where the parts touch each other.", $settings.modernLayout),
             toggle("hideTerminalWhileTyping", "Hide terminal when writing code", "The terminal disappears while the keyboard is on the editor and comes back when you stop typing or press Run. It only comes back if it was open before.", $settings.hideTerminalWhileTyping, keywords: "panel")]))
         return out
+    }
+
+    private var positionItems: [SettingItem] {
+        let panel = settings.panelPosition
+        let align = settings.panelAlignment
+        return [
+            choice("sideBarPosition", "Side bar", "The chats go to the other side.", settings.sideBarRight ? "Right" : "Left",
+                   keywords: "explorer activity bar left right customize layout") {
+                [VSMenuItem.item("Left", checked: !settings.sideBarRight) { settings.sideBarRight = false },
+                 VSMenuItem.item("Right", checked: settings.sideBarRight) { settings.sideBarRight = true }]
+            },
+            choice("panelPosition", "Panel", "On the left or on the right it needs room next to the code: without it, it stays at the bottom.", panel.title,
+                   keywords: "terminal bottom left right top customize layout") {
+                PanelPosition.allCases.map { p in VSMenuItem.item(p.title, checked: p == panel) { settings.panelPosition = p } }
+            },
+            choice("panelAlignment", "Panel alignment", "For the panel at the bottom or at the top. Center: as wide as the code. Justify: under both side bars.", align.title,
+                   keywords: "terminal center justify left right customize layout") {
+                PanelAlignment.allCases.map { a in VSMenuItem.item(a.title, checked: a == align) { settings.panelAlignment = a } }
+            },
+            choice("quickInputPosition", "Command Palette and lists", "", settings.quickInputCenter ? "Center" : "Top",
+                   keywords: "quick input open top center customize layout") {
+                [VSMenuItem.item("Top", checked: !settings.quickInputCenter) { settings.quickInputCenter = false },
+                 VSMenuItem.item("Center", checked: settings.quickInputCenter) { settings.quickInputCenter = true }]
+            },
+            toggle("centeredLayout", "Centered Layout", "The code in the center, with margins you can drag. Only with a single editor group: a split editor takes all the room.", $settings.centeredLayout, keywords: "zen margins center customize layout")
+        ]
+    }
+
+    private func choice(_ id: String, _ title: String, _ detail: String, _ value: String, keywords: String,
+                        items: @escaping () -> [VSMenuItem]) -> SettingItem {
+        SettingItem(id: id, title: title, detail: detail, keywords: keywords) {
+            AnyView(
+                VSMenuControl(id: "settings." + id, label: title, value: value, items: items) {
+                    VSMenuValue(text: value)
+                }
+            )
+        }
     }
 
     private func layoutItem(_ l: SettingsLayoutRow) -> SettingItem {

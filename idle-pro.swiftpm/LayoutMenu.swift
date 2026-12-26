@@ -2,7 +2,8 @@ import SwiftUI
 
 // MARK: - Customize Layout (the button with the two squares in the title bar, like VS Code)
 // A panel at the top of the window, in the style of the Quick Input of VS Code: what to show of the window
-// (menu bar, activity bar, side bars, panel, status bar) and Zen Mode. It stays open while you switch things
+// (menu bar, activity bar, side bars, panel, status bar), where the parts are (WindowFrames.swift), the density,
+// Zen Mode and Centered Layout. It stays open while you switch things
 // on and off; ↺ puts everything back as it was at the start, ✕ or a tap outside closes it.
 
 extension ContentView {
@@ -42,29 +43,88 @@ extension ContentView {
                 VStack(spacing: 0) {
                     layoutVisibilityRows
                     layoutSeparator
-                    layoutRow(id: "zenMode", icon: .target, title: "Zen Mode", on: zenSaved != nil,
-                              keys: ["⌘", "K", "Z"], section: "Modes") { toggleZen() }
+                    layoutSideRows
+                    layoutSeparator
+                    layoutPanelRows
+                    layoutSeparator
+                    layoutAlignRows
+                    layoutSeparator
+                    layoutQuickRows
+                    layoutSeparator
+                    layoutDensityRows
+                    layoutSeparator
+                    layoutModeRows
                 }
                 .padding(6)
             }
-            .frame(maxHeight: 420)
+            .frame(maxHeight: 620)
             .fixedSize(horizontal: false, vertical: true)
         }
-        .frame(width: 560)
+        .frame(maxWidth: 560)
         .background(VS.widget, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(VS.widgetBorder, lineWidth: 1))
         .shadow(color: Color.black.opacity(0.45), radius: 14, y: 6)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 12)
+    }
+
+    @ViewBuilder private var layoutSideRows: some View {
+        let right = settings.sideBarRight
+        layoutChoice("side:left", .layoutSidebarLeft, "Left", !right, section: "Primary Side Bar Position") { setSideBarRight(false) }
+        layoutChoice("side:right", .layoutSidebarRight, "Right", right) { setSideBarRight(true) }
+    }
+
+    @ViewBuilder private var layoutPanelRows: some View {
+        ForEach(PanelPosition.allCases, id: \.self) { p in
+            layoutChoice("position:" + p.rawValue, p.icon, p.title, settings.panelPosition == p,
+                         section: p == .bottom ? "Panel Position" : nil) { setPanelPosition(p) }
+        }
+    }
+
+    // for a panel at the side none is checked: choosing one brings it back to the bottom
+    @ViewBuilder private var layoutAlignRows: some View {
+        ForEach(PanelAlignment.allCases, id: \.self) { a in
+            layoutChoice("align:" + a.rawValue, a.icon, a.title, settings.panelPosition.horizontal && settings.panelAlignment == a,
+                         section: a == .left ? "Panel Alignment" : nil) { setPanelAlignment(a) }
+        }
+    }
+
+    @ViewBuilder private var layoutQuickRows: some View {
+        let center = settings.quickInputCenter
+        layoutChoice("quickInput:top", .arrowUp, "Top", !center, section: "Quick Input Position") { settings.quickInputCenter = false }
+        layoutChoice("quickInput:center", .circleOutline, "Center", center) { settings.quickInputCenter = true }
+    }
+
+    @ViewBuilder private var layoutDensityRows: some View {
+        layoutRow(id: "compactTabs", icon: .layoutMenubar, title: "Compact Tabs", on: settings.compactTabs,
+                  keys: [], section: "Density") { setCompactTabs(!settings.compactTabs) }
+        layoutRow(id: "compactBars", icon: .listFlat, title: "Compact Lists and Bars", on: settings.compactBars,
+                  keys: [], section: nil) { setCompactBars(!settings.compactBars) }
+    }
+
+    @ViewBuilder private var layoutModeRows: some View {
+        layoutRow(id: "zenMode", icon: .target, title: "Zen Mode", on: zenSaved != nil,
+                  keys: ["⌘", "K", "Z"], section: "Modes") { toggleZen() }
+        layoutRow(id: "centered", icon: .layoutCentered, title: "Centered Layout", on: settings.centeredLayout,
+                  keys: [], section: nil) { setCentered(!settings.centeredLayout) }
+    }
+
+    // one of a group: a tap chooses it
+    private func layoutChoice(_ id: String, _ icon: CI, _ title: String, _ on: Bool, section: String? = nil,
+                              action: @escaping () -> Void) -> some View {
+        LayoutMenuRow(icon: icon, title: title, on: on, keys: [], section: section, action: action)
+            .agentControl("customizeLayout." + id, id.replacingOccurrences(of: ":", with: ": "), role: "radio", selected: on, action: action)
     }
 
     // split in small pieces: long SwiftUI expressions are too slow for the compiler on the Intel runner
     @ViewBuilder private var layoutVisibilityRows: some View {
         layoutRow(id: "menuBar", icon: .layoutMenubar, title: "Menu Bar", on: settings.showMenuBar,
                   keys: [], section: "Visibility") { settings.showMenuBar.toggle() }
-        layoutRow(id: "activityBar", icon: .layoutActivitybarLeft, title: "Activity Bar", on: settings.showActivityBar,
+        layoutRow(id: "activityBar", icon: settings.sideBarRight ? .layoutActivitybarRight : .layoutActivitybarLeft, title: "Activity Bar", on: settings.showActivityBar,
                   keys: [], section: nil) { withAnimation(.easeInOut(duration: 0.15)) { settings.showActivityBar.toggle() } }
-        layoutRow(id: "primarySideBar", icon: .layoutSidebarLeft, title: "Primary Side Bar", on: showSidebar,
+        layoutRow(id: "primarySideBar", icon: settings.sideBarRight ? .layoutSidebarRight : .layoutSidebarLeft, title: "Primary Side Bar", on: showSidebar,
                   keys: ["⌘", "B"], section: nil) { toggleSidebar() }
-        layoutRow(id: "secondarySideBar", icon: .layoutSidebarRight, title: "Secondary Side Bar", on: secondaryOpen,
+        layoutRow(id: "secondarySideBar", icon: settings.sideBarRight ? .layoutSidebarLeft : .layoutSidebarRight, title: "Secondary Side Bar", on: secondaryOpen,
                   keys: ["⌥", "⌘", "B"], section: nil) { toggleSecondarySideBar() }
         layoutRow(id: "panel", icon: .layoutPanel, title: "Panel", on: showPanel,
                   keys: ["⌘", "J"], section: nil) { togglePanel(panelTab) }
@@ -136,12 +196,20 @@ extension ContentView {
         }
     }
 
-    // Reset Layout: everything shown, like a new install
+    // Reset Layout: everything shown and in its place, like a new install
     func resetLayout() {
         withAnimation(.easeInOut(duration: 0.15)) {
             settings.showMenuBar = true
             settings.showActivityBar = true
             settings.showStatusBar = true
+            settings.sideBarRight = false
+            settings.panelPosition = .bottom
+            settings.panelAlignment = .center
+            settings.quickInputCenter = false
+            settings.compactTabs = false
+            settings.compactBars = false
+            settings.centeredLayout = false
+            centeredRatio = ContentView.centeredDefault
             if zenSaved != nil { toggleZen() }
             showSidebar = !narrow
         }

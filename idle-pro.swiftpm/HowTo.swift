@@ -44,7 +44,7 @@ enum Guide {
                       text: "`⇧⌘P` opens the Command Palette: type a few letters of what you want to do. The bar at the top of the window finds the files, like `⌘P`.",
                       scene: GuideScene(back: [.code], target: .search, after: [.palette])),
             GuideStep(title: "Make room",
-                      text: "The icons at the top right show and hide the parts of the window: the side bar (`⌘B`), the panel with the terminal (`⌘J`), the bar on the right (`⌥⌘B`). In a narrow window they open over the code: a tap outside closes them.",
+                      text: "The icons at the top right show and hide the parts of the window: the side bar (`⌘B`), the panel with the terminal (`⌘J`), the bar on the right (`⌥⌘B`). In a narrow window they open over the code: a tap outside closes them. The icon with the squares is Customize Layout: the side bar on the right, the terminal next to the code, compact tabs and lists, the code in the center.",
                       scene: GuideScene(back: [.code], target: .title(3, .layoutSidebarLeft)))
         ])
 

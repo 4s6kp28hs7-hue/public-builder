@@ -342,6 +342,7 @@ struct PetOverlay: View {
     @ObservedObject var host: ExtensionHost
     // the pet stays out of the activity bar and the side bar (it covered Settings and OUTLINE / TIMELINE)
     var leadingInset: CGFloat = 0
+    var trailingInset: CGFloat = 0
     @StateObject private var brain = PetBrain()
     @ObservedObject private var settings = SettingsStore.shared       // the status bar can be hidden
     @ObservedObject private var claude = ClaudePresence.shared
@@ -374,7 +375,7 @@ struct PetOverlay: View {
                 }
                 .onChange(of: geo.size.width) { _, w in brain.width = w }
             }
-            .padding(.leading, leadingInset)
+            .padding(.leading, leadingInset).padding(.trailing, trailingInset)
             .onDisappear { brain.stop() }
             .onChange(of: host.petJump) { _, _ in brain.tapped() }
             .onChange(of: host.petMoodTick) { _, _ in brain.react(host.petMood) }

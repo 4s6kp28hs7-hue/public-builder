@@ -33,7 +33,9 @@ extension ContentView {
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .background(VS.sideBar)
-        .overlay(alignment: .trailing) { if !VS.modern { VS.border.frame(width: 1) } }
+        .edgeLine(settings.sideBarRight ? .leading : .trailing, !VS.modern)
+        // the rows of every view take the new height at once
+        .id(settings.compactBars)
     }
 
     // a view of an extension in the side bar: its title with its buttons, then its content
@@ -49,7 +51,7 @@ extension ContentView {
         }
     }
 
-    // "EXPLORER  ···" — the 35 pt title of a view
+    // "EXPLORER  ···" — the title of a view (35 pt, compact 30)
     func viewTitle<Actions: View>(_ title: String, @ViewBuilder actions: () -> Actions) -> some View {
         HStack(spacing: 2) {
             Text(title)

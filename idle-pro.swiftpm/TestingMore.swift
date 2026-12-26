@@ -176,7 +176,7 @@ struct TestCoverageSection: View {
             Text(t.percentText).font(.system(size: 12)).foregroundStyle(VS.fg).monospacedDigit().frame(minWidth: 42, alignment: .trailing)
         }
         .padding(.leading, 20).padding(.trailing, 10)
-        .frame(height: 22)
+        .frame(height: VS.rowHeight)
         .help(store.coverageEngine)
         .agentControl("testing.coverage.total", label, role: "text", enabled: false, action: nil)
     }
@@ -198,7 +198,7 @@ struct TestCoverageSection: View {
             Text(c.percentText).font(.system(size: 12)).foregroundStyle(VS.fg).monospacedDigit().frame(minWidth: 42, alignment: .trailing)
         }
         .padding(.leading, 20).padding(.trailing, 10)
-        .frame(height: 22)
+        .frame(height: VS.rowHeight)
         .contentShape(Rectangle())
         .onTapGesture(perform: tap)
         .help(c.missing.isEmpty ? "Every line was run" : "Not run: lines " + TestStore.ranges(c.missing))

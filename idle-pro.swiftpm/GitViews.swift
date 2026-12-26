@@ -107,7 +107,7 @@ struct GitQuickPickOverlay: View {
             .background(VS.widget, in: RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(VS.widgetBorder, lineWidth: 1))
             .shadow(color: Color.black.opacity(0.36), radius: 8, y: 2)
-            .padding(.top, VS.titleBarHeight + 4)
+            .quickInputPlace()
         }
         .task {
             focused = true

@@ -383,7 +383,7 @@ struct TerminalTabRow: View {
             }
         }
         .padding(.leading, 6).padding(.trailing, 4)
-        .frame(height: 24)
+        .frame(height: VS.rowHeight + 2)
         .background(active ? VS.listActiveSel : (hover ? Color.white.opacity(0.05) : Color.clear))
         .contentShape(Rectangle())
         .onHover { hover = $0 }

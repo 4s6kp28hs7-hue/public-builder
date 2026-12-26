@@ -481,10 +481,10 @@ struct AccountActivityIcon: View {
     var body: some View {
         Group {
             if store.activePhoto != nil || !store.active.initials.isEmpty {
-                ProfileAvatar(profile: store.active, photo: store.activePhoto, size: 24)
+                ProfileAvatar(profile: store.active, photo: store.activePhoto, size: VS.activityIcon)
                     .opacity(lit || hover ? 1 : 0.8)
             } else {
-                Codicon(.account, size: 24, color: (lit || hover) ? VS.activityFg : VS.activityInactive)
+                Codicon(.account, size: VS.activityIcon, color: (lit || hover) ? VS.activityFg : VS.activityInactive)
             }
         }
         .frame(width: VS.activityBarWidth, height: VS.activityBarWidth)

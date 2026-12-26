@@ -38,6 +38,13 @@ enum SettingsJSON {
             ("window.menuBarVisibility", s.showMenuBar ? "\"classic\"" : "\"compact\""),
             ("workbench.activityBar.visible", b(s.showActivityBar)),
             ("workbench.statusBar.visible", b(s.showStatusBar)),
+            ("workbench.sideBar.location", s.sideBarRight ? "\"right\"" : "\"left\""),
+            ("workbench.panel.defaultLocation", q(s.panelPosition.rawValue)),
+            ("idle.panel.alignment", q(s.panelAlignment.rawValue)),
+            ("idle.centeredLayout.enabled", b(s.centeredLayout)),
+            ("window.density.editorTabHeight", s.compactTabs ? "\"compact\"" : "\"default\""),
+            ("idle.density.listsAndBars", s.compactBars ? "\"compact\"" : "\"default\""),
+            ("idle.quickInput.position", s.quickInputCenter ? "\"center\"" : "\"top\""),
             ("editor.guides.indentation", b(s.indentGuides)),
             ("editor.quickSuggestions", b(s.autocompleteEnabled)),
             ("terminal.hideWhileTyping", b(s.hideTerminalWhileTyping)),
@@ -135,6 +142,24 @@ enum SettingsJSON {
             else { problems.append("window.menuBarVisibility must be \"classic\" or \"compact\"") }
         }
         bool("workbench.statusBar.visible") { s.showStatusBar = $0 }
+        // one of two words
+        func pick(_ k: String, _ off: String, _ on: String, _ set: (Bool) -> Void) {
+            guard let v = obj[k] else { return }
+            if let t = v as? String, t == off || t == on { set(t == on) } else { problems.append("\(k) must be \"\(off)\" or \"\(on)\"") }
+        }
+        pick("workbench.sideBar.location", "left", "right") { s.sideBarRight = $0 }
+        if let v = obj["workbench.panel.defaultLocation"] {
+            if let p = (v as? String).flatMap({ PanelPosition(rawValue: $0) }) { s.panelPosition = p }
+            else { problems.append("workbench.panel.defaultLocation must be " + PanelPosition.allCases.map(\.rawValue).joined(separator: ", ")) }
+        }
+        if let v = obj["idle.panel.alignment"] {
+            if let a = (v as? String).flatMap({ PanelAlignment(rawValue: $0) }) { s.panelAlignment = a }
+            else { problems.append("idle.panel.alignment must be " + PanelAlignment.allCases.map(\.rawValue).joined(separator: ", ")) }
+        }
+        bool("idle.centeredLayout.enabled") { s.centeredLayout = $0 }
+        pick("window.density.editorTabHeight", "default", "compact") { s.compactTabs = $0 }
+        pick("idle.density.listsAndBars", "default", "compact") { s.compactBars = $0 }
+        pick("idle.quickInput.position", "top", "center") { s.quickInputCenter = $0 }
         bool("editor.guides.indentation") { s.indentGuides = $0 }
         bool("editor.quickSuggestions") { s.autocompleteEnabled = $0 }
         bool("terminal.hideWhileTyping") { s.hideTerminalWhileTyping = $0 }
@@ -154,7 +179,8 @@ enum SettingsJSON {
                                   "editor.stickyScroll.enabled", "editor.bracketPairColorization.enabled",
                                   "editor.inlineSuggest.enabled", "idle.inlineSuggest.model", "idle.inlineSuggest.style", "idle.localModels.pictureDetail",
                                   "idle.inlineProblems.enabled", "window.menuBarVisibility", "idle.explorer.sortOrder", "idle.undoDelete.enabled", "idle.undoDelete.seconds", "idle.clipboard.enabled", "idle.clipboard.items",
-                                  "workbench.activityBar.visible", "workbench.statusBar.visible",
+                                  "workbench.activityBar.visible", "workbench.statusBar.visible", "workbench.sideBar.location", "workbench.panel.defaultLocation",
+                                  "idle.panel.alignment", "idle.centeredLayout.enabled", "window.density.editorTabHeight", "idle.density.listsAndBars", "idle.quickInput.position",
                                   "editor.guides.indentation", "editor.quickSuggestions", "terminal.hideWhileTyping",
                                   "python.version", "idle.ai.cursor", "idle.visualize.enabled", "idle.cheatSheet.enabled", "idle.pdfPanel.enabled",
                                   "idle.icons.files", "idle.icons.types", "idle.icons.folders", "idle.icons.folderColor"]

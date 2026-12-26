@@ -46,6 +46,8 @@ extension ContentView {
             if !showPanel { togglePanel(panelTab) }
             panelMaximized.toggle()
             return AgentTools.ok(panelMaximized ? "Panel maximized." : "Panel back to its size.")
+        case "side_bar_position", "panel_position", "align_panel", "centered":
+            return placeTool(action, value)
         case "split":
             splitEditor()
             return AgentTools.ok("Editor split.")

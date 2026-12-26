@@ -1019,7 +1019,7 @@ struct TestingView: View {
                 Text(what).font(.system(size: 12)).foregroundStyle(VS.descFg)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 20).frame(height: 22)
+            .padding(.horizontal, 20).frame(height: VS.rowHeight)
             .agentControl("testing.status", what, role: "text", enabled: false, action: nil)
         } else if let n = store.notice {
             Text(n).font(.system(size: 12)).foregroundStyle(Color(hex: 0xCCA700))
@@ -1035,7 +1035,7 @@ struct TestingView: View {
                     Text("· " + TestStore.time(s.duration)).font(.system(size: 12)).foregroundStyle(VS.descFg)
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 20).frame(height: 22)
+                .padding(.horizontal, 20).frame(height: VS.rowHeight)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -1140,7 +1140,7 @@ struct TestingView: View {
         return body
             .padding(.leading, CGFloat(12 + depth * 8))
             .padding(.trailing, 8)
-            .frame(height: 22)
+            .frame(height: VS.rowHeight)
             .contentShape(Rectangle())
             .onTapGesture(perform: tap)
             .listRow(selected: selected)
@@ -1333,7 +1333,7 @@ struct TestResultsPanel: View {
                 Spacer(minLength: 0)
                 if let r = r { Text(TestStore.time(r.duration)).font(.system(size: 11)).foregroundStyle(VS.descFg) }
             }
-            .padding(.leading, 24).padding(.trailing, 8).frame(height: 22)
+            .padding(.leading, 24).padding(.trailing, 8).frame(height: VS.rowHeight)
             .contentShape(Rectangle())
             .listRow(selected: on)
         }

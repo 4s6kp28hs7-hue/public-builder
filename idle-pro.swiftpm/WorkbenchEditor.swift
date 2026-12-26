@@ -10,9 +10,9 @@ extension ContentView {
     // MARK: Editor groups
     
     // One group, or the groups side by side / one above the other / in a 2x2 grid
-    var editorGroup: some View {
+    func editorGroup(_ width: CGFloat) -> some View {
         LaunchGuard.mark("drawing: editor")
-        return AnyView(editorGrid)
+        return AnyView(editorGrid(width))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(VS.editor)
             .overlay(alignment: .top) { debugToolbar }
@@ -36,9 +36,11 @@ extension ContentView {
     
     // The groups share the room by their weights (like the split terminals); the lines between them are
     // sashes: drag to resize, double tap to make them equal again
-    @ViewBuilder private var editorGrid: some View {
+    @ViewBuilder private func editorGrid(_ width: CGFloat) -> some View {
         if groups.count <= 1 {
             groupPane(0)
+                .padding(.horizontal, centeredMargin(width))
+                .overlay { centeredLines(width) }
         } else {
             GeometryReader { geo in
                 AnyView(splitGroups(geo.size))
@@ -220,7 +222,7 @@ extension ContentView {
         .simultaneousGesture(TapGesture().onEnded { focusGroup(i) }))
     }
 
-    // MARK: Tabs (35 pt)
+    // MARK: Tabs (35 pt, compact 22)
 
     private func tabsBar(_ i: Int, names: [String], active: String?, focused: Bool) -> some View {
         HStack(spacing: 0) {
@@ -260,7 +262,7 @@ extension ContentView {
                 .frame(maxHeight: .infinity)
                 .fixedSize(horizontal: true, vertical: false)
         }
-        .frame(height: VS.tabHeight)
+        .frame(height: VS.editorTabHeight)
         // the line under the inactive tabs and the empty part of the bar (the active tab covers it)
         .background(alignment: .bottom) { VS.border.frame(height: 1) }
         .background(VS.tabsBar)
@@ -429,7 +431,7 @@ extension ContentView {
     private func newTabButton(_ i: Int) -> some View {
         MenuButton(id: "editor.new.\(i)", agentLabel: "New… (file, Markdown, notebook, chat, page)", items: { newTabMenu(i) }) { open in
             Codicon(.add, size: 16)
-                .frame(width: 26, height: 26)
+                .frame(width: 26, height: min(26, VS.editorTabHeight))
                 .background(open ? Color(hex: 0x5A5D5E).opacity(0.31) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
         }
         .help("New…")
@@ -792,7 +794,7 @@ extension ContentView {
 
     // MARK: Panel (PROBLEMS · TERMINAL)
 
-    var panelView: some View {
+    func panelView(_ f: WindowFrames) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 // like VS Code: when the tabs don't fit, the active one stays and the others go in "…"
@@ -819,7 +821,7 @@ extension ContentView {
                     .fixedSize()
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                panelActions
+                panelActions(f)
                     .fixedSize()
                     .layoutPriority(-1)
             }
@@ -829,7 +831,7 @@ extension ContentView {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .background(VS.panel)
-        .overlay(alignment: .top) { if !VS.modern { VS.border.frame(height: 1) } }
+        .edgeLine(panelEdge(f.position), !VS.modern)
     }
 
     private func panelTabLabel(_ t: PanelTab) -> some View {
@@ -861,12 +863,12 @@ extension ContentView {
             .agentControl("panel.tab:ext:" + v.id, v.title + " (extension)", role: "tab", selected: active) { showExtPanel(v.id) }
     }
     
-    @ViewBuilder private var panelActions: some View {
+    @ViewBuilder private func panelActions(_ f: WindowFrames) -> some View {
         HStack(spacing: 4) {
             switch panelTab {
             case .terminal:
                 // the active terminal, New (+), Split, Kill, Clear (like VS Code)
-                TerminalPanelActions(terms: terms, py: py, primaryTitle: terminalTitle, compact: plan(winWidth).center < 420,
+                TerminalPanelActions(terms: terms, py: py, primaryTitle: terminalTitle, compact: f.panel.width < 420,
                                      onNew: { newTerminal() }, onSplit: { splitTerminal() },
                                      onKill: { killActiveTerminal() }, onClear: { clearActiveTerminal() })
             case .output:
@@ -894,7 +896,7 @@ extension ContentView {
                 EmptyView()
             }
             Rectangle().fill(VS.border).frame(width: 1, height: 16).padding(.horizontal, 2)
-            ActionButton(icon: panelMaximized ? .chevronDown : .chevronUp,
+            ActionButton(icon: maximizeIcon(f.position),
                          help: panelMaximized ? "Restore Panel Size" : "Maximize Panel Size", agentID: "panel.maximize") {
                 withAnimation(.easeInOut(duration: 0.15)) { panelMaximized.toggle() }
             }
@@ -904,6 +906,26 @@ extension ContentView {
         }
     }
     
+    // the arrow says where the panel grows, or goes back
+    private func maximizeIcon(_ p: PanelPosition) -> CI {
+        switch p {
+        case .bottom: return panelMaximized ? .chevronDown : .chevronUp
+        case .top: return panelMaximized ? .chevronUp : .chevronDown
+        case .left: return panelMaximized ? .chevronLeft : .chevronRight
+        case .right: return panelMaximized ? .chevronRight : .chevronLeft
+        }
+    }
+
+    // the edge towards the editor (classic layout)
+    private func panelEdge(_ p: PanelPosition) -> Edge {
+        switch p {
+        case .bottom: return .top
+        case .top: return .bottom
+        case .left: return .trailing
+        case .right: return .leading
+        }
+    }
+
     @ViewBuilder private var panelContent: some View {
         let _ = LaunchGuard.mark("drawing: panel")
         switch panelTab {
@@ -1122,7 +1144,7 @@ extension ContentView {
             }
         }
         .background(VS.sideBar)
-        .overlay(alignment: .leading) { if !VS.modern { VS.border.frame(width: 1) } }
+        .edgeLine(settings.sideBarRight ? .trailing : .leading, !VS.modern)
     }
 
     // CHAT · PREVIEW, like the tabs of the panel
@@ -1135,7 +1157,7 @@ extension ContentView {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 8)
-        .frame(height: VS.tabHeight)
+        .frame(height: VS.titleBarHeight)
     }
 
     private func sideTabButton(_ title: String, _ id: String, _ on: Bool, _ action: @escaping () -> Void) -> some View {
@@ -1416,7 +1438,7 @@ struct EditorTab<Icon: View>: View {
         }
         .padding(.leading, 10).padding(.trailing, 6)
         .frame(minWidth: 80)
-        .frame(height: VS.tabHeight)
+        .frame(height: VS.editorTabHeight)
         .background(tabShape.fill(active ? VS.tabActive : (hover ? VS.tabActive : VS.tabInactive)))
         .overlay(alignment: .top) { if active && groupFocused && !VS.modern { VS.accent.frame(height: 1) } }
         .overlay(alignment: .bottom) { if !active { VS.border.frame(height: 1) } }

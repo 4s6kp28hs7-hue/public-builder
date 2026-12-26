@@ -25,7 +25,7 @@ struct InterpreterPicker: View {
                     .onTapGesture(perform: onClose)
                 card
                     .frame(width: min(600, geo.size.width - 24))
-                    .padding(.top, VS.titleBarHeight + 1)
+                    .quickInputPlace(1)
             }
         }
         .onAppear {

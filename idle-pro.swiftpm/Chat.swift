@@ -479,7 +479,7 @@ private struct ChatHeader<Leading: View, Trailing: View>: View {
             ActionButton(icon: .close, help: "Close", agentID: "chat.close", action: onClose)
         }
         .padding(.horizontal, 8)
-        .frame(height: VS.tabHeight)
+        .frame(height: VS.titleBarHeight)
     }
 }
 

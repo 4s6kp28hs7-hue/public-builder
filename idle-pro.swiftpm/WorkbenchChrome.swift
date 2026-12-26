@@ -130,14 +130,27 @@ extension ContentView {
             ActionButton(icon: .layout, help: "Customize Layout…", active: showLayoutMenu, agentID: "title.customizeLayout") {
                 withAnimation(.easeOut(duration: 0.12)) { showLayoutMenu.toggle() }
             }
-            ActionButton(icon: showSidebar ? .layoutSidebarLeft : .layoutSidebarLeftOff,
-                         help: "Toggle Primary Side Bar (⌘B)", active: showSidebar, agentID: "title.toggleSideBar") { toggleSidebar() }
+            // the button on the left is for the bar on the left (like VS Code when the side bar is on the right)
+            if settings.sideBarRight { secondaryBarButton } else { sideBarButton }
             ActionButton(icon: showPanel ? .layoutPanel : .layoutPanelOff,
                          help: "Toggle Panel (⌘J)", active: showPanel, agentID: "title.togglePanel") { togglePanel(panelTab) }
-            ActionButton(icon: secondaryOpen ? .layoutSidebarRight : .layoutSidebarRightOff,
-                         help: "AI Chats: Toggle Secondary Side Bar (⌥⌘B)", active: secondaryOpen,
-                         agentID: "title.toggleSecondarySideBar") { toggleSecondarySideBar() }
+            if settings.sideBarRight { sideBarButton } else { secondaryBarButton }
         }
+    }
+
+    private func barIcon(right: Bool, open: Bool) -> CI {
+        right ? (open ? .layoutSidebarRight : .layoutSidebarRightOff) : (open ? .layoutSidebarLeft : .layoutSidebarLeftOff)
+    }
+
+    private var sideBarButton: some View {
+        ActionButton(icon: barIcon(right: settings.sideBarRight, open: showSidebar),
+                     help: "Toggle Primary Side Bar (⌘B)", active: showSidebar, agentID: "title.toggleSideBar") { toggleSidebar() }
+    }
+
+    private var secondaryBarButton: some View {
+        ActionButton(icon: barIcon(right: !settings.sideBarRight, open: secondaryOpen),
+                     help: "AI Chats: Toggle Secondary Side Bar (⌥⌘B)", active: secondaryOpen,
+                     agentID: "title.toggleSecondarySideBar") { toggleSecondarySideBar() }
     }
 
     // MARK: Menus of the menu bar
@@ -305,6 +318,7 @@ extension ContentView {
         m.append(VSMenuItem.item("Panel", "⌘J", checked: showPanel) { togglePanel(panelTab) })
         m.append(VSMenuItem.item("Maximized Panel", checked: panelMaximized) { toggleMaximizedPanel() })
         m.append(VSMenuItem.item("Secondary Side Bar", "⌥⌘B", checked: secondaryOpen) { toggleSecondarySideBar() })
+        appendPlaceItems(&m)
         m.append(VSMenuItem.item("Live Preview", checked: previewVisible) {
             toggleLivePreview()
         })
@@ -457,9 +471,10 @@ extension ContentView {
         editor.find.open(replace: replace)
     }
 
-    // MARK: Activity bar (48 pt)
+    // MARK: Activity bar (48 pt, compact 36)
 
-    var activityBar: some View {
+    // line: between it and the side bar (in the modern UI only when they are one card)
+    func activityBar(line: Bool) -> some View {
         LaunchGuard.mark("drawing: activity bar")
         let activeBorder: Color = settings.backgroundID == "darkplus" ? Color.white : VS.accent
         return VStack(spacing: 0) {
@@ -513,10 +528,7 @@ extension ContentView {
         .frame(width: VS.activityBarWidth)
         .frame(maxHeight: .infinity)
         .background(VS.activityBar)
-        // in the modern UI the line is there only between the activity bar and the side bar (same card)
-        .overlay(alignment: .trailing) {
-            if !VS.modern || (showSidebar && !narrow) { VS.border.frame(width: 1) }
-        }
+        .edgeLine(settings.sideBarRight ? .leading : .trailing, line)
     }
 
     private func accountsMenu() -> [VSMenuItem] {
@@ -765,7 +777,7 @@ struct ActivityIcon: View {
     @State private var hover = false
 
     var body: some View {
-        Codicon(icon, size: 24, color: (lit || hover) ? VS.activityFg : VS.activityInactive)
+        Codicon(icon, size: VS.activityIcon, color: (lit || hover) ? VS.activityFg : VS.activityInactive)
             .frame(width: VS.activityBarWidth, height: VS.activityBarWidth)
             .contentShape(Rectangle())
             .onHover { hover = $0 }
@@ -784,17 +796,17 @@ struct ActivityItem: View {
 
     var body: some View {
         Button(action: action) {
-            Codicon(icon, size: 24, color: (active || hover) ? VS.activityFg : VS.activityInactive)
+            Codicon(icon, size: VS.activityIcon, color: (active || hover) ? VS.activityFg : VS.activityInactive)
                 .frame(width: VS.activityBarWidth, height: VS.activityBarWidth)
                 // modern UI: a rounded square behind the active icon instead of the line on the left
                 .background {
                     if VS.modern && (active || hover) {
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
                             .fill(active ? Color(hex: 0x313233) : VS.listHover)
-                            .frame(width: 32, height: 32)
+                            .frame(width: VS.activityMark, height: VS.activityMark)
                     }
                 }
-                .overlay(alignment: .leading) {
+                .overlay(alignment: SettingsStore.shared.sideBarRight ? .trailing : .leading) {
                     if active && !VS.modern { indicator.frame(width: 2) }
                 }
                 .overlay(alignment: .bottomTrailing) {
@@ -804,7 +816,7 @@ struct ActivityItem: View {
                             .foregroundStyle(Color.white)
                             .frame(minWidth: 16, minHeight: 16)
                             .background(VS.accent, in: Circle())
-                            .padding(.trailing, 8).padding(.bottom, 8)
+                            .padding(.trailing, SettingsStore.shared.compactBars ? 2 : 8).padding(.bottom, SettingsStore.shared.compactBars ? 2 : 8)
                     }
                 }
                 .contentShape(Rectangle())

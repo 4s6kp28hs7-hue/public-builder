@@ -639,6 +639,9 @@ struct ContentView: View {
     @State var sidebarBase: Double?
     @State var showPanel = true
     @AppStorage("wb.panelH") var panelHeight: Double = 230
+    @AppStorage("wb.panelW") var panelWidth: Double = 420          // on the left or on the right of the editor
+    @AppStorage("wb.centered") var centeredRatio: Double = 0.19    // the margins of the Centered Layout
+    @State var centeredBase: Double?
     @State var panelBase: Double?
     @State var panelMaximized = false
     @ObservedObject var keys = ScreenKeyboard.shared      // the keyboard on screen leaves half of the height
@@ -863,14 +866,7 @@ struct ContentView: View {
         let p = plan(w)
         return VStack(spacing: 0) {
             AnyView(titleBar(w))
-            Group {
-                if settings.modernLayout {
-                    modernBody(size, p)
-                } else {
-                    classicBody(size, p)
-                }
-            }
-            .frame(maxHeight: .infinity)
+            workbenchBody(size, p)          // WindowFrames.swift
             if settings.showStatusBar {
                 AnyView(statusBar)
             } else {
@@ -892,110 +888,6 @@ struct ContentView: View {
         .onChange(of: p.sideFloats) { _, n in sideFloatsChanged(n) }
     }
     
-    // The classic layout: the parts touch each other, separated by 1 px lines
-    private func classicBody(_ size: CGSize, _ p: WindowPlan) -> some View {
-        let w = size.width
-        return HStack(spacing: 0) {
-            if settings.showActivityBar { activityBar }
-            if showSidebar && !p.sideFloats {
-                sideBar
-                    .frame(width: p.side)
-                    .overlay(alignment: .trailing) { sidebarSash(w).offset(x: 5) }
-                    .zIndex(2)
-            }
-            centerColumn(size)
-                .overlay { floatingBars(p) }
-                .zIndex(1)
-            if secondaryOpen && !p.chatFloats {
-                AnyView(secondarySideBar)
-                    .frame(width: p.chat)
-                    .overlay(alignment: .leading) { pdfSash(w).offset(x: -5) }
-                    .zIndex(2)
-            }
-        }
-        .background(VS.editor)
-        .clipped()
-    }
-    
-    // The modern UI of VS Code: activity bar + side bar, editor, panel and PDF are rounded cards
-    // on the window background, 4 pt apart
-    private func modernBody(_ size: CGSize, _ p: WindowPlan) -> some View {
-        let w = size.width
-        let g = VS.cardGap
-        let sideOpen = showSidebar && !p.sideFloats
-        return HStack(spacing: g) {
-            HStack(spacing: 0) {
-                if settings.showActivityBar { activityBar }
-                if sideOpen {
-                    sideBar.frame(width: p.side)
-                }
-            }
-            .vsCard(VS.sideBar)
-            .overlay(alignment: .trailing) {
-                if sideOpen { sidebarSash(w).offset(x: 5 + g / 2) }
-            }
-            .zIndex(2)
-            centerColumn(size)
-                .overlay { floatingBars(p) }
-                .zIndex(1)
-            if secondaryOpen && !p.chatFloats {
-                AnyView(secondarySideBar)
-                    .frame(width: p.chat)
-                    .vsCard(VS.sideBar)
-                    .overlay(alignment: .leading) { pdfSash(w).offset(x: -5 - g / 2) }
-                    .zIndex(2)
-            }
-        }
-        .padding(.horizontal, g)
-        .padding(.bottom, g)
-        .background(VS.titleBar)
-    }
-    
-    private func sidebarSash(_ w: CGFloat) -> some View {
-        Sash(axis: .vertical, onChange: { dx in
-            if sidebarBase == nil { sidebarBase = Double(plan(w).side) }
-            sidebarWidth = min(max((sidebarBase ?? 260) + Double(dx), 170), Double(plan(w).sideRoom))
-        }, onEnd: { sidebarBase = nil }, onDoubleTap: { sidebarWidth = 260 },
-           agentID: "sash.sideBar", agentLabel: "Width of the side bar")
-    }
-
-    private func pdfSash(_ w: CGFloat) -> some View {
-        Sash(axis: .vertical, onChange: { dx in
-            if pdfBase == nil { pdfBase = Double(plan(w).chat) }
-            pdfWidth = min(max((pdfBase ?? 360) - Double(dx), 240), Double(plan(w).chatRoom))
-        }, onEnd: { pdfBase = nil }, onDoubleTap: { pdfWidth = 360 },
-           agentID: "sash.secondarySideBar", agentLabel: "Width of the secondary side bar")
-    }
-
-    // Editor group above, panel below (two cards in the modern UI)
-    private func centerColumn(_ size: CGSize) -> some View {
-        let modern = settings.modernLayout
-        let maxPanel = max(120, size.height - VS.titleBarHeight - VS.statusBarHeight - 110)
-        // while the code is written with the keyboard on screen, the room goes to the code (one line was left)
-        // of the panel only the tabs stay: Run or a tap on one of them closes the keyboard and it is back (freeThePanel)
-        let h = keys.overCode ? VS.titleBarHeight : (panelMaximized ? maxPanel : min(max(CGFloat(panelHeight), 90), maxPanel))
-        return VStack(spacing: modern ? VS.cardGap : 0) {
-            editorGroup
-                .frame(maxHeight: .infinity)
-                .modifier(CardIf(on: modern, bg: VS.editor))
-            if showPanel {
-                AnyView(panelView)
-                    .frame(height: h)
-                    .modifier(CardIf(on: modern, bg: VS.panel))
-                    .overlay(alignment: .top) {
-                        Sash(axis: .horizontal, onChange: { dy in
-                            if panelBase == nil { panelBase = Double(h) }
-                            panelMaximized = false
-                            panelHeight = min(max((panelBase ?? 230) - Double(dy), 90), Double(maxPanel))
-                        }, onEnd: { panelBase = nil }, onDoubleTap: { panelMaximized.toggle() },
-                           agentID: "sash.panel", agentLabel: "Height of the panel")
-                        .offset(y: modern ? -5 - VS.cardGap / 2 : -5)
-                    }
-            }
-        }
-        .background(modern ? Color.clear : VS.editor)
-    }
-
     // MARK: Commands
 
     func perform(_ c: AppCommand) {
@@ -1771,9 +1663,9 @@ struct ContentView: View {
             ConfettiOverlay(tick: extensions.confetti)
             SparksOverlay()
             ExtOverlayLayer(host: extensions,
-                            leadingInset: VS.activityBarWidth + (showSidebar && !narrow ? plan(winWidth).side : 0))
+                            leadingInset: barInsets.left, trailingInset: barInsets.right)
             PetOverlay(host: extensions,
-                       leadingInset: VS.activityBarWidth + (showSidebar && !narrow ? plan(winWidth).side : 0))
+                       leadingInset: barInsets.left, trailingInset: barInsets.right)
             if let input = extensions.inputBox {
                 ExtInputOverlay(input: input, onClose: { extensions.inputBox = nil })
                     .agentWindow("extInput", "Input box of an extension") { extensions.inputBox = nil }
@@ -2666,6 +2558,7 @@ extension ContentView {
             out.append("Cursor: \(n), line \(editor.cursor.line), column \(editor.cursor.column)")
         }
         out.append("Side bar: " + (showSidebar ? sideView.rawValue : "hidden"))
+        if let l = placeSummary { out.append(l) }
         out.append("Panel: " + (showPanel ? "\(panelTab)" : "hidden"))
         out.append("Theme: " + (AppBackground.all.first { $0.id == settings.backgroundID }?.name ?? settings.backgroundID)
                    + ", font size \(Int(settings.editorFontSize))")

@@ -422,6 +422,7 @@ extension ExtensionHost {
 struct ExtOverlayLayer: View {
     @ObservedObject var host: ExtensionHost
     var leadingInset: CGFloat = 0
+    var trailingInset: CGFloat = 0
 
     var body: some View {
         GeometryReader { geo in
@@ -442,7 +443,7 @@ struct ExtOverlayLayer: View {
         let bottom: CGFloat = 22
         switch o.area {
         case "editor":
-            return CGRect(x: leadingInset, y: top, width: max(0, size.width - leadingInset), height: max(0, size.height - top - bottom))
+            return CGRect(x: leadingInset, y: top, width: max(0, size.width - leadingInset - trailingInset), height: max(0, size.height - top - bottom))
         case "center":
             let w = min(o.width > 0 ? o.width : 360, size.width - 40), h = min(o.height > 0 ? o.height : 240, size.height - 80)
             return CGRect(x: (size.width - w) / 2, y: (size.height - h) / 2, width: w, height: h)

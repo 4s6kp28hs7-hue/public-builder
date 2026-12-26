@@ -3,7 +3,7 @@ import UIKit
 
 // MARK: - The parts of the window and the room there is (phase B, 25 Dec, decided with Tommaso)
 //   The code keeps at least 400 pt (about 45 characters). When the side bar or the chat don't fit next to it, they
-//   open over the editor: the side bar from the left, the chat from the right. A tap outside closes them; the side
+//   open over the editor, each one from its side of the window (WindowFrames.swift). A tap outside closes them; the side
 //   bar closes also when a file opens, and comes back by itself when there is room again.
 //   Split terminals and editors: side by side, then one above the other, then only the active one.
 // To try the sizes without another iPad: layout simulate (AI) or "Developer: Simulate a Window…" (palette).
@@ -98,30 +98,34 @@ extension ContentView {
         }
     }
 
-    // What is open over the editor and the panel
+    // What is open over the editor and the panel: each one from the edge where it would be
     func floatingBars(_ p: WindowPlan) -> some View {
-        GeometryReader { geo in
+        let right = settings.sideBarRight
+        let sideEdge: Edge = right ? .trailing : .leading
+        let chatEdge: Edge = right ? .leading : .trailing
+        return GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 if p.chatFloats && secondaryOpen {
-                    FloatScrim(id: "floating.closeChat", label: "Close the bar on the right (tap outside)") { toggleSecondarySideBar() }
+                    FloatScrim(id: "floating.closeChat", label: "Close the bar with the chats (tap outside)") { toggleSecondarySideBar() }
                         .transition(.opacity)
                     AnyView(secondarySideBar)
                         .frame(width: max(200, min(min(max(CGFloat(pdfWidth), 320), 400), geo.size.width - 36)), height: geo.size.height)
                         .modifier(NarrowCard(modern: settings.modernLayout))
                         .shadow(color: Color.black.opacity(0.5), radius: 12)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                        .frame(maxWidth: .infinity, alignment: right ? .leading : .trailing)
+                        .transition(.move(edge: chatEdge).combined(with: .opacity))
                 }
                 if p.sideFloats && showSidebar {
                     FloatScrim(id: "floating.closeSideBar", label: "Close the side bar (tap outside)") {
                         withAnimation(.easeInOut(duration: 0.2)) { showSidebar = false }
                     }
                     .transition(.opacity)
-                    sideBar
+                    AnyView(sideBar)
                         .frame(width: max(180, min(max(CGFloat(sidebarWidth), 260), geo.size.width - 60)), height: geo.size.height)
                         .modifier(NarrowCard(modern: settings.modernLayout))
                         .shadow(color: Color.black.opacity(0.5), radius: 12)
-                        .transition(.move(edge: .leading).combined(with: .opacity))
+                        .frame(maxWidth: .infinity, alignment: right ? .trailing : .leading)
+                        .transition(.move(edge: sideEdge).combined(with: .opacity))
                 }
             }
         }

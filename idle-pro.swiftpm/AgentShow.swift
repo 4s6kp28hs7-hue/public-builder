@@ -195,6 +195,7 @@ enum AgentShow {
             case "hide_panel": return ["panel.hide"]
             case "maximize_panel": return ["panel.maximize"]
             case "right": return ["title.toggleSecondarySideBar"]
+            case "side_bar_position", "panel_position", "align_panel", "centered": return ["title.customizeLayout"]
             default: return []
             }
         default:

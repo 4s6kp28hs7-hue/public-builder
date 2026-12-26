@@ -410,7 +410,7 @@ struct CommandPaletteOverlay: View {
                     .agentControl("palette.close", "Close the palette (tap outside it, or Esc)") { onClose() }
                 card
                     .frame(width: min(600, geo.size.width - 24))
-                    .padding(.top, VS.titleBarHeight + 1)
+                    .quickInputPlace(1)
             }
         }
         .onAppear {
@@ -688,6 +688,7 @@ struct PaletteHost: ViewModifier {
         out.append(PaletteItem(id: "inlineProblems", title: "View: Toggle Problems at the End of the Line", shortcut: nil) { st.inlineProblems.toggle() })
         out.append(PaletteItem(id: "folderIcons", title: "View: Toggle Folder Icons", shortcut: nil) { st.fileIcons.folders.toggle() })
         out.append(PaletteItem(id: "zen", title: "View: Toggle Zen Mode", shortcut: "⌘K Z") { v.toggleZen() })
+        out += v.placeCommands()
         out.append(PaletteItem(id: "history", title: "Local History: Find Entry to Restore…", shortcut: nil) { v.showLocalHistory() })
         // Live Preview (as the extension of VS Code)
         out.append(PaletteItem(id: "lpshow", title: "Live Preview: Show Preview", shortcut: nil) { v.showLivePreview() })
