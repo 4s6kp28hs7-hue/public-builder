@@ -28,7 +28,8 @@ xcrun actool "$T/Assets.xcassets" "$ICON" "${OTHERS[@]}" --compile "$T/out" --ap
 # nessuna immagine dell'app deve mancare nel catalogo nuovo
 names "$CAR" > "$T/prima"; names "$T/out/Assets.car" > "$T/dopo"
 echo "Immagini prima: $(wc -l < "$T/prima"), dopo: $(wc -l < "$T/dopo")"
-MISSING=$(comm -23 "$T/prima" "$T/dopo" || true)
+# (i pezzi delle icone, AppIcon…/Color-1, cambiano nome da soli)
+MISSING=$(comm -23 "$T/prima" "$T/dopo" | grep -v "^AppIcon.*/" || true)
 if [ -n "$MISSING" ]; then echo "error: mancano nel catalogo nuovo:"; echo "$MISSING"; exit 1; fi
 
 cp "$T/out/Assets.car" "$CAR"
