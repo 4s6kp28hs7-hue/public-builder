@@ -124,6 +124,9 @@ extension ContentView {
         if !g.isLinked && !["repos", "clone", "publish", "gist", "status"].contains(action) {
             return AgentTools.fail("This folder isn't linked to GitHub: publish it (git publish) or clone a repository.")
         }
+        // what the AI just wrote counts too: the list is made again before every action
+        w.flush(sync: true)
+        await g.freshen(w)
         switch action {
         case "status":
             guard let l = g.link else { return AgentTools.ok("Not linked to GitHub." + (GitAccount.shared.isSignedIn ? "" : " Not signed in to GitHub either: the user signs in from Source Control.")) }
@@ -157,8 +160,7 @@ extension ContentView {
         case "delete_branch": await g.deleteBranch(name); return gitResult("Deleted the branch \(name).")
         case "merge": await g.merge(name, w); return gitResult("Merged \(name).")
         case "stash":
-            if let m = input["message"] as? String, !m.isEmpty { g.message = m }
-            g.stash(w, includeUntracked: true)
+            g.stash(w, includeUntracked: true, name: (input["message"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
             return gitResult("Changes put aside.")
         case "stashes":
             let f = DateFormatter()
@@ -167,7 +169,7 @@ extension ContentView {
             let l = g.stashes.enumerated().map { i, s in "[\(i)] " + s.message + " — " + s.branch + ", " + f.string(from: s.date) }
             return AgentTools.ok(l.isEmpty ? "No stashes." : l.joined(separator: "\n"))
         case "stash_apply", "stash_pop":
-            g.applyStash(input["index"] as? Int ?? 0, pop: action == "stash_pop", w)
+            await g.applyStashNow(input["index"] as? Int ?? 0, pop: action == "stash_pop", w)
             return gitResult("Stash applied.")
         case "stash_drop":
             g.dropStash(input["index"] as? Int ?? 0)

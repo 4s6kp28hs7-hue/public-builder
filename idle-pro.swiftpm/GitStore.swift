@@ -26,6 +26,7 @@ struct GitStash: Codable, Identifiable {
     var date: Date
     var branch: String
     var files: [String: String?]
+    var base: [String: String]? = nil           // the version of each file it started from (nil: an old stash)
 }
 
 struct GitLink: Codable {
@@ -214,6 +215,20 @@ final class GitStore: ObservableObject {
         }
     }
     
+    // The changes as they are now, before something that depends on them (checkout, merge, stash, the tools of the AI):
+    // with an old list a checkout wrote over a file just changed, without a word (26 Dec)
+    func freshen(_ ws: Workspace) async {
+        guard link != nil else { return }
+        let got: ([String: String], Set<String>)? = await withCheckedContinuation { c in
+            ws.loadFilesForGit({ f, p in c.resume(returning: (f, p)) }, left: { c.resume(returning: nil) })
+        }
+        guard let g = got, link != nil else { return }
+        statusTask?.cancel()
+        let head = headCache
+        let out = await Task.detached { GitStore.compare(g.0, head, pending: g.1) }.value
+        if out != changes { changes = out }
+    }
+
     private func compareStatus(_ files: [String: String], pending: Set<String>) {
         let head = headCache
         statusTask?.cancel()
@@ -369,6 +384,12 @@ final class GitStore: ObservableObject {
                     }
                 }
                 let texts = try await fetch(download, remote, l, api)
+                // changed here while the files were arriving: it stays, like the others changed on both sides
+                ws.flush(sync: true)
+                let present = ws.filesForGit(only: download)
+                for p in download where !copies.contains(p) {
+                    if present[p].map({ GitHash.normalize($0) }) != working[p] { conflicts.append(p); copies.append(p) }
+                }
                 var writes: [String: String] = [:]
                 for p in download {
                     guard let t = texts[p], let r = remote[p] else { l.base[p] = nil; continue }
@@ -470,10 +491,10 @@ final class GitStore: ObservableObject {
         return out
     }
 
-    static func conflictName(_ path: String) -> String {
+    static func conflictName(_ path: String, _ from: String = "GitHub") -> String {
         let ext = (path as NSString).pathExtension
         let stem = (path as NSString).deletingPathExtension
-        return ext.isEmpty ? stem + " (GitHub)" : "\(stem) (GitHub).\(ext)"
+        return ext.isEmpty ? stem + " (\(from))" : "\(stem) (\(from)).\(ext)"
     }
 
     // Are there commits on GitHub not downloaded yet? (↓ in the status bar)
@@ -654,7 +675,7 @@ extension GitStore {
 
     var stashes: [GitStash] { link?.stashes ?? [] }
 
-    func stash(_ ws: Workspace, includeUntracked: Bool) {
+    func stash(_ ws: Workspace, includeUntracked: Bool, name: String = "") {
         guard var l = link else { return }
         let list = changes.filter { includeUntracked || $0.kind != .added }
         guard !list.isEmpty else { info = "No local changes to save."; return }
@@ -680,8 +701,11 @@ extension GitStore {
             }
         }
         guard !saved.isEmpty else { error = "The previous versions of these files aren't on this iPad."; return }
-        let title = "WIP on \(l.branch): " + (l.pending.last?.message ?? RelativeTime.short(Date()))
-        l.stashes = [GitStash(message: title, date: Date(), branch: l.branch, files: saved)] + (l.stashes ?? [])
+        // like git: "On main: the name", or the commit it starts from
+        let title = name.isEmpty ? "WIP on \(l.branch): " + (l.pending.last?.message ?? String(l.commit.prefix(7))) : "On \(l.branch): " + name
+        var base: [String: String] = [:]
+        for p in saved.keys { if let e = headCache[p] { base[p] = e.local } }
+        l.stashes = [GitStash(message: title, date: Date(), branch: l.branch, files: saved, base: base)] + (l.stashes ?? [])
         l.staged = nil
         persist(l)
         if !restore.isEmpty { ws.applyPythonWrites(restore) }
@@ -691,13 +715,43 @@ extension GitStore {
     }
 
     func applyStash(_ index: Int, pop: Bool, _ ws: Workspace) {
-        guard var l = link, let list = l.stashes, list.indices.contains(index) else { return }
-        let s = list[index]
+        Task { await applyStashNow(index, pop: pop, ws) }
+    }
+
+    // Like git, it doesn't write over local changes. A file that changed in a commit after the stash stays as it is, and
+    // the one of the stash is put next to it: "name (stash).py" (and the stash stays in the list)
+    func applyStashNow(_ index: Int, pop: Bool, _ ws: Workspace) async {
+        guard let asked = link?.stashes, asked.indices.contains(index) else { error = "There is no stash \(index)."; return }
+        let s = asked[index]
+        ws.flush(sync: true)
+        await freshen(ws)
+        guard var l = link, let list = l.stashes, let index = list.firstIndex(where: { $0.id == s.id }) else { return }
+        let changed = Set(changes.map(\.path))
+        let blocked = s.files.keys.filter { changed.contains($0) }.sorted()
+        if !blocked.isEmpty {
+            error = "Your local changes to " + blocked.map(Workspace.displayName).joined(separator: ", ")
+                + " would be overwritten by the stash. Commit your changes or stash them first."
+            return
+        }
         var writes: [String: String] = [:]
+        var apart: [String] = []
         for (p, t) in s.files {
-            if let t = t { writes[p] = t } else { ws.delete(p) }
+            let now = headCache[p]?.local
+            let moved = s.base != nil && now != s.base?[p] && now != t.map(GitHash.blob)
+            if moved { apart.append(p) }
+            if let t = t {
+                writes[moved ? GitStore.conflictName(p, "stash") : p] = t
+            } else if !moved {
+                ws.delete(p)
+            }
         }
         if !writes.isEmpty { ws.applyPythonWrites(writes) }
+        if !apart.isEmpty {
+            refreshStatus(ws)
+            info = "Changed after the stash: " + apart.sorted().map(Workspace.displayName).joined(separator: ", ")
+                + ". The new version stays, the one of the stash is in a file \"(stash)\" next to it. The stash is still in the list."
+            return
+        }
         if pop {
             l.stashes?.remove(at: index)
             persist(l)
@@ -778,14 +832,24 @@ extension GitStore {
                 .filter { GitHash.tracked($0.path) && $0.size <= GitHash.maxSize }
             let remote = Dictionary(items.map { ($0.path, $0.sha) }, uniquingKeysWith: { a, _ in a })
             let differ = Set(remote.keys).union(l.base.keys).filter { l.base[$0]?.remote != remote[$0] }
-            let changed = Set(changes.map(\.path))
-            let blocked = differ.filter { changed.contains($0) }.sorted()
-            if !blocked.isEmpty {
+            // the changes of this moment, and again when the files have arrived (something can be typed in the meantime)
+            func overwrites() async -> Bool {
+                ws.flush(sync: true)
+                await freshen(ws)
+                let changed = Set(changes.map(\.path))
+                let blocked = differ.filter { changed.contains($0) }.sorted()
+                if blocked.isEmpty { return false }
                 let names = blocked.map(Workspace.displayName).joined(separator: ", ")
                 error = "Your local changes to \(names) would be overwritten by checkout. Commit your changes or stash them before you switch branches."
-                return
+                return true
             }
+            if await overwrites() { return }
             let texts = try await fetch(Array(differ.filter { remote[$0] != nil }), remote, l, api)
+            if await overwrites() { return }
+            // a file that didn't arrive: nothing is touched
+            if let p = differ.first(where: { remote[$0] != nil && texts[$0] == nil }) {
+                throw GitHubError(status: 0, message: "Couldn't download \(Workspace.displayName(p)): the branch wasn't changed. Try again.")
+            }
             var writes: [String: String] = [:]
             var nb = l.base
             for p in differ {

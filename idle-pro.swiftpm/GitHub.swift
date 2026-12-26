@@ -122,6 +122,9 @@ struct GitHubAPI {
         var r = URLRequest(url: url)
         r.httpMethod = method
         r.timeoutInterval = 30
+        // always asked again: GitHub lets an answer be kept for 60 seconds, and after a push the branch seemed to be
+        // still where it was (a checkout brought back the old files, a Sync said that someone had pushed)
+        r.cachePolicy = .reloadIgnoringLocalCacheData
         r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         r.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         r.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")

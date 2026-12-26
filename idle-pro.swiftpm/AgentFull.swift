@@ -211,7 +211,16 @@ extension AgentTools {
             guard ws.isListed(path) else { return AgentResult(text: "There is no file \(path).", isError: true) }
             guard !to.isEmpty, !ws.isListed(to) else { return AgentResult(text: "\(to) already exists or is empty.", isError: true) }
             let folder = Workspace.parent(to)
-            if folder != Workspace.parent(path) { ws.move(path, to: folder) }
+            if folder != Workspace.parent(path) {
+                // a new folder is made on the way (it said only that it couldn't)
+                var made = ""
+                for part in folder.split(separator: "/").map(String.init) {
+                    let next = Workspace.join(made, part)
+                    if !ws.folders.contains(next) { ws.newFolder(named: part, in: made) }
+                    made = next
+                }
+                ws.move(path, to: folder)
+            }
             let moved = Workspace.join(folder, Workspace.displayName(path))
             if Workspace.displayName(to) != Workspace.displayName(path) { ws.rename(moved, to: Workspace.displayName(to)) }
             let ok = ws.isListed(to)

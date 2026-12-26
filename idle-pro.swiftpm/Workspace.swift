@@ -1075,7 +1075,8 @@ final class Workspace: ObservableObject {
     // Before, the status read every file on the interface and the app froze while a folder downloaded.
     // The files that aren't text (images, zips…) are given as their git id (GitHash.shaPrefix), kept in a
     // cache with their date and size, so a big image isn't read again at every check.
-    func loadFilesForGit(_ done: @escaping (_ files: [String: String], _ pending: Set<String>) -> Void) {
+    // left: another folder was opened in the meantime
+    func loadFilesForGit(_ done: @escaping (_ files: [String: String], _ pending: Set<String>) -> Void, left: (() -> Void)? = nil) {
         let list = names
         let docs = documents
         let cached = contents
@@ -1103,7 +1104,7 @@ final class Workspace: ObservableObject {
                 }
             }
             DispatchQueue.main.async {
-                guard let self = self, self.root == base else { return }
+                guard let self = self, self.root == base else { left?(); return }
                 done(out, pending)
             }
         }

@@ -2381,6 +2381,9 @@ struct GitHooks: ViewModifier {
                 view.git.scheduleStatus(view.ws, delay: 0.3)
                 ExtensionHost.shared.folderChanged()
             }
+            // a file changed without the editor (the AI, a program, an extension): the list and the M in Explorer follow
+            .onReceive(NotificationCenter.default.publisher(for: .workspaceSaved)) { _ in view.git.scheduleStatus(view.ws, delay: 0.3) }
+            .onReceive(NotificationCenter.default.publisher(for: .workspaceFilesWritten)) { _ in view.git.scheduleStatus(view.ws, delay: 0.3) }
             .onChange(of: info) { _, m in
                 guard let m = m else { return }
                 view.ws.notice = m
