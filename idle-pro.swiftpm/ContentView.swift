@@ -2298,6 +2298,7 @@ struct WorkbenchChanges: ViewModifier {
             .onChange(of: names) { _, _ in view.pruneGroups() }
             .onChange(of: scenePhase) { _, phase in view.handleScene(phase) }
             .modifier(GitHooks(view: view))
+            .modifier(GroupHooks(view: view))
             .onChange(of: view.extensions.revealTick) { _, _ in view.applyExtensionReveal() }
     }
     

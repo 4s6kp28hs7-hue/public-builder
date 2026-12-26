@@ -584,6 +584,9 @@ extension CodeTextView {
 
     // Scrolls so that a line is the first one on screen and puts the cursor there
     func revealLineAtTop(_ n: Int) {
+        guard n >= 1, n <= lineStarts.count else { return }
+        // up to a screen under it: before, the height of a long file is only an estimate
+        layoutManager.ensureLayout(forCharacterRange: NSRange(location: 0, length: min(lineStarts[min(n + 80, lineStarts.count) - 1] + 1, textStorage.length)))
         guard let r = lineRect(n) else { return }
         let maxOffset = max(0, contentSize.height - bounds.height)
         setContentOffset(CGPoint(x: 0, y: min(max(r.minY - 2, 0), maxOffset)), animated: true)

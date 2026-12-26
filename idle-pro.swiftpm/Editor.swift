@@ -1212,9 +1212,47 @@ final class CodeTextView: UITextView, NSTextStorageDelegate {
         if end > lr.location, end <= ns.length, ns.character(at: end - 1) == 10 { end -= 1 }
         if isEditable { becomeFirstResponder() }
         selectedRange = NSRange(location: end, length: 0)
-        if let r = lineRect(cur) {
-            scrollRectToVisible(r.offsetBy(dx: 0, dy: textContainerInset.top).insetBy(dx: 0, dy: -60), animated: true)
+        bring(cur)
+    }
+
+    // Scrolls to a line that isn't on screen, in the middle like VS Code. In a long file UIKit only has an estimate of the
+    // height until the text is laid out, and its own scrolling stopped far before the line (408 instead of 2100): the
+    // text is laid out up to there, and the place is checked again when the size is the real one
+    // margin: how far from the edges it has to be (0: only when it can't be seen, so typing never moves the text)
+    func bring(_ n: Int, margin: CGFloat = 44) {
+        topWork?.cancel()                   // a line to go back to after a change of width: this one wins
+        topWork = nil
+        bringing += 1
+        let me = bringing
+        placeInView(n, margin)
+        for wait in [0.06, 0.3] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+                guard let self = self, self.bringing == me, !self.isTracking, !self.isDecelerating else { return }
+                self.placeInView(n, margin)
+            }
         }
+    }
+
+    private func placeInView(_ n: Int, _ room: CGFloat) {
+        guard n >= 1, n <= lineStarts.count, bounds.height > 0 else { return }
+        let len = textStorage.length
+        // some lines more, so there is text under it
+        let last = min(n + 80, lineStarts.count)
+        if len > 0 { layoutManager.ensureLayout(forCharacterRange: NSRange(location: 0, length: min(lineStarts[last - 1] + 1, len))) }
+        guard let r = lineRect(n) else { return }
+        let top = r.minY + textContainerInset.top
+        let margin = min(room, bounds.height / 5)
+        if top >= contentOffset.y + (n == 1 ? 0 : min(margin, top)), top + Highlighter.lineHeight <= contentOffset.y + bounds.height - margin { return }
+        let end = layoutManager.usedRect(for: textContainer).maxY + textContainerInset.top + textContainerInset.bottom
+        let y = min(max(0, top - bounds.height / 2 + Highlighter.lineHeight), max(0, end - bounds.height))
+        if abs(contentOffset.y - y) > 1 { setContentOffset(CGPoint(x: 0, y: y), animated: false) }
+    }
+
+    // search, extensions, the selection of the AI: the same correction
+    override func scrollRangeToVisible(_ range: NSRange) {
+        super.scrollRangeToVisible(range)
+        let n = line(forChar: min(max(0, range.location), textStorage.length))
+        if textStorage.length > 6000 { bring(n, margin: 0) }
     }
     
     // MARK: Taps, lines, highlight
@@ -1321,9 +1359,7 @@ final class CodeTextView: UITextView, NSTextStorageDelegate {
     }
     
     func scrollToCurrent() {
-        guard let l = currentLine, let r = lineRect(l) else { return }
-        let rr = r.offsetBy(dx: 0, dy: textContainerInset.top).insetBy(dx: 0, dy: -40)
-        scrollRectToVisible(rr, animated: true)
+        if let l = currentLine { bring(l) }
     }
     
     // The margin is redrawn only when width or content height change, not on every scroll
@@ -1359,6 +1395,7 @@ final class CodeTextView: UITextView, NSTextStorageDelegate {
     private var topLine: (line: Int, delta: CGFloat)?
     private var topWidth: CGFloat = 0
     private var topWork: DispatchWorkItem?
+    private var bringing = 0
 
     private func keepTopLine() {
         let w = bounds.width

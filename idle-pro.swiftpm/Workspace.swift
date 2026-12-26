@@ -401,6 +401,7 @@ final class Workspace: ObservableObject {
         }
         if openNames.isEmpty { restoreTabs() }
         if openNames.isEmpty, let f = names.first(where: Workspace.isPython) ?? names.first { open(f) }
+        readGroups()
     }
     
     private func restoreTabs() {
@@ -414,6 +415,40 @@ final class Workspace: ObservableObject {
         saveTabs()
     }
     
+    // MARK: The split editors, found again at the next launch (EditorGroups.swift)
+
+    struct SavedGroups: Equatable {
+        var layout: String
+        var focused: Int
+        var groups: [[String]]
+        var active: [String]
+    }
+
+    @Published private(set) var savedGroups: SavedGroups?
+    private var groupsOf: String?           // the folder whose groups were read: until then nothing is written over them
+    private var groupsKey: String { "ws.groups." + steadyPath }
+
+    private func readGroups() {
+        guard groupsOf != groupsKey else { return }
+        groupsOf = groupsKey
+        guard let d = UserDefaults.standard.dictionary(forKey: groupsKey), let layout = d["layout"] as? String,
+              let lists = d["groups"] as? [[String]], let active = d["active"] as? [String],
+              lists.count > 1, lists.count == active.count else { savedGroups = nil; return }
+        // only the files that are here: a text not read yet would look like an empty file
+        let kept = lists.map { $0.filter { isListed($0) && Workspace.isOnDevice(url($0)) } }
+        for n in Set(kept.joined()) where contents[n] == nil && Workspace.isText(n) {
+            if let c = Workspace.quickRead(url(n)) { contents[n] = c }
+        }
+        let ready = kept.map { $0.filter { contents[$0] != nil || !Workspace.isText($0) } }
+        savedGroups = SavedGroups(layout: layout, focused: d["focused"] as? Int ?? 0, groups: ready, active: active)
+    }
+
+    func saveGroups(_ g: SavedGroups) {
+        guard groupsOf == groupsKey else { return }
+        if g.groups.count < 2 { UserDefaults.standard.removeObject(forKey: groupsKey); return }
+        UserDefaults.standard.set(["layout": g.layout, "focused": g.focused, "groups": g.groups, "active": g.active] as [String: Any], forKey: groupsKey)
+    }
+
     private struct LegacyFile: Codable { var id: UUID; var name: String; var content: String }
     
     private func migrateLegacy() {

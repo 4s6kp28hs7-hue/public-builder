@@ -771,8 +771,11 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
     
     async function restorePip(spec) {
       if (!spec) return;
-      const lock = spec.lock || [];
       const wheels = spec.wheels || [];
+      // micropip also lists its own downloads among the packages of Pyodide: those come back from their wheel
+      const plain = t => String(t).toLowerCase().split("-").join("_").split(".").join("_");
+      const saved = wheels.map(u => plain(String(u).split("/").pop()));
+      const lock = (spec.lock || []).filter(n => !saved.some(w => w.startsWith(plain(n) + "_")));
       if (lock.length === 0 && wheels.length === 0) return;
       const failed = [];
       // one library that can't be loaded (removed, or saved with a wrong name) must not stop the others:

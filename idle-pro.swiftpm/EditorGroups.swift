@@ -74,6 +74,35 @@ extension ContentView {
         groups[focusedGroup].activeSpecial = activeSpecial
     }
 
+    // The groups of the last time in this folder. The focused one is already in the workspace (its tabs)
+    func restoreGroups() {
+        guard let s = ws.savedGroups, groups.count == 1, s.groups.indices.contains(s.focused) else { return }
+        var gs: [EditorGroupState] = []
+        var at = 0
+        for (i, list) in s.groups.enumerated() {
+            if i == s.focused {
+                at = gs.count
+                var g = groups[0]
+                g.openNames = ws.openNames
+                g.active = ws.activeName
+                gs.append(g)
+            } else if !list.isEmpty {
+                gs.append(EditorGroupState(openNames: list, active: list.contains(s.active[i]) ? s.active[i] : list[0]))
+            }
+        }
+        guard gs.count > 1 else { return }
+        groups = gs
+        focusedGroup = at
+        let l = EditorLayout(rawValue: s.layout) ?? .twoColumns
+        editorLayout = l.count == gs.count ? l : (gs.count == 2 ? .twoColumns : (gs.count == 3 ? .threeColumns : .grid))
+    }
+
+    func saveGroups() {
+        ws.saveGroups(Workspace.SavedGroups(layout: editorLayout.rawValue, focused: focusedGroup,
+                                            groups: groups.indices.map { openNames(of: $0) },
+                                            active: groups.indices.map { activeName(of: $0) ?? "" }))
+    }
+
     // The special tabs of a group (the focused one keeps them in specials / activeSpecial)
     func specials(of i: Int) -> [SpecialTab] {
         i == focusedGroup ? specials : (groups.indices.contains(i) ? groups[i].specials : [])
@@ -351,5 +380,19 @@ extension ContentView {
     // a group left with no tab at all closes (like VS Code)
     func closeFocusedGroupIfEmpty() {
         if groups.count > 1 && ws.openNames.isEmpty && specials.isEmpty { removeGroup(focusedGroup) }
+    }
+}
+
+// The split editors are saved at every change and found again at the next launch
+struct GroupHooks: ViewModifier {
+    let view: ContentView
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { view.restoreGroups() }
+            .onChange(of: view.ws.savedGroups) { _, _ in view.restoreGroups() }
+            .onChange(of: view.groups) { _, _ in view.saveGroups() }
+            .onChange(of: view.focusedGroup) { _, _ in view.saveGroups() }
+            .onChange(of: view.editorLayout) { _, _ in view.saveGroups() }
     }
 }

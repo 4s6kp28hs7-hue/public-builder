@@ -206,8 +206,9 @@ struct FindWidget: View {
                     Text(model.summary)
                         .font(.system(size: 12))
                         .foregroundStyle(model.matches.isEmpty && !model.query.isEmpty ? VS.errorFg : VS.fg)
-                        .frame(width: 74, alignment: .leading)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .frame(minWidth: 48, maxWidth: 74, alignment: .leading)
                     ActionButton(icon: .arrowUp, help: "Previous Match (⇧⌘G)", size: 22, iconSize: 14,
                                  enabled: !model.matches.isEmpty) { model.previous() }
                     ActionButton(icon: .arrowDown, help: "Next Match (⌘G)", size: 22, iconSize: 14,
@@ -271,7 +272,8 @@ struct FindWidget: View {
             trailing()
         }
         .padding(.horizontal, 5)
-        .frame(width: 236, height: 24)
+        .frame(minWidth: 90, maxWidth: 236)          // a narrow editor (split, chat open): the field gets shorter
+        .frame(height: 24)
         .background(VS.input)
         .overlay(RoundedRectangle(cornerRadius: 2).stroke(focus.wrappedValue ? VS.accent : VS.inputBorder, lineWidth: 1))
     }
@@ -284,6 +286,7 @@ struct FindOverlay: View {
         if model.visible {
             FindWidget(model: model)
                 .padding(.top, 2)
+                .padding(.leading, 6)
                 .padding(.trailing, 18)
         }
     }
