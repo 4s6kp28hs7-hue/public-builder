@@ -1,0 +1,44 @@
+build-156
+Dict {
+    CFBundlePrimaryIcon = Dict {
+        CFBundleIconFiles = Array {
+            AppIcon60x60
+        }
+        CFBundleIconName = AppIcon
+    }
+}
+AppIcon60x60@2x.png
+AppIcon76x76@2x~ipad.png
+Assets.car
+2026-12-26 18:20:20.355 AssetCatalogSimulatorAgent[1910:10428] The filter 'CIPortraitEffectSpillCorrection' is not implemented in the bundle at /Library/Developer/CoreSimulator/Volumes/iOS_23C54/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS 26.2.simruntime/Contents/Resources/RuntimeRoot/System/Library/CoreImage/PortraitFilters.cifilter.
+/* com.apple.actool.compilation-results */
+/var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/T/tmp.VKUmdQY9jK/icon.plist
+/var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/T/tmp.VKUmdQY9jK/out/AppIcon60x60@2x.png
+/var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/T/tmp.VKUmdQY9jK/out/AppIcon76x76@2x~ipad.png
+/var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/T/tmp.VKUmdQY9jK/out/Assets.car
+
+CoreUI: Expecting a kCSIElementSignature but didn't find it: 'AppIcon_Assets/Gradient-2'
+carutil: couldn't materialize rendition 'AppIcon_Assets/Gradient-2' skipping
+CoreUI: Expecting a kCSIElementSignature but didn't find it: 'AppIcon_Assets/Gradient-1'
+carutil: couldn't materialize rendition 'AppIcon_Assets/Gradient-1' skipping
+CoreUI: Expecting a kCSIElementSignature but didn't find it: 'IconGroup'
+carutil: couldn't materialize rendition 'AppIcon/Group' skipping
+CoreUI: Expecting a kCSIElementSignature but didn't find it: 'IconGroup'
+carutil: couldn't materialize rendition 'AppIcon/Group 2' skipping
+CoreUI: Expecting a kCSIElementSignature but didn't find it: 'AppIcon.iconstack'
+carutil: couldn't materialize rendition 'AppIcon' skipping
+CoreUI: Expecting a kCSIElementSignature but didn't find it: 'IconGroup'
+carutil: couldn't materialize rendition 'AppIcon/Group' skipping
+CoreUI: Expecting a kCSIElementSignature but didn't find it: 'IconGroup'
+carutil: couldn't materialize rendition 'AppIcon/Group 2' skipping
+CoreUI: Expecting a kCSIElementSignature but didn't find it: 'AppIcon.iconstack'
+carutil: couldn't materialize rendition 'AppIcon' skipping
+CoreUI: Expecting a kCSIElementSignature but didn't find it: 'IconGroup'
+carutil: couldn't materialize rendition 'AppIcon/Group' skipping
+CoreUI: Expecting a kCSIElementSignature but didn't find it: 'IconGroup'
+carutil: couldn't materialize rendition 'AppIcon/Group 2' skipping
+CoreUI: Expecting a kCSIElementSignature but didn't find it: 'AppIcon.iconstack'
+carutil: couldn't materialize rendition 'AppIcon' skipping
+Immagini prima:       29, dopo:       41
+error: mancano nel catalogo nuovo:
+__PresetAccentColor
