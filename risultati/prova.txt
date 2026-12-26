@@ -1,21 +1,49 @@
 -rw-r--r--  1 runner  wheel  35820472 Dec 26 18:53 /tmp/a/Payload/Idle.app/Assets.car
-2026-12-26 19:33:56.695 AssetCatalogSimulatorAgent[1555:8349] The filter 'CIPortraitEffectSpillCorrection' is not implemented in the bundle at /Library/Developer/CoreSimulator/Volumes/iOS_23C54/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS 26.2.simruntime/Contents/Resources/RuntimeRoot/System/Library/CoreImage/PortraitFilters.cifilter.
+2026-12-26 19:37:18.707 AssetCatalogSimulatorAgent[1540:8146] The filter 'CIPortraitEffectSpillCorrection' is not implemented in the bundle at /Library/Developer/CoreSimulator/Volumes/iOS_23C54/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS 26.2.simruntime/Contents/Resources/RuntimeRoot/System/Library/CoreImage/PortraitFilters.cifilter.
 /* com.apple.actool.compilation-results */
-/var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/T/tmp.utz4WRwEFR/icon.plist
-/var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/T/tmp.utz4WRwEFR/out/AppIcon60x60@2x.png
-/var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/T/tmp.utz4WRwEFR/out/AppIcon76x76@2x~ipad.png
-/var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/T/tmp.utz4WRwEFR/out/Assets.car
+/var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/T/tmp.XaNvukj5O3/icon.plist
+/var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/T/tmp.XaNvukj5O3/out/AppIcon60x60@2x.png
+/var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/T/tmp.XaNvukj5O3/out/AppIcon76x76@2x~ipad.png
+/var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/T/tmp.XaNvukj5O3/out/Assets.car
 
 Immagini prima:       42, dopo:      154
-error: mancano nel catalogo nuovo:
-AppIcon_Assets/Color-1
-AppIcon_Assets/Color-2
-AppIcon_Assets/Color-3
-AppIcon_Assets/Color-4
-AppIcon_Assets/Color-5
-AppIcon_Assets/Color-6
-AppIcon_Assets/Color-7
-AppIcon_Assets/Gradient-1
-AppIcon_Assets/Gradient-2
-AppIcon_Assets/corto
-AppIcon_Assets/lungo
+Dict {
+    CFBundleAlternateIcons = Dict {
+        AppIconVSCodeBlue = Dict {
+            CFBundleIconName = AppIconVSCodeBlue
+        }
+        AppIconOrange = Dict {
+            CFBundleIconName = AppIconOrange
+        }
+        AppIconPurple = Dict {
+            CFBundleIconName = AppIconPurple
+        }
+        AppIconGreen = Dict {
+            CFBundleIconName = AppIconGreen
+        }
+        AppIconYellow = Dict {
+            CFBundleIconName = AppIconYellow
+        }
+        AppIconPink = Dict {
+            CFBundleIconName = AppIconPink
+        }
+        AppIconTeal = Dict {
+            CFBundleIconName = AppIconTeal
+        }
+        AppIconRed = Dict {
+            CFBundleIconName = AppIconRed
+        }
+    }
+    CFBundlePrimaryIcon = Dict {
+        CFBundleIconFiles = Array {
+            AppIcon60x60
+        }
+        CFBundleIconName = AppIcon
+    }
+}
+Icone colorate: 8
+Icona di Icon Composer nell'app: ok
+/tmp/a/Payload/Idle.app/Info.plist: OK
+-rw-r--r--  1 runner  wheel     10170 Dec 26 19:38 AppIcon60x60@2x.png
+-rw-r--r--  1 runner  wheel     14508 Dec 26 19:38 AppIcon76x76@2x~ipad.png
+-rw-r--r--  1 runner  wheel  55329304 Dec 26 19:38 Assets.car
