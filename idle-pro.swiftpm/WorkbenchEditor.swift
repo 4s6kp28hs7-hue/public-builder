@@ -835,8 +835,8 @@ extension ContentView {
     private func panelTabLabel(_ t: PanelTab) -> some View {
         PanelTabLabel(title: t.title, active: panelTab == t,
                       badge: t == .problems && py.errorLine != nil ? "1"
-                        : (t == .testResults && tests.failedCount > 0 ? "\(tests.failedCount)" : nil)) { panelTab = t }
-            .agentControl("panel.tab:" + t.rawValue, t.title, role: "tab", selected: panelTab == t) { panelTab = t }
+                        : (t == .testResults && tests.failedCount > 0 ? "\(tests.failedCount)" : nil)) { panelTab = t; freeThePanel() }
+            .agentControl("panel.tab:" + t.rawValue, t.title, role: "tab", selected: panelTab == t) { panelTab = t; freeThePanel() }
     }
     
     private func panelOverflow() -> [VSMenuItem] {

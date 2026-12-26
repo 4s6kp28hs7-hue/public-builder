@@ -972,8 +972,8 @@ struct ContentView: View {
         let modern = settings.modernLayout
         let maxPanel = max(120, size.height - VS.titleBarHeight - VS.statusBarHeight - 110)
         // while the code is written with the keyboard on screen, the room goes to the code (one line was left)
-        let most = keys.overCode ? min(maxPanel, max(100, (size.height - VS.titleBarHeight - VS.statusBarHeight) * 0.3)) : maxPanel
-        let h = panelMaximized && !keys.overCode ? maxPanel : min(max(CGFloat(panelHeight), 90), most)
+        // of the panel only the tabs stay: Run or a tap on one of them closes the keyboard and it is back (freeThePanel)
+        let h = keys.overCode ? VS.titleBarHeight : (panelMaximized ? maxPanel : min(max(CGFloat(panelHeight), 90), maxPanel))
         return VStack(spacing: modern ? VS.cardGap : 0) {
             editorGroup
                 .frame(maxHeight: .infinity)
@@ -1320,6 +1320,11 @@ struct ContentView: View {
         } else {
             editor.goTo(line: line)
         }
+    }
+
+    // the panel is needed while the keyboard leaves only its tabs
+    func freeThePanel() {
+        if keys.overCode { editor.dismissKeyboard() }
     }
 
     func goToError() {

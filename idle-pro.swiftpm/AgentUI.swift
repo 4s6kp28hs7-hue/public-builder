@@ -1696,15 +1696,12 @@ final class AgentStopBar: UIView {
             w.addSubview(self)
             NSLayoutConstraint.activate([
                 centerXAnchor.constraint(equalTo: w.centerXAnchor),
-                bottomAnchor.constraint(lessThanOrEqualTo: w.safeAreaLayoutGuide.bottomAnchor, constant: -34),
-                // over the keyboard on screen, which hid the Stop button
-                bottomAnchor.constraint(lessThanOrEqualTo: w.keyboardLayoutGuide.topAnchor, constant: -34),
             ])
-            let low = bottomAnchor.constraint(equalTo: w.bottomAnchor)
-            low.priority = .defaultLow
-            low.isActive = true
+            low = bottomAnchor.constraint(equalTo: w.bottomAnchor)
+            low?.isActive = true
         }
         w.bringSubviewToFront(self)
+        keepOverKeyboard()
         refreshList()
         UIView.animate(withDuration: 0.2) { self.alpha = 1 }
     }
@@ -1716,6 +1713,16 @@ final class AgentStopBar: UIView {
         UIView.animate(withDuration: 0.25, animations: { self.alpha = 0 }) { _ in
             if self.alpha < 0.01 { self.removeFromSuperview() }
         }
+    }
+
+    // over the keyboard on screen, which hid the Stop button (the keyboard guide of a window doesn't follow it)
+    private var low: NSLayoutConstraint?
+    func keepOverKeyboard() {
+        guard let w = superview as? UIWindow else { return }
+        let c = -(max(w.safeAreaInsets.bottom, ScreenKeyboard.shared.cover) + 34)
+        guard low?.constant != c else { return }
+        low?.constant = c
+        if alpha > 0 { UIView.animate(withDuration: 0.2) { w.layoutIfNeeded() } }
     }
 
     @objc private func toggleList() {
@@ -1777,6 +1784,8 @@ final class AgentOverlay {
         bar.show(in: w, halted: a.halted, text: text, steps: a.plan, step: a.planStep)
     }
 
+    func keyboardMoved() { bar.keepOverKeyboard() }
+
     func bringBarToFront(in w: UIWindow) {
         if bar.superview === w { w.bringSubviewToFront(bar) }
     }
@@ -1794,7 +1803,7 @@ final class AgentOverlay {
         l.layer.borderColor = AgentPointerView.orange.cgColor
         l.sizeToFit()
         l.frame.size.height = 44
-        l.center = CGPoint(x: w.bounds.midX, y: min(w.bounds.maxY - w.safeAreaInsets.bottom, w.keyboardLayoutGuide.layoutFrame.minY) - 100)
+        l.center = CGPoint(x: w.bounds.midX, y: w.bounds.maxY - max(w.safeAreaInsets.bottom, ScreenKeyboard.shared.cover) - 100)
         l.isUserInteractionEnabled = false
         w.addSubview(l)
         UIView.animate(withDuration: 0.3, delay: 1.0, options: []) { l.alpha = 0 } completion: { _ in l.removeFromSuperview() }

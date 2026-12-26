@@ -1396,6 +1396,7 @@ final class CodeTextView: UITextView, NSTextStorageDelegate {
     private var topWidth: CGFloat = 0
     private var topWork: DispatchWorkItem?
     private var bringing = 0
+    private var drawnHeight: CGFloat = 0
 
     private func keepTopLine() {
         let w = bounds.width
@@ -1419,6 +1420,23 @@ final class CodeTextView: UITextView, NSTextStorageDelegate {
         topLine = lineRect(n).map { (n, y - $0.minY) }
     }
 
+    var place: EditorPlaces.Place {
+        EditorPlaces.Place(selection: selectedRange, line: topLine?.line ?? 1, delta: topLine?.delta ?? 0)
+    }
+
+    func goBack(to p: EditorPlaces.Place) {
+        let len = textStorage.length
+        let at = min(p.selection.location, len)
+        selectedRange = NSRange(location: at, length: min(p.selection.length, len - at))
+        guard p.line > 1 else { return }
+        let t = (line: min(p.line, lineStarts.count), delta: p.delta)
+        topLine = t
+        // when it has its size (goTo, asked a moment later, wins: bring cancels this)
+        let work = DispatchWorkItem { [weak self] in self?.returnTo(t, again: true) }
+        topWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03, execute: work)
+    }
+
     private func returnTo(_ t: (line: Int, delta: CGFloat), again: Bool) {
         guard !isTracking, !isDecelerating, t.line <= lineStarts.count else { topWork = nil; return }
         layoutManager.ensureLayout(forCharacterRange: NSRange(location: 0, length: min(lineStarts[t.line - 1] + 1, textStorage.length)))
@@ -1435,6 +1453,18 @@ final class CodeTextView: UITextView, NSTextStorageDelegate {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        if bounds.height != drawnHeight {
+            // the keyboard or the panel moves with an animation: the numbers and the guides of the last lines were
+            // left out, so they are drawn again when it's over
+            drawnHeight = bounds.height
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                guard let self = self else { return }
+                self.positionOverlays()
+                self.gutter.setNeedsDisplay()
+                self.guides.setNeedsDisplay()
+                self.minimap.setNeedsDisplay()
+            }
+        }
         keepTopLine()
         positionOverlays()
         let key = CGSize(width: bounds.width, height: max(contentSize.height, bounds.height))
@@ -1859,6 +1889,17 @@ final class EditorController: ObservableObject {
     }
 }
 
+// Where each file was left: another tab, a file read again from the disk… and the editor came back at the first line
+@MainActor
+enum EditorPlaces {
+    struct Place {
+        var selection: NSRange
+        var line: Int           // the first one on screen
+        var delta: CGFloat
+    }
+    static var all: [String: Place] = [:]
+}
+
 struct CodeEditor: UIViewRepresentable {
     @Binding var text: String
     var breakpoints: Set<Int>
@@ -1912,6 +1953,7 @@ struct CodeEditor: UIViewRepresentable {
         tv.applyFontSize(CGFloat(SettingsStore.shared.editorFontSize))
         Highlighter.apply(to: tv.textStorage, plain: plainText, language: language)
         tv.pendingEdit = nil
+        if let p = EditorPlaces.all[fileName] { tv.goBack(to: p) }
         context.coordinator.synced = text
         tv.autoFocus = focused && GCKeyboard.coalesced != nil      // a split editor that comes back isn't the one in use
         tv.completionHandler = { [weak controller] k in controller?.handleKey(k) ?? false }
@@ -1928,6 +1970,10 @@ struct CodeEditor: UIViewRepresentable {
         return tv
     }
     
+    static func dismantleUIView(_ tv: CodeTextView, coordinator: Coordinator) {
+        if !tv.lensFile.isEmpty { EditorPlaces.all[tv.lensFile] = tv.place }
+    }
+
     func updateUIView(_ tv: CodeTextView, context: Context) {
         LaunchGuard.mark("code editor: update")
         context.coordinator.parent = self

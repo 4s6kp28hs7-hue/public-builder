@@ -180,6 +180,7 @@ struct SimulatedWindow: ViewModifier {
 final class ScreenKeyboard: ObservableObject {
     static let shared = ScreenKeyboard()
     @Published private(set) var overCode = false
+    private(set) var cover: CGFloat = 0         // how much of the screen it takes, from the bottom (0: closed or floating)
     private var shown = false
     private var inCode = false
     private var seen: [NSObjectProtocol] = []
@@ -189,10 +190,12 @@ final class ScreenKeyboard: ObservableObject {
             guard let f = (n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else { return }
             let screen = (n.object as? UIScreen)?.bounds.height ?? UIScreen.main.bounds.height
             // the floating keyboard covers nothing: it doesn't reach the bottom
-            self?.shown = f.maxY >= screen - 1 && screen - f.minY > 180
+            let docked = f.maxY >= screen - 1
+            self?.cover = docked ? max(0, screen - f.minY) : 0
+            self?.shown = docked && screen - f.minY > 180
             self?.update()
         }
-        hear(UIResponder.keyboardWillHideNotification) { [weak self] _ in self?.shown = false; self?.update() }
+        hear(UIResponder.keyboardWillHideNotification) { [weak self] _ in self?.cover = 0; self?.shown = false; self?.update() }
         hear(UITextView.textDidBeginEditingNotification) { [weak self] n in self?.inCode = n.object is CodeTextView; self?.update() }
         hear(UITextField.textDidBeginEditingNotification) { [weak self] _ in self?.inCode = false; self?.update() }
         hear(UITextView.textDidEndEditingNotification) { [weak self] n in
@@ -207,6 +210,7 @@ final class ScreenKeyboard: ObservableObject {
     }
 
     private func update() {
+        AgentOverlay.shared.keyboardMoved()
         let now = shown && inCode
         if now != overCode { withAnimation(.easeOut(duration: 0.2)) { overCode = now } }
     }
