@@ -100,6 +100,7 @@ final class Workspace: ObservableObject {
     @Published var isExternal = false
     @Published var isICloud = false
     @Published var reloadToken = 0
+    @Published var notebooksAsText: Set<String> = []       // broken notebooks opened as text, until they are opened again
     @Published var notice: String?
     // Remote - SSH: the folder is a copy of a remote one; every change is sent back (RemoteSession)
     @Published private(set) var remoteTitle: String?
@@ -1196,7 +1197,10 @@ final class Workspace: ObservableObject {
                 loadInBackground(name)
             }
         }
-        if !openNames.contains(name) { openNames.append(name) }
+        if !openNames.contains(name) {
+            openNames.append(name)
+            if notebooksAsText.contains(name) { notebooksAsText.remove(name) }
+        }
         activeName = name
         reveal(name)
     }

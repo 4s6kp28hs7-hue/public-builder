@@ -201,7 +201,7 @@ extension AgentTools {
             return AgentResult(text: windowState?() ?? "\(AppInfo.forAI) is open on the folder \(ws.folderTitle).")
 
         case "app_screenshot":
-            return AgentUI.shared.screenshot(marks: input["marks"] as? Bool ?? false)
+            return await AgentUI.shared.screenshot(marks: input["marks"] as? Bool ?? false)
 
         case "search_files":
             return searchFiles(input, ws: ws)
@@ -233,6 +233,7 @@ extension AgentTools {
 
         case "notebook_read":
             guard ws.names.contains(path) else { return AgentResult(text: "There is no file \(path).", isError: true) }
+            if !NotebookFile.readable(ws.readText(path)) { return AgentResult(text: AgentTools.brokenNotebook(path), isError: true) }
             let cells = NotebookModel.opened(path)?.cells ?? NotebookFile.parse(ws.readText(path)).cells
             return AgentResult(text: AgentTools.describe(cells), detail: "\(cells.count) cells")
 
@@ -358,8 +359,14 @@ extension AgentTools {
         return out.joined(separator: "\n")
     }
 
+    private static func brokenNotebook(_ path: String) -> String {
+        "\(path) isn't a notebook the app can read (broken JSON, or a format older than nbformat 4). It wasn't changed: " +
+        "read_file shows its text, and edit_file can fix it."
+    }
+
     private func notebookEdit(_ input: [String: Any], path: String, ws: Workspace) -> AgentResult {
         guard ws.names.contains(path), path.hasSuffix(".ipynb") else { return AgentResult(text: "There is no notebook \(path).", isError: true) }
+        guard NotebookFile.readable(ws.readText(path)) else { return AgentResult(text: AgentTools.brokenNotebook(path), isError: true) }
         let action = input["action"] as? String ?? ""
         let source = input["source"] as? String ?? ""
         let markdown = (input["cell_type"] as? String) == "markdown"
@@ -378,7 +385,7 @@ extension AgentTools {
             guard let i = index, cells.indices.contains(i) else { return AgentResult(text: "There is no cell \(index ?? -1).", isError: true) }
             cells[i].source = source
             if input["cell_type"] != nil { cells[i].markdown = markdown }
-            cells[i].outputs = []
+            cells[i].setOutputs([])
         case "insert":
             var c = NBCell()
             c.markdown = markdown
@@ -397,6 +404,7 @@ extension AgentTools {
 
     private func notebookRun(_ input: [String: Any], path: String, ws: Workspace) async -> AgentResult {
         guard ws.names.contains(path), path.hasSuffix(".ipynb") else { return AgentResult(text: "There is no notebook \(path).", isError: true) }
+        guard NotebookFile.readable(ws.readText(path)) else { return AgentResult(text: AgentTools.brokenNotebook(path), isError: true) }
         // the notebook runs where the user sees it
         if NotebookModel.opened(path) == nil { openFile?(path, nil) }
         var model: NotebookModel?

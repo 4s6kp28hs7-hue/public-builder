@@ -631,9 +631,9 @@ extension ContentView {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(VS.editor)
             .agentControl("editor.loading:\(name)", "Downloading \(Workspace.displayName(name)) from iCloud", role: "text", enabled: false, action: nil)
-        } else if let name = name, Workspace.ext(name) == "ipynb" {
+        } else if let name = name, Workspace.ext(name) == "ipynb", !ws.notebooksAsText.contains(name) {
             // Jupyter notebook: cells, outputs, its own variables
-            NotebookHost(name: name, ws: ws, py: py)
+            NotebookHost(name: name, ws: ws, py: py, openAsText: { ws.notebooksAsText.insert(name) })
                 .id("nb#\(name)#\(ws.reloadToken)")
                 .simultaneousGesture(TapGesture().onEnded { focusGroup(i) })
         } else if let name = name {
@@ -797,28 +797,16 @@ extension ContentView {
     func panelView(_ f: WindowFrames) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                // like VS Code: when the tabs don't fit, the active one stays and the others go in "…"
+                // like VS Code: only the tabs that don't fit go in "…", from the last one; the active one stays
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 0) {
-                        ForEach(PanelTab.allCases, id: \.self) { t in panelTabLabel(t) }
-                        ForEach(extPanelViews) { v in extPanelTabLabel(v) }
-                    }
-                    .fixedSize()
-                    HStack(spacing: 0) {
-                        if panelTab == .ext, let v = extPanelViews.first(where: { $0.id == extensions.activePanel }) {
-                            extPanelTabLabel(v)
-                        } else {
-                            panelTabLabel(panelTab)
-                        }
-                        MenuButton(id: "panel.more", agentLabel: "More Views of the panel", items: { panelOverflow() }) { open in
-                            Codicon(.ellipsis, size: 16)
-                                .frame(width: 22, height: 22)
-                                .background(open ? Color(hex: 0x5A5D5E).opacity(0.31) : Color.clear,
-                                            in: RoundedRectangle(cornerRadius: 5))
-                        }
-                        .help("More Views")
-                    }
-                    .fixedSize()
+                    panelTabs(PanelTab.allCases.count + extPanelViews.count)
+                    if !extPanelViews.isEmpty { panelTabs(PanelTab.allCases.count) }
+                    panelTabs(5)
+                    panelTabs(4)
+                    panelTabs(3)
+                    panelTabs(2)
+                    panelTabs(1)
+                    panelTabs(0)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 panelActions(f)
@@ -834,6 +822,30 @@ extension ContentView {
         .edgeLine(panelEdge(f.position), !VS.modern)
     }
 
+    // The first `count` tabs of the panel (then the views of the extensions), the active one, and "…" with the others
+    private func panelTabs(_ count: Int) -> some View {
+        let shown = Array(PanelTab.allCases.prefix(count))
+        let ext = Array(extPanelViews.prefix(max(0, count - PanelTab.allCases.count)))
+        let activeExt = panelTab == .ext ? extPanelViews.first { $0.id == extensions.activePanel } : nil
+        let hidden = shown.count < PanelTab.allCases.count || ext.count < extPanelViews.count
+        return HStack(spacing: 0) {
+            ForEach(shown, id: \.self) { t in panelTabLabel(t) }
+            if panelTab != .ext, !shown.contains(panelTab) { panelTabLabel(panelTab) }
+            ForEach(ext) { v in extPanelTabLabel(v) }
+            if let v = activeExt, !ext.contains(where: { $0.id == v.id }) { extPanelTabLabel(v) }
+            if hidden {
+                MenuButton(id: "panel.more", agentLabel: "More Views of the panel", items: { panelOverflow(shown, ext) }) { open in
+                    Codicon(.ellipsis, size: 16)
+                        .frame(width: 22, height: 22)
+                        .background(open ? Color(hex: 0x5A5D5E).opacity(0.31) : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 5))
+                }
+                .help("More Views")
+            }
+        }
+        .fixedSize()
+    }
+
     private func panelTabLabel(_ t: PanelTab) -> some View {
         PanelTabLabel(title: t.title, active: panelTab == t,
                       badge: t == .problems && py.errorLine != nil ? "1"
@@ -841,10 +853,12 @@ extension ContentView {
             .agentControl("panel.tab:" + t.rawValue, t.title, role: "tab", selected: panelTab == t) { panelTab = t; freeThePanel() }
     }
     
-    private func panelOverflow() -> [VSMenuItem] {
-        PanelTab.allCases.filter { $0 != panelTab }.map { t in
+    private func panelOverflow(_ shown: [PanelTab], _ ext: [ExtView]) -> [VSMenuItem] {
+        PanelTab.allCases.filter { $0 != panelTab && !shown.contains($0) }.map { t in
             VSMenuItem.item(t.title.capitalized) { panelTab = t }
-        } + extPanelViews.filter { !(panelTab == .ext && extensions.activePanel == $0.id) }.map { v in
+        } + extPanelViews.filter { v in
+            !(panelTab == .ext && extensions.activePanel == v.id) && !ext.contains { $0.id == v.id }
+        }.map { v in
             VSMenuItem.item(v.title) { showExtPanel(v.id) }
         }
     }

@@ -34,6 +34,27 @@ struct NBCell: Identifiable, Equatable {
     var source = ""
     var outputs: [NBOutput] = []
     var count: Int?
+    var file: NBCellFile?            // as it was in the file (nil: a cell made here)
+
+    // new outputs (or none): the ones of the file aren't written back any more
+    mutating func setOutputs(_ o: [NBOutput]) {
+        outputs = o
+        guard var j = file?.json else { return }
+        j["outputs"] = nil
+        file = NBCellFile(json: j, outputs: o)
+    }
+}
+
+// A cell as another program wrote it: what the app doesn't show (tags, attachments, raw cells, HTML tables,
+// JPEG and SVG pictures) goes back in the file when the notebook is saved
+final class NBCellFile: Equatable {
+    let json: [String: Any]
+    let outputs: [NBOutput]          // what the app read from it: if they are still these, the original ones are written
+    init(json: [String: Any], outputs: [NBOutput]) {
+        self.json = json
+        self.outputs = outputs
+    }
+    static func == (a: NBCellFile, b: NBCellFile) -> Bool { a === b }
 }
 
 // MARK: - The file
@@ -50,14 +71,24 @@ enum NotebookFile {
         s.replacingOccurrences(of: "\u{1B}\\[[0-9;]*[A-Za-z]", with: "", options: .regularExpression)
     }
 
+    // An empty file is a new notebook. A text that isn't a notebook (broken, or of an old format) must never be
+    // taken for an empty one: it would be saved over the file
+    static func readable(_ text: String) -> Bool {
+        if text.allSatisfy({ $0.isWhitespace }) { return true }
+        guard let d = text.data(using: .utf8), let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return false }
+        return o["cells"] is [[String: Any]]
+    }
+
     static func parse(_ text: String) -> (cells: [NBCell], meta: [String: Any]) {
         guard let d = text.data(using: .utf8),
               let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
               let list = o["cells"] as? [[String: Any]] else { return ([], [:]) }
         var cells: [NBCell] = []
+        var ids = Set<String>()
         for c in list {
             var cell = NBCell()
-            if let id = c["id"] as? String, !id.isEmpty { cell.id = id }
+            if let id = c["id"] as? String, !id.isEmpty, !ids.contains(id) { cell.id = id }
+            ids.insert(cell.id)
             cell.markdown = (c["cell_type"] as? String) != "code"
             cell.source = lines(c["source"])
             cell.count = c["execution_count"] as? Int
@@ -81,6 +112,7 @@ enum NotebookFile {
                     break
                 }
             }
+            cell.file = NBCellFile(json: c, outputs: cell.outputs)
             cells.append(cell)
         }
         return (cells, o["metadata"] as? [String: Any] ?? [:])
@@ -118,12 +150,19 @@ enum NotebookFile {
     static func cellJSON(_ c: NBCell) -> [String: Any] {
         var d: [String: Any] = [:]
         d["id"] = c.id
-        d["cell_type"] = c.markdown ? "markdown" : "code"
-        d["metadata"] = [String: Any]()
+        let old = c.file?.json ?? [:]
+        let raw = c.markdown && (old["cell_type"] as? String) == "raw"
+        d["cell_type"] = raw ? "raw" : (c.markdown ? "markdown" : "code")
+        d["metadata"] = old["metadata"] as? [String: Any] ?? [String: Any]()
         d["source"] = split(c.source)
+        if c.markdown, let a = old["attachments"] { d["attachments"] = a }
         guard !c.markdown else { return d }
         let count: Any = c.count.map { $0 as Any } ?? NSNull()
         d["execution_count"] = count
+        if let f = c.file, f.outputs == c.outputs, let same = f.json["outputs"] as? [[String: Any]] {
+            d["outputs"] = same
+            return d
+        }
         var outs: [[String: Any]] = []
         for o in c.outputs { outs.append(outputJSON(o, count: count)) }
         d["outputs"] = outs
@@ -184,21 +223,33 @@ final class NotebookModel: ObservableObject {
     private weak var py: PythonRunner?
     private var saveWork: DispatchWorkItem?
     private var subs: [AnyCancellable] = []
+    let unreadable: Bool                              // not a notebook the app can read: shown as it is, never written
+    private let folder: String                        // of the file: another one can have the same name
+    private var lastText: String                      // the file as this notebook read it or wrote it
 
     // the notebooks open in an editor (Claude changes and runs them there, live)
     private static var open: [String: WeakNotebook] = [:]
     static func opened(_ name: String) -> NotebookModel? { open[name]?.model }
 
+    // The notebook of a tab. The one already open goes on (the same file in two editors, a tab drawn again): each had
+    // its own cells, and the last one that saved erased the changes of the other. If the file was changed by
+    // something else (Git, the AI, another device) it is read again.
+    static func of(_ name: String, ws: Workspace, py: PythonRunner) -> NotebookModel {
+        if let m = opened(name), m.ws === ws, m.folder == ws.rootURL.path, ws.readText(name) == m.lastText { return m }
+        return NotebookModel(name: name, ws: ws, py: py)
+    }
+
     var isBusy: Bool { running != nil || !queue.isEmpty }
 
     // a change asked by Claude: replace, insert or delete a cell
     func agentEdit(action: String, index: Int?, source: String, markdown: Bool) -> Bool {
+        guard !unreadable else { return false }
         switch action {
         case "replace":
             guard let i = index, cells.indices.contains(i) else { return false }
             cells[i].source = source
             cells[i].markdown = markdown || (cells[i].markdown && source.isEmpty)
-            cells[i].outputs = []
+            cells[i].setOutputs([])
         case "insert":
             var c = NBCell()
             c.markdown = markdown
@@ -227,15 +278,15 @@ final class NotebookModel: ObservableObject {
         self.name = name
         self.ws = ws
         self.py = py
+        folder = ws.rootURL.path
         let text = ws.readText(name)
+        lastText = text
+        unreadable = !NotebookFile.readable(text)
         let parsed = NotebookFile.parse(text)
         cells = parsed.cells
         meta = parsed.meta
         counter = cells.compactMap(\.count).max() ?? 0
-        if cells.isEmpty {
-            cells = [NBCell()]
-            changed()
-        }
+        if cells.isEmpty && !unreadable { cells = [NBCell()] }      // (written with the first change)
         selected = cells.first?.id
         NotebookModel.open[name] = WeakNotebook(model: self)
         NotificationCenter.default.publisher(for: .notebookKernelRestarted)
@@ -259,12 +310,21 @@ final class NotebookModel: ObservableObject {
     // the file is written a moment after the last change (and saved like any other file)
     func changed() {
         saveWork?.cancel()
-        let w = DispatchWorkItem { [weak self] in
-            guard let self = self else { return }
-            self.ws?.setContent(self.name, NotebookFile.serialize(self.cells, meta: self.meta))
-        }
+        guard !unreadable else { return }
+        // (it holds the notebook until it's written: with the tab closed at once, the last words were lost)
+        let w = DispatchWorkItem { self.save() }
         saveWork = w
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: w)
+    }
+
+    private func save() {
+        saveWork = nil
+        // changed by something else, moved, deleted, or another folder is open: this copy is old
+        guard let ws = ws, ws.rootURL.path == folder, ws.readText(name) == lastText else { return }
+        let text = NotebookFile.serialize(cells, meta: meta)
+        guard !text.isEmpty, text != lastText else { return }
+        lastText = text
+        ws.setContent(name, text)
     }
 
     func setSource(_ id: String, _ s: String) {
@@ -302,7 +362,7 @@ final class NotebookModel: ObservableObject {
     func toggleKind(_ id: String) {
         guard let i = index(id) else { return }
         cells[i].markdown.toggle()
-        cells[i].outputs = []
+        cells[i].setOutputs([])
         cells[i].count = nil
         if cells[i].markdown { editing.insert(id) } else { editing.remove(id) }
         changed()
@@ -310,7 +370,7 @@ final class NotebookModel: ObservableObject {
 
     func clearOutputs(_ id: String? = nil) {
         for i in cells.indices where id == nil || cells[i].id == id {
-            cells[i].outputs = []
+            cells[i].setOutputs([])
             if id == nil { cells[i].count = nil }
         }
         changed()
@@ -344,7 +404,7 @@ final class NotebookModel: ObservableObject {
         guard let i = index(id), let ws = ws, let py = py else { return }
         let code = cells[i].source
         running = id
-        cells[i].outputs = []
+        cells[i].setOutputs([])
         Perf.phase = "Running a notebook cell"
         cellStart = CFAbsoluteTimeGetCurrent()
         ws.flush()
@@ -369,7 +429,7 @@ final class NotebookModel: ObservableObject {
             for img in r.images { outs.append(.image(img)) }
             if let v = r.result { outs.append(.result(v)) }
             if let e = r.error { outs.append(.error(r.ename, e)) }
-            cells[i].outputs = outs
+            cells[i].setOutputs(outs)
             if !stopped {
                 counter += 1
                 cells[i].count = counter
@@ -655,7 +715,7 @@ struct NotebookView: View {
                 case .result(let t):
                     outputText(t, color: VS.fg)
                 case .image(let b):
-                    if let d = Data(base64Encoded: b, options: .ignoreUnknownCharacters), let img = UIImage(data: d) {
+                    if let img = NotebookImages.image(b) {
                         Image(uiImage: img)
                             .resizable()
                             .interpolation(.high)
@@ -717,6 +777,25 @@ struct NotebookView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+// The pictures of the outputs, decoded once: every key typed in a cell draws the notebook again
+@MainActor
+enum NotebookImages {
+    private static let cache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 60
+        c.totalCostLimit = 64 * 1024 * 1024
+        return c
+    }()
+
+    static func image(_ base64: String) -> UIImage? {
+        let key = base64 as NSString
+        if let i = cache.object(forKey: key) { return i }
+        guard let d = Data(base64Encoded: base64, options: .ignoreUnknownCharacters), let i = UIImage(data: d) else { return nil }
+        cache.setObject(i, forKey: key, cost: d.count)
+        return i
     }
 }
 
@@ -948,12 +1027,32 @@ struct MarkdownBlock: View {
 struct NotebookHost: View {
     @StateObject private var model: NotebookModel
     @ObservedObject var py: PythonRunner
+    let openAsText: () -> Void
 
-    init(name: String, ws: Workspace, py: PythonRunner) {
+    init(name: String, ws: Workspace, py: PythonRunner, openAsText: @escaping () -> Void) {
         LaunchGuard.mark("drawing: notebook")
-        _model = StateObject(wrappedValue: NotebookModel(name: name, ws: ws, py: py))
+        _model = StateObject(wrappedValue: NotebookModel.of(name, ws: ws, py: py))
         self.py = py
+        self.openAsText = openAsText
     }
 
-    var body: some View { NotebookView(model: model, py: py) }
+    var body: some View {
+        if model.unreadable { unreadable } else { NotebookView(model: model, py: py) }
+    }
+
+    private var unreadable: some View {
+        VStack(spacing: 10) {
+            Text("This notebook can't be shown")
+                .font(.system(size: 15, weight: .semibold)).foregroundStyle(VS.fg)
+            Text("Its text is broken, or it was made in an old format. The file was not changed. You can fix it as text, then close it and open it again.")
+                .font(.system(size: 13)).foregroundStyle(VS.descFg)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            VSButton(title: "Open as Text") { openAsText() }
+        }
+        .padding(24)
+        .frame(maxWidth: 420)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(VS.editor)
+    }
 }

@@ -134,11 +134,13 @@ struct TerminalOutputView: View {
                     if let p = term.inputPrompt {
                         TerminalInputRow(prompt: p, fontSize: fontSize, onSubmit: { term.submit?($0) }, agentSuffix: agentSuffix,
                                          onHeight: { scrollToEnd(proxy, lines) })
+                            .padding(.bottom, 6)          // scrolled to the end, the last line isn't cut
                             .id("input")
                     } else if !running || sessionOpen {
                         // python3 interactive: the prompt stays while a line runs (what you type waits its turn)
                         ShellPromptRow(prompt: prompt, fontSize: fontSize, onSubmit: { onCommand?($0) },
                                        agentSuffix: agentSuffix, focusKey: focusKey, onHeight: { scrollToEnd(proxy, lines) })
+                            .padding(.bottom, 6)
                             .id("prompt")
                         // the empty space under the prompt: a tap there types in the terminal too
                         // agent: skip terminal.input is the field Claude types in

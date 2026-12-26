@@ -107,11 +107,12 @@ extension ExtensionGallery {
                 var words = (t.match(/\\S+/g) || []).length;
                 var lines = t.length ? t.split("\\n").length : 0;
                 var show = idle.config.get("show"), text;
-                if (show === "lines") text = lines + " lines";
-                else if (show === "words") text = words + " words";
-                else if (show === "characters") text = t.length + " characters";
-                else text = lines + " lines, " + words + " words";
-                idle.window.setStatusBarItem("wc", text, t.length + " characters", "");
+                function count(n, one) { return n + " " + one + (n === 1 ? "" : "s"); }
+                if (show === "lines") text = count(lines, "line");
+                else if (show === "words") text = count(words, "word");
+                else if (show === "characters") text = count(t.length, "character");
+                else text = count(lines, "line") + ", " + count(words, "word");
+                idle.window.setStatusBarItem("wc", text, count(t.length, "character"), "");
             }
             idle.onDidChangeText(update);
             idle.onDidChangeActiveEditor(update);

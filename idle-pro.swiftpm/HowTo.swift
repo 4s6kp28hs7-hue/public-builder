@@ -145,7 +145,9 @@ enum Guide {
                       text: "▷ next to a cell runs it and shows the result below. ▷ at the top runs them all. The variables stay between one cell and the other.",
                       scene: GuideScene(back: [.cells], target: .cellRun)),
             GuideStep(title: "Write text",
-                      text: "Double-tap a Markdown cell to write in it: titles, lists, links.")
+                      text: "Double-tap a Markdown cell to write in it: titles, lists, links."),
+            GuideStep(title: "If it doesn't open",
+                      text: "A broken notebook, or one in an old format, is never changed. Open as Text shows what is in the file.")
         ])
 
     private static let tests = GuidePage(

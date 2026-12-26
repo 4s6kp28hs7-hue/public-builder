@@ -759,7 +759,8 @@ final class AgentUI {
         return nil
     }
 
-    func type(_ text: String, target: String?, replace: Bool, submit: Bool, editor: EditorController?) async -> AgentResult {
+    func type(_ text: String, target: String?, replace: Bool, submit: Bool, slowly: Bool = false,
+              editor: EditorController?) async -> AgentResult {
         guard let w = AgentUI.targetWindow() else { return AgentResult(text: "Idle Pro isn't on screen.", isError: true) }
         if let t = target, !t.trimmingCharacters(in: .whitespaces).isEmpty {
             guard case .item(let it, _) = find(t) else {
@@ -808,17 +809,61 @@ final class AgentUI {
         }
         let f = fr.convert(fr.bounds, to: w)
         await AgentPointer.shared.move(to: CGPoint(x: min(f.midX, f.minX + 40), y: f.midY), in: w)
-        if let ed = editor, let tv = ed.textView, tv === fr {
+        var out = "Typed \(text.count) characters into " + AgentUI.kind(of: fr) + "."
+        if slowly {
+            guard text.count <= 400 else {
+                return AgentResult(text: "One key at a time takes at most 400 characters: type less, or without slowly.", isError: true)
+            }
+            let (count, average, slowest) = await typeKeys(text, in: input)
+            out = "Typed \(count) keys, one at a time, into " + AgentUI.kind(of: fr) +
+                  ". Each key: \(average) ms on average, \(slowest) ms the slowest."
+            if count < text.count { out += " Stopped: the keyboard went somewhere else." }
+        } else if let ed = editor, let tv = ed.textView, tv === fr {
             ed.insert(text)
+            if submit { ed.hideCompletions() }          // Return is a new line, not the first suggestion
         } else {
             input.insertText(text)
         }
-        var out = "Typed \(text.count) characters into " + AgentUI.kind(of: fr) + "."
         if submit {
             let r = pressReturn(fr)
             out += " " + r
         }
         return AgentResult(text: out, detail: "\(text.count) characters")
+    }
+
+    // One key like the keyboard's: the editor first decides what it does (closes the bracket, indents after ":",
+    // accepts the suggestion), as it does with the user's keys; a text put in all at once skips that
+    private func pressLikeKeyboard(_ key: String, in v: UIView & UIKeyInput) {
+        guard let tv = v as? CodeTextView, tv.markedTextRange == nil else {
+            if key.isEmpty { v.deleteBackward() } else { v.insertText(key) }
+            return
+        }
+        guard tv.isEditable else { return }
+        var r = tv.selectedRange
+        if key.isEmpty, r.length == 0 {
+            guard r.location > 0 else { return }
+            r = (tv.textStorage.string as NSString).rangeOfComposedCharacterSequence(at: r.location - 1)
+        }
+        guard tv.delegate?.textView?(tv, shouldChangeTextIn: r, replacementText: key) ?? true else { return }
+        if key.isEmpty { tv.deleteBackward() } else { tv.insertText(key) }
+    }
+
+    // Returns the keys typed and the time of each one, until the interface answers again (in milliseconds)
+    private func typeKeys(_ text: String, in v: UIView & UIKeyInput) async -> (Int, Int, Int) {
+        var times: [Double] = []
+        for ch in text {
+            guard v.isFirstResponder, !Task.isCancelled else { break }
+            let t0 = CFAbsoluteTimeGetCurrent()
+            if ch == "\t", let tv = v as? CodeTextView { tv.tabKey() } else { pressLikeKeyboard(String(ch), in: v) }
+            // twice: what the key changed is drawn in between
+            for _ in 0..<2 {
+                await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in DispatchQueue.main.async { c.resume() } }
+            }
+            times.append((CFAbsoluteTimeGetCurrent() - t0) * 1000)
+            try? await Task.sleep(nanoseconds: 25_000_000)
+        }
+        guard !times.isEmpty else { return (0, 0, 0) }
+        return (times.count, Int(times.reduce(0, +) / Double(times.count)), Int(times.max() ?? 0))
     }
 
     static func kind(of v: UIView) -> String {
@@ -838,11 +883,16 @@ final class AgentUI {
             t.submit()
             return "Pressed Return."
         }
-        if let k = fr as? UIKeyInput {
-            k.insertText("\n")
-            return "Pressed Return (new line)."
+        if let k = fr as? (UIView & UIKeyInput) {
+            let suggestion = (fr as? CodeTextView)?.completionVisible ?? false
+            pressLikeKeyboard("\n", in: k)
+            return suggestion ? "Pressed Return: it took the suggestion of the list." : "Pressed Return (new line)."
         }
         return "Return isn't possible here."
+    }
+
+    private static func closesWithEscape(_ i: AgentControlInfo) -> Bool {
+        i.enabled && (i.role == "window" || i.id == "menu.close" || i.id == "palette.close" || i.id.hasSuffix(".dismiss"))
     }
 
     func press(_ key: String, target: String?) async -> AgentResult {
@@ -863,6 +913,12 @@ final class AgentUI {
             }
             it.info.action?()
             try? await Task.sleep(nanoseconds: 200_000_000)
+        } else if key == "escape", let top = items(in: w).last(where: { AgentUI.closesWithEscape($0.info) }), let close = top.info.action {
+            // what is open over the workbench (the palette, a menu, a window) closes, like with the real key:
+            // before, only its text field lost the keyboard
+            close()
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            return AgentResult(text: "Pressed Escape." + changes(since: before, in: w))
         }
         guard let fr = AgentUI.firstResponder(in: w) else {
             return AgentResult(text: "Nothing has the keyboard: give target, or tap a field first.", isError: true)
@@ -875,7 +931,7 @@ final class AgentUI {
             if let tv = fr as? CodeTextView { tv.tabKey() } else { (fr as? UIKeyInput)?.insertText("\t") }
             out = "Pressed Tab."
         case "backspace":
-            (fr as? UIKeyInput)?.deleteBackward()
+            if let k = fr as? (UIView & UIKeyInput) { pressLikeKeyboard("", in: k) }
             out = "Pressed Backspace."
         case "escape":
             // in the code Escape first closes what is open, like the real key
@@ -1120,7 +1176,7 @@ final class AgentUI {
 
     // MARK: Screenshot (with an orange number on every control, if asked)
 
-    func screenshot(marks withMarks: Bool) -> AgentResult {
+    func screenshot(marks withMarks: Bool) async -> AgentResult {
         guard let w = AgentUI.targetWindow() else {
             return AgentResult(text: "The window can't be captured now (is Idle Pro on screen?).", isError: true)
         }
@@ -1149,19 +1205,19 @@ final class AgentUI {
             }
             _ = ctx
         }
-        guard let data = img.jpegData(compressionQuality: 0.72) else {
-            return AgentResult(text: "The window can't be captured now.", isError: true)
-        }
         lastShot = Shot(date: Date(), scale: s,
                         items: list.filter { $0.info.role != "window" && !$0.info.isPressMenu }.map { (key: $0.key, frame: $0.frame) }, window: w)
         remember(list)
+        // the picture is packed away from the interface, which otherwise stopped for a moment at every screenshot
+        let packed = await Task.detached(priority: .userInitiated) { img.jpegData(compressionQuality: 0.72)?.base64EncodedString() }.value
+        guard let packed else { return AgentResult(text: "The window can't be captured now.", isError: true) }
         let size = "\(Int(w.bounds.width * s))×\(Int(w.bounds.height * s))"
         var text = "Screenshot of the Idle Pro window (\(size) pixels: tap_point and scroll use these pixels)."
         if withMarks {
             text += " The orange numbers are the controls: tap_element accepts the number (like \"#3\") or the id.\n"
             text += list.enumerated().map { "#\($0.offset + 1) \($0.element.key) — \($0.element.info.label)" }.joined(separator: "\n")
         }
-        return AgentResult(text: text, detail: withMarks ? "\(list.count) controls" : "", images: [data.base64EncodedString()])
+        return AgentResult(text: text, detail: withMarks ? "\(list.count) controls" : "", images: [packed])
     }
 
     // MARK: Coverage: what Claude sees and what it doesn't (Developer: Claude Coverage, tool ui_coverage)
@@ -1994,9 +2050,10 @@ extension AgentTools {
              description: "Computer use: type text like the user. target: a field from get_ui_tree (like terminal.input, search.query, explorer.name) — the text is added to what it says (replace true: it replaces it); submit true also presses Return (runs a terminal command, confirms a name). Without target the text goes where the keyboard is (the code editor at the cursor, after tap_point or editor cursor). To change code prefer edit_file.",
              schema: schema(["text": str(), "target": str("Optional: the id of a field"),
                              "replace": bool("Replace what the field says (default false: add)"),
-                             "submit": bool("Press Return after typing")], ["text"])),
+                             "submit": bool("Press Return after typing"),
+                             "slowly": bool("One key at a time like a keyboard (at most 400 characters): in the code editor brackets close by themselves, lines indent and the suggestions open; it also says how long each key took. Default false: the text goes in as it is")], ["text"])),
         Spec(name: "press_key",
-             description: "Computer use: press a key where the keyboard is, or in a field (target): return, tab, backspace, escape.",
+             description: "Computer use: press a key where the keyboard is, or in a field (target): return, tab, backspace, escape. In the code editor they work like the user's: Return indents the new line, or takes the suggestion if the list is open (escape closes it).",
              schema: schema(["key": choice(["return", "tab", "backspace", "escape"]), "target": str("Optional: the id of a field")], ["key"])),
         Spec(name: "long_press",
              description: "Computer use: long press a control like a finger, to open its menu (the right-click menu of VS Code): a file of Explorer (Open to the Side, Rename…, Delete), a tab (Close Others, Split Right…), the gear (Manage)… Its items then appear as menuitem:<title> for tap_element. Controls whose menu exists are listed with \"has a menu\" or as <id>/menu.",
@@ -2069,7 +2126,7 @@ extension AgentTools {
         case "type_text":
             return await ui.type(input["text"] as? String ?? "", target: input["target"] as? String,
                                  replace: input["replace"] as? Bool ?? false, submit: input["submit"] as? Bool ?? false,
-                                 editor: editor)
+                                 slowly: input["slowly"] as? Bool ?? false, editor: editor)
         case "press_key":
             return await ui.press(input["key"] as? String ?? "", target: input["target"] as? String)
         case "drag":
