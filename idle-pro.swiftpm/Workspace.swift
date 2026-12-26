@@ -49,15 +49,19 @@ final class Workspace: ObservableObject {
     }
     // the tabs of this folder, opened again at the next launch (like VS Code)
     private var restoringTabs = false
-    private var tabsKey: String { "ws.tabs." + root.path }
+    // the path without the codes that iPadOS changes at every new build installed: the tabs were lost each time
+    private var steadyPath: String {
+        root.path.split(separator: "/").map { UUID(uuidString: String($0)) == nil ? String($0) : "*" }.joined(separator: "/")
+    }
+    private var tabsKey: String { "ws.tabs." + steadyPath }
     private func saveTabs() {
         guard !restoringTabs else { return }
         UserDefaults.standard.set(["open": openNames, "active": activeName ?? ""], forKey: tabsKey)
     }
     // File › Open Recent: the last files opened in this folder
     private(set) var recentFiles: [String] {
-        get { UserDefaults.standard.stringArray(forKey: "ws.recent." + root.path) ?? [] }
-        set { UserDefaults.standard.set(Array(newValue.prefix(8)), forKey: "ws.recent." + root.path) }
+        get { UserDefaults.standard.stringArray(forKey: "ws.recent." + steadyPath) ?? [] }
+        set { UserDefaults.standard.set(Array(newValue.prefix(8)), forKey: "ws.recent." + steadyPath) }
     }
     private func noteRecent(_ n: String) {
         var r = recentFiles

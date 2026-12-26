@@ -243,9 +243,14 @@ extension ContentView {
                 .onAppear {
                     if let n = active { proxy.scrollTo(n) }
                 }
-                // less room (the chat opens): the active tab stays in sight
+                // less room (the chat opens): the active tab stays in sight. A moment later, and again after the
+                // animation: here the bar still has its old width, so scrollTo moved nothing
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { _ in
-                    if let n = active { proxy.scrollTo(n) }
+                    for wait in [0.05, 0.35] {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
+                            if let n = activeSpecial(of: i)?.rawValue ?? active { proxy.scrollTo(n) }
+                        }
+                    }
                 }
             }
             .layoutPriority(1)

@@ -638,6 +638,7 @@ struct ContentView: View {
     @AppStorage("wb.panelH") var panelHeight: Double = 230
     @State var panelBase: Double?
     @State var panelMaximized = false
+    @ObservedObject var keys = ScreenKeyboard.shared      // the keyboard on screen leaves half of the height
     @State var panelTab: PanelTab = .terminal
     @State var showPreview = false          // the Live Preview in the secondary side bar (instead of the PDF)
     @AppStorage("wb.pdfW") var pdfWidth: Double = 360
@@ -967,7 +968,9 @@ struct ContentView: View {
     private func centerColumn(_ size: CGSize) -> some View {
         let modern = settings.modernLayout
         let maxPanel = max(120, size.height - VS.titleBarHeight - VS.statusBarHeight - 110)
-        let h = panelMaximized ? maxPanel : min(max(CGFloat(panelHeight), 90), maxPanel)
+        // while the code is written with the keyboard on screen, the room goes to the code (one line was left)
+        let most = keys.overCode ? min(maxPanel, max(100, (size.height - VS.titleBarHeight - VS.statusBarHeight) * 0.3)) : maxPanel
+        let h = panelMaximized && !keys.overCode ? maxPanel : min(max(CGFloat(panelHeight), 90), most)
         return VStack(spacing: modern ? VS.cardGap : 0) {
             editorGroup
                 .frame(maxHeight: .infinity)
@@ -1305,6 +1308,8 @@ struct ContentView: View {
 
     // Opens the file of the error (if needed) and puts the cursor on the line
     func goTo(line: Int, in file: String?) {
+        // the code of python3 -c isn't in a file
+        if let f = file, f.hasSuffix("<string>") { return }
         activeSpecial = nil
         if let f = file, ws.activeName != f, ws.names.contains(f) {
             ws.open(f)
@@ -2096,7 +2101,11 @@ struct ContentView: View {
             for f in parts.dropFirst() {
                 var rel = f
                 if rel.hasPrefix("./") { rel = String(rel.dropFirst(2)) }
-                if ws.names.contains(rel) {
+                if ws.names.contains(rel), !Workspace.isOnDevice(ws.absoluteURL(rel)) {
+                    // still in iCloud: reading it here would stop the interface
+                    ws.loadInBackground(rel)
+                    py.log("cat: \(f): downloading from iCloud, try again in a moment", .out)
+                } else if ws.names.contains(rel) {
                     let t = ws.readText(rel)
                     py.log(t.hasSuffix("\n") ? String(t.dropLast()) : t, .out)
                 } else {
@@ -2127,7 +2136,7 @@ struct ContentView: View {
         case "history":
             for (i, h) in ShellPromptRow.history.enumerated() { py.log(String(format: "%5d  ", i + 1) + h, .out) }
         case "help":
-            py.log("Commands: python3 [file.py], pip install <package>, gcc / g++ / clang <files> [-o name], ./name, node <file.js>, tsx / ts-node <file.ts>, tsc [files] [--noEmit | --init], java <file.java>, javac <file.java>, go run / test / build / fmt, gofmt <file.go>, dotnet run / build / new, csc <file.cs>, csi, php [file.php], perl [file.pl], Rscript <file.R>, R, zig run / test / fmt, lua [file.lua], ruby [file.rb], irb, a && b, ls, cd <folder>, pwd, cat <file>, markitdown <file>, echo, clear, history, date, whoami, exit", .out)
+            py.log("Commands: python3 [file.py | -c \"code\"], pip install <package>, gcc / g++ / clang <files> [-o name], ./name, node <file.js>, tsx / ts-node <file.ts>, tsc [files] [--noEmit | --init], java <file.java>, javac <file.java>, go run / test / build / fmt, gofmt <file.go>, dotnet run / build / new, csc <file.cs>, csi, php [file.php], perl [file.pl], Rscript <file.R>, R, zig run / test / fmt, lua [file.lua], ruby [file.rb], irb, a && b, ls, cd <folder>, pwd, cat <file>, markitdown <file>, echo, clear, history, date, whoami, exit", .out)
         case "python", "python3", "py", ContentView.pythonPath, "/usr/bin/python3":
             if let e = extra { shellPythonExtra(Array(parts.dropFirst()), e) } else { shellPython(Array(parts.dropFirst())) }
         case "pip", "pip3":
@@ -2172,6 +2181,13 @@ struct ContentView: View {
         }
         if first == "--version" || first == "-V" {
             py.log("Python \(PythonStore.shared.active.python)", .out)
+            return
+        }
+        if first == "-c" {
+            guard args.count > 1 else { py.log("Argument expected for the -c option", .out); return }
+            let p = py, name = Workspace.join(terms.here, "<string>")
+            ws.flush()
+            ws.loadTextFiles(forFile: name) { files in p.run(args[1], name: name, files: files) }
             return
         }
         // a path relative to the folder, or the absolute one printed by Run

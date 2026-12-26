@@ -1354,8 +1354,51 @@ final class CodeTextView: UITextView, NSTextStorageDelegate {
         }
     }
     
+    // The first line on screen. When the width changes (the chat or the side bar opens, a sash) UIKit lays the text out
+    // again from an estimate, and a long file jumped hundreds of lines: that line goes back to the top, like in VS Code
+    private var topLine: (line: Int, delta: CGFloat)?
+    private var topWidth: CGFloat = 0
+    private var topWork: DispatchWorkItem?
+
+    private func keepTopLine() {
+        let w = bounds.width
+        guard w > 0, textStorage.length > 0 else { return }
+        if topWidth == 0 { topWidth = w }
+        if w != topWidth {
+            topWidth = w
+            topWork?.cancel()
+            topWork = nil
+            guard let t = topLine, t.line > 1 else { return }
+            let work = DispatchWorkItem { [weak self] in self?.returnTo(t, again: true) }
+            topWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: work)
+            return
+        }
+        guard topWork == nil else { return }            // until it's back, what's on screen isn't what was chosen
+        let y = contentOffset.y - textContainerInset.top
+        guard y > 0 else { topLine = nil; return }
+        let g = layoutManager.glyphIndex(for: CGPoint(x: 0, y: y), in: textContainer)
+        let n = line(forChar: layoutManager.characterIndexForGlyph(at: g))
+        topLine = lineRect(n).map { (n, y - $0.minY) }
+    }
+
+    private func returnTo(_ t: (line: Int, delta: CGFloat), again: Bool) {
+        guard !isTracking, !isDecelerating, t.line <= lineStarts.count else { topWork = nil; return }
+        layoutManager.ensureLayout(forCharacterRange: NSRange(location: 0, length: min(lineStarts[t.line - 1] + 1, textStorage.length)))
+        if let r = lineRect(t.line) {
+            let y = max(0, r.minY + min(t.delta, r.height) + textContainerInset.top)
+            if abs(contentOffset.y - y) > 1 { setContentOffset(CGPoint(x: contentOffset.x, y: y), animated: false) }
+        }
+        guard again else { topWork = nil; return }
+        // the size of the text may still be an estimate: checked once more
+        let work = DispatchWorkItem { [weak self] in self?.returnTo(t, again: false) }
+        topWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
+        keepTopLine()
         positionOverlays()
         let key = CGSize(width: bounds.width, height: max(contentSize.height, bounds.height))
         if key != lastKey {

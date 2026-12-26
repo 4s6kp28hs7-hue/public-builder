@@ -269,6 +269,36 @@ struct LlamaRun: Sendable {
     var blind = false                    // the pictures couldn't be read: the problem is there, not in the model
 }
 
+// The words of an answer arrive one by one, and the chat was drawn again for each: they are shown in groups, ten a second
+final class TextGroups: @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting = ""
+    private var planned = false
+    private let show: @MainActor (String) -> Void
+
+    init(_ show: @escaping @MainActor (String) -> Void) { self.show = show }
+
+    func add(_ s: String) {
+        lock.lock()
+        waiting += s
+        let first = !planned
+        planned = true
+        lock.unlock()
+        if first {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [self] in MainActor.assumeIsolated { flush() } }
+        }
+    }
+
+    @MainActor func flush() {
+        lock.lock()
+        let s = waiting
+        waiting = ""
+        planned = false
+        lock.unlock()
+        if !s.isEmpty { show(s) }
+    }
+}
+
 final class LlamaEngine: @unchecked Sendable {
     static let context: UInt32 = 4096
 
@@ -1246,12 +1276,16 @@ final class LocalModels: ObservableObject {
         sampler = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
             MainActor.assumeIsolated { LocalModels.shared.sample() }
         }
+        let words = TextGroups { s in LocalModels.shared.onText?(s) }
         return await withCheckedContinuation { c in
             running = c
             engine.ask(prompt, images: images, model: m.local, eyes: m.eyesLocal, detail: m.detail(images.count), most: most, heat: m.heat, text: { s in
-                Task { @MainActor in LocalModels.shared.onText?(s) }
+                words.add(s)
             }, done: { r in
-                Task { @MainActor in LocalModels.shared.answered(m, r) }
+                Task { @MainActor in
+                    words.flush()
+                    LocalModels.shared.answered(m, r)
+                }
             })
         }
     }

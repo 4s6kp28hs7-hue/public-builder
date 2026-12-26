@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - The parts of the window and the room there is (phase B, 25 Dec, decided with Tommaso)
 //   The code keeps at least 400 pt (about 45 characters). When the side bar or the chat don't fit next to it, they
@@ -169,5 +170,44 @@ struct SimulatedWindow: ViewModifier {
                     SettingsButton(title: "End Simulation", id: "layout.endSimulation", secondary: true, action: end).padding(10)
                 }
             }
+    }
+}
+
+// MARK: - The keyboard on screen
+
+// overCode: it is open (not only its bar of shortcuts, with a real keyboard) and the code has the cursor
+@MainActor
+final class ScreenKeyboard: ObservableObject {
+    static let shared = ScreenKeyboard()
+    @Published private(set) var overCode = false
+    private var shown = false
+    private var inCode = false
+    private var seen: [NSObjectProtocol] = []
+
+    private init() {
+        hear(UIResponder.keyboardWillChangeFrameNotification) { [weak self] n in
+            guard let f = (n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else { return }
+            let screen = (n.object as? UIScreen)?.bounds.height ?? UIScreen.main.bounds.height
+            // the floating keyboard covers nothing: it doesn't reach the bottom
+            self?.shown = f.maxY >= screen - 1 && screen - f.minY > 180
+            self?.update()
+        }
+        hear(UIResponder.keyboardWillHideNotification) { [weak self] _ in self?.shown = false; self?.update() }
+        hear(UITextView.textDidBeginEditingNotification) { [weak self] n in self?.inCode = n.object is CodeTextView; self?.update() }
+        hear(UITextField.textDidBeginEditingNotification) { [weak self] _ in self?.inCode = false; self?.update() }
+        hear(UITextView.textDidEndEditingNotification) { [weak self] n in
+            if n.object is CodeTextView { self?.inCode = false; self?.update() }
+        }
+    }
+
+    private func hear(_ name: Notification.Name, _ f: @escaping @MainActor (Notification) -> Void) {
+        seen.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { n in
+            MainActor.assumeIsolated { f(n) }
+        })
+    }
+
+    private func update() {
+        let now = shown && inCode
+        if now != overCode { withAnimation(.easeOut(duration: 0.2)) { overCode = now } }
     }
 }

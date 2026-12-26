@@ -774,18 +774,27 @@ final class PythonRunner: NSObject, ObservableObject, WKScriptMessageHandler, WK
       const lock = spec.lock || [];
       const wheels = spec.wheels || [];
       if (lock.length === 0 && wheels.length === 0) return;
-      try {
-        if (lock.length > 0) await pyodide.loadPackage(lock);
-        if (wheels.length > 0) {
-          await pyodide.loadPackage("micropip");
-          pyodide.globals.set("_pip_urls", pyodide.toPy(wheels));
-          await pyodide.runPythonAsync(`
+      const failed = [];
+      // one library that can't be loaded (removed, or saved with a wrong name) must not stop the others:
+      // all together first (faster), then one at a time
+      async function each(list, load) {
+        if (list.length === 0) return;
+        try { await load(list); return; } catch (e) {}
+        for (const one of list) {
+          try { await load([one]); } catch (e) { failed.push(String(one).split("/").pop()); }
+        }
+      }
+      await each(lock, async l => { await pyodide.loadPackage(l); });
+      await each(wheels, async l => {
+        await pyodide.loadPackage("micropip");
+        pyodide.globals.set("_pip_urls", pyodide.toPy(l));
+        await pyodide.runPythonAsync(`
     import micropip
     await micropip.install(list(_pip_urls), deps=False)
     `);
-        }
-      } catch (e) {
-        post('err', "Couldn't restore the installed libraries: " + String(e.message || e));
+      });
+      if (failed.length > 0) {
+        post('err', "Couldn't restore " + failed.join(", ") + ": install it again with pip install. The other libraries are ready.");
       }
     }
     

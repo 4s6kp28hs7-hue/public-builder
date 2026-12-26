@@ -603,6 +603,14 @@ extension ContentView {
             s.write("Python \(PythonStore.shared.active.python)", .out)
             return
         }
+        if first == "-c" {
+            guard args.count > 1 else { s.write("Argument expected for the -c option", .out); return }
+            let name = Workspace.join(terms.here, "<string>")
+            ws.flush()
+            s.runTitle = "Python"
+            ws.loadTextFiles(forFile: name) { files in r.run(args[1], name: name, files: files) }
+            return
+        }
         var rel = first
         if rel.hasPrefix(shellCwd + "/") { rel = String(rel.dropFirst(shellCwd.count + 1)) }
         if rel.hasPrefix("./") { rel = String(rel.dropFirst(2)) }

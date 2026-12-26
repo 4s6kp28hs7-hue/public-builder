@@ -1696,8 +1696,13 @@ final class AgentStopBar: UIView {
             w.addSubview(self)
             NSLayoutConstraint.activate([
                 centerXAnchor.constraint(equalTo: w.centerXAnchor),
-                bottomAnchor.constraint(equalTo: w.safeAreaLayoutGuide.bottomAnchor, constant: -34),
+                bottomAnchor.constraint(lessThanOrEqualTo: w.safeAreaLayoutGuide.bottomAnchor, constant: -34),
+                // over the keyboard on screen, which hid the Stop button
+                bottomAnchor.constraint(lessThanOrEqualTo: w.keyboardLayoutGuide.topAnchor, constant: -34),
             ])
+            let low = bottomAnchor.constraint(equalTo: w.bottomAnchor)
+            low.priority = .defaultLow
+            low.isActive = true
         }
         w.bringSubviewToFront(self)
         refreshList()
@@ -1789,7 +1794,7 @@ final class AgentOverlay {
         l.layer.borderColor = AgentPointerView.orange.cgColor
         l.sizeToFit()
         l.frame.size.height = 44
-        l.center = CGPoint(x: w.bounds.midX, y: w.bounds.maxY - w.safeAreaInsets.bottom - 100)
+        l.center = CGPoint(x: w.bounds.midX, y: min(w.bounds.maxY - w.safeAreaInsets.bottom, w.keyboardLayoutGuide.layoutFrame.minY) - 100)
         l.isUserInteractionEnabled = false
         w.addSubview(l)
         UIView.animate(withDuration: 0.3, delay: 1.0, options: []) { l.alpha = 0 } completion: { _ in l.removeFromSuperview() }

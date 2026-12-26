@@ -187,6 +187,8 @@ extension AgentTools {
                 tv.selectedRange = NSRange(location: a, length: max(0, b - a))
             } else {
                 tv.selectedRange = NSRange(location: a, length: 0)
+                // type_text writes where the keyboard is: after the terminal it was still there, or nowhere
+                if !tv.isFirstResponder { tv.becomeFirstResponder() }
             }
             tv.scrollRangeToVisible(tv.selectedRange)
             return AgentTools.ok(action == "select" ? "Selected in \(ws.activeName ?? "the editor")." : "Cursor moved.")
