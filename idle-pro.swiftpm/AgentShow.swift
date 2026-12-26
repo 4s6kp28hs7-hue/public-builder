@@ -58,6 +58,9 @@ enum AgentShow {
             await AgentPointer.shared.move(to: CGPoint(x: r.minX + 8, y: r.midY), in: w, on: editor?.textView)
             return
         }
+        // the changes and the commit are in Source Control: its view opens first (a hidden side bar stays hidden)
+        if name == "git", ["commit", "stage", "unstage", "discard", "stash", "stash_apply", "stash_pop", "stash_drop", "undo_commit"].contains(input["action"] as? String ?? ""),
+           ws?.showSide?(.scm, true) == true { _ = await open("activity.scm", .scm, ws, w) }
         if let it = visible(places(name, input, path, ws), w, anyTab: name == "layout") { await go(it, w); return }
         // what the AI works on isn't in sight: it is shown first, then the pointer goes there (24 Dec, chosen by Tommaso).
         // The pointer never stops on an icon that only stands for something: if nothing can be shown it leaves (26 Dec:
@@ -216,7 +219,20 @@ enum AgentShow {
         case "get_output": return ["panel.tab:output"]
         case "get_problems": return ["panel.tab:problems"]
         case "search_files": return ["search.query"]
-        case "git": return ["scm.commitButton"]
+        case "git":
+            switch action {
+            case "commit": return ["scm.commitButton"]
+            case "sync", "pull", "push": return ["scm.syncButton", "scm.sync", "status.sync"]
+            case "checkout", "create_branch", "delete_branch", "merge", "branches": return ["status.branch"]
+            case "stash", "stashes", "stash_apply", "stash_pop", "stash_drop", "undo_commit": return ["menu:scm.more"]
+            case "stage", "unstage", "discard":
+                let list = (input["paths"] as? String ?? "").split(separator: ",").map { AgentTools.cleanPath(String($0)) }
+                let end = action == "discard" ? "" : "/" + action
+                return list.map { "scm.change:" + $0 + end }
+            case "status": return ["section:changes"]
+            case "history", "commit_files": return ["section:graph"]
+            default: return []
+            }
         case "extensions": return (input["id"] as? String).map { ["extension:" + $0] } ?? []
         case "tests": return ["testing.runAll"]
         case "debug": return debugButton(action).map { [$0] } ?? []

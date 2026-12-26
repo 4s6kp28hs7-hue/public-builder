@@ -183,7 +183,11 @@ enum Guide {
                       scene: GuideScene(back: [.code], target: .sideButton("Clone Repository"))),
             GuideStep(title: "Save the changes",
                       text: "Write what you did and tap Commit (`⌘⏎`), then Sync to send it to GitHub and receive the changes of the others. Tap a changed file to see the differences.",
-                      scene: GuideScene(back: [.message, .code], target: .sideButton("Commit")))
+                      scene: GuideScene(back: [.message, .code], target: .sideButton("Commit"))),
+            GuideStep(title: "Work in a branch",
+                      text: "The name of the branch is in the status bar: tap it to change branch or create one. Changes that would be written over stop it: commit them, or put them aside with Stash in the `···` menu of Source Control and take them back with Pop."),
+            GuideStep(title: "The same file changed on both sides",
+                      text: "Your version stays, and the one of GitHub is put next to it with `(GitHub)` in the name. Take what you need, delete the copy and commit.")
         ])
 
     private static let chats = GuidePage(
@@ -208,7 +212,7 @@ enum Guide {
                       text: "Tap the AI icon at the top right and follow the steps: Idle Pro prepares a small free bridge in your Cloudflare account, and gives you the address to add to the AI app.",
                       scene: GuideScene(back: [.code], target: .title(0, .sparkle), after: [.window])),
             GuideStep(title: "You stay in control",
-                      text: "Settings › AI decides what it can do and how much its pointer is shown. While its pointer is on, Stop at the bottom of the window interrupts it.",
+                      text: "Settings › AI decides what it can do and how much its pointer is shown: with Full it also opens the settings it changes. While its pointer is on, Stop at the bottom of the window interrupts it.",
                       scene: GuideScene(back: [.code], target: .button(470, 374, "Stop")))
         ])
 

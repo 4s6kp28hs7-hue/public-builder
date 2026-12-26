@@ -1268,7 +1268,7 @@ final class Workspace: ObservableObject {
         return s
     }
     
-    private func exists(_ path: String) -> Bool {
+    func exists(_ path: String) -> Bool {
         let l = path.lowercased()
         return names.contains { $0.lowercased() == l } || folders.contains { $0.lowercased() == l }
             || documents.contains { $0.lowercased() == l }

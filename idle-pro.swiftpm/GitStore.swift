@@ -399,7 +399,7 @@ final class GitStore: ObservableObject {
                     l.base[p] = GitEntry(remote: r, local: GitHash.blob(t))
                     if copies.contains(p) {
                         // both changed it: the iPad's version stays, GitHub's is saved next to it
-                        if !preferLocal { writes[GitStore.conflictName(p)] = t }
+                        if !preferLocal { writes[GitStore.freeName(p, "GitHub", ws, writes)] = t }
                     } else {
                         writes[p] = t
                     }
@@ -491,6 +491,17 @@ final class GitStore: ObservableObject {
             for (p, t) in got { if let t = t { out[p] = GitHash.normalize(t) } }
         }
         return out
+    }
+
+    // "name (GitHub).py", then "name (GitHub 2).py"…: a copy left there before isn't written over
+    static func freeName(_ path: String, _ from: String, _ ws: Workspace, _ writes: [String: String]) -> String {
+        var name = conflictName(path, from)
+        var n = 2
+        while writes[name] != nil || ws.exists(name) {
+            name = conflictName(path, "\(from) \(n)")
+            n += 1
+        }
+        return name
     }
 
     static func conflictName(_ path: String, _ from: String = "GitHub") -> String {
@@ -742,7 +753,7 @@ extension GitStore {
             let moved = s.base != nil && now != s.base?[p] && now != t.map(GitHash.blob)
             if moved { apart.append(p) }
             if let t = t {
-                writes[moved ? GitStore.conflictName(p, "stash") : p] = t
+                writes[moved ? GitStore.freeName(p, "stash", ws, writes) : p] = t
             } else if !moved {
                 ws.delete(p)
             }
