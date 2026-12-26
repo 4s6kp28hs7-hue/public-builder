@@ -14,7 +14,7 @@ jobs:
       - name: Immagini con il vetro
         run: |
           ls -d /Applications/Xcode*.app; xcodebuild -version
-          APP=$(ls -d "$(xcode-select -p)/../Applications/Icon Composer.app" /Applications/Xcode*.app/Contents/Applications/"Icon Composer.app" 2>/dev/null | head -1)
+          APP="/Applications/Xcode_26.6.app/Contents/Applications/Icon Composer.app"
           TOOL=$(find "$APP" -name ictool | head -1); echo "$TOOL"
           "$TOOL" --help || true
           rm -rf risultati; mkdir -p risultati
