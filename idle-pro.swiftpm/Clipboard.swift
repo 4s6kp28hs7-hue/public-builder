@@ -328,7 +328,7 @@ struct StartPage: View {
             ScrollView {
                 VStack(spacing: 26) {
                     if geo.size.height > 380 {
-                        PythonLogo(size: 76).saturation(0).opacity(0.1)
+                        AppLogo(size: 76, color: Color(white: 0.75), second: 0.6).opacity(0.13)
                     }
                     let wide = geo.size.width >= 540 && !recent.isEmpty
                     let place = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 44)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 22))

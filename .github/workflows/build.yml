@@ -93,6 +93,13 @@ jobs:
           xcodebuild -scheme "$SCHEME" -configuration Release \
             -destination 'generic/platform=iOS' -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee build.log
+      # l'icona con il Liquid Glass (icon/AppIcon.icon, chat «branding»); se non riesce resta l'icona PNG
+      - name: Icona con il Liquid Glass
+        continue-on-error: true
+        run: |
+          APP=$(find "$PROJ_DIR/build/Build/Products" -name "*.app" -maxdepth 3 | head -1)
+          tools/app_icon.sh "$APP" "$PROJ_DIR/Assets.xcassets"
+
       # il framework di llama.cpp dev'essere dentro l'app, altrimenti non si apre
       - name: llama.cpp nell'app
         working-directory: ${{ env.PROJ_DIR }}

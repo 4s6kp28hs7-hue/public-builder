@@ -54,14 +54,10 @@ extension ContentView {
 
     static let menuTitles = ["File", "Edit", "Selection", "View", "Go", "Run", "Terminal", "Help"]
 
-    // the small icon of the app before the menus (like VS Code): About
+    // the logo of the app before the menus, in the color of the theme (asked by Tommaso, not the whole icon): About
     private var appIconButton: some View {
         Button { about.shown = true } label: {
-            Image("AboutIcon")
-                .resizable()
-                .interpolation(.high)
-                .frame(width: 16, height: 16)
-                .clipShape(RoundedRectangle(cornerRadius: 3.6, style: .continuous))
+            AppLogo(size: 16, color: VS.accent)
                 .frame(width: 26, height: 26)
                 .contentShape(Rectangle())
         }
