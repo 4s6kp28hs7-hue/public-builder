@@ -19,6 +19,7 @@ mkdir -p /tmp/labfolder; echo 'print("ciao")' > /tmp/labfolder/a.py
 sleep 2; nc -z 127.0.0.1 22 && echo "sshd c'è"
 /tmp/ssh_test terminal 2>&1
 cd "$ROOT/idle-pro.swiftpm"
+if [ ! -d /tmp/labapp/Idle.app ]; then          # già compilata dalla prova di prima (cache del workflow)
 # llama.cpp non ha una versione per il simulatore, e per questa prova non serve: una vuota con gli stessi nomi
 URL=$(sed -n 's/.*url: "\(https:[^"]*xcframework.zip\)".*/\1/p' Package.swift)
 mkdir -p /tmp/ll && (cd /tmp/ll && curl -fsSL -o l.zip "$URL" && unzip -q l.zip
@@ -42,18 +43,26 @@ open("Package.swift", "w").write(s)
 P
 SCHEME=$(xcodebuild -list | sed -n '/Schemes:/,$p' | sed -n '2p' | sed 's/^ *//')
 DEV=$(xcrun simctl list devices available | grep -E "iPad (Air|Pro)" | grep -v "13-inch" | tail -1 | grep -oE "[0-9A-F-]{36}"); echo "simulatore $DEV"
-xcrun simctl boot "$DEV"
 xcodebuild -scheme "$SCHEME" -configuration Debug -destination "id=$DEV" -derivedDataPath /tmp/dd -clonedSourcePackagesDirPath /tmp/spm -skipPackagePluginValidation \
-  CODE_SIGNING_ALLOWED=NO build > /tmp/build.log 2>&1 || { grep -E "error:" /tmp/build.log | sort -u | head -60; tail -5 /tmp/build.log; exit 1; }
-APP=$(find /tmp/dd/Build/Products -name "*.app" -maxdepth 3 | head -1); echo "$APP"
+  CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO ONLY_ACTIVE_ARCH=YES build > /tmp/build.log 2>&1 || { grep -E "error:" /tmp/build.log | sort -u | head -60; tail -5 /tmp/build.log; exit 1; }
+  APP=$(find /tmp/dd/Build/Products -name "*.app" -maxdepth 3 | head -1)
+  mkdir -p "$APP/Frameworks" /tmp/labapp; cp -R /tmp/ll/sim/llama.framework "$APP/Frameworks/"
+  B="$APP/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")"
+  otool -l "$B" | grep -A2 LC_RPATH | grep -q "@executable_path/Frameworks" || install_name_tool -add_rpath "@executable_path/Frameworks" "$B"
+  cp -R "$APP" /tmp/labapp/Idle.app
+fi
+APP=/tmp/labapp/Idle.app
+DEV=$(xcrun simctl list devices available | grep -E "iPad (Air|Pro)" | grep -v "13-inch" | tail -1 | grep -oE "[0-9A-F-]{36}")
+xcrun simctl boot "$DEV"
 defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
 echo compilata; open -a Simulator; xcrun simctl bootstatus "$DEV" -b | tail -1
 xcrun simctl install "$DEV" "$APP"
 ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")
 export SIMCTL_CHILD_LAB_HOST="$USER@127.0.0.1" SIMCTL_CHILD_LAB_KEY=$(base64 < /tmp/ssh_test.key)
-xcrun simctl launch "$DEV" "$ID"
+for k in 1 2 3; do xcrun simctl launch "$DEV" "$ID" && break; sleep 8; done
 T=$(which tmux)
 for i in $(seq 1 1800); do
+  [ "$i" = 60 ] && [ ! -e /tmp/lab/result.txt ] && { echo "non è partita"; sleep 5; break; }
   for f in /tmp/lab/*.ask; do
     [ -e "$f" ] || continue
     n=$(basename "$f" .ask)

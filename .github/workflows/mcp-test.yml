@@ -34,9 +34,11 @@ jobs:
   # il terminale SSH nel simulatore dell'iPad, contro l'sshd di questo Mac: vim, htop, tmux, Claude Code (schermate in terminal-test-out)
   terminal:
     runs-on: macos-15-intel
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with: { path: /tmp/labapp, key: "labapp-${{ hashFiles('idle-pro.swiftpm/**') }}" }
       - run: |
           X=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1); sudo xcode-select -s "$X"
           set +e
