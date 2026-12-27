@@ -9,13 +9,13 @@ concurrency:
   group: linux-lab
   cancel-in-progress: true
 jobs:
-  prova:            # il motore sul Mac, con lo stesso script "lab" dell'iPad
-    runs-on: macos-15
+  prova:            # il motore sul Mac, con lo stesso script "lab" dell'iPad, poi l'app nel simulatore
+    runs-on: macos-26
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with: { submodules: true }
-      - run: brew install lld ninja libarchive meson coreutils || true
+      - run: brew install llvm lld ninja libarchive meson coreutils || true
       - name: Motore
         run: |
           X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
@@ -38,8 +38,24 @@ jobs:
           gtimeout 2400 ./build-arm64-release/ish -f ./alpine /bin/sh -c "PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin HOME=/root lab" || true
           ./build-arm64-release/ish -f ./alpine /bin/cat /tmp/report-claude.txt | tee r.txt
           { echo '```'; cat r.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Simulatore
+        continue-on-error: true
+        run: |
+          xcodebuild -project iSH.xcodeproj -scheme iSH-ARM64 -configuration Release -sdk iphonesimulator -arch arm64 \
+            -derivedDataPath ds CODE_SIGNING_ALLOWED=NO build > s.log 2>&1 || { grep -E 'error:' s.log | head -20; tail -30 s.log; exit 1; }
+          APP=$(find ds/Build/Products -maxdepth 3 -name '*.app' | head -1); rm -rf "$APP/PlugIns"; cp -R app/RootfsPatch.bundle "$APP/"
+          U=$(xcrun simctl list devices available | grep -E 'iPad (Air|Pro)' | head -1 | grep -oE '[0-9A-F-]{36}'); echo "$U"
+          xcrun simctl boot "$U"; xcrun simctl bootstatus "$U" -b
+          codesign -s - --force --deep "$APP" || true
+          xcrun simctl install "$U" "$APP"
+          xcrun simctl launch "$U" "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")"
+          sleep 40; xcrun simctl io "$U" screenshot sim.png
+          xcrun simctl spawn "$U" log show --last 2m --predicate 'process == "Linux Lab"' 2>/dev/null | tail -40 || true
+      - uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with: { name: simulatore, path: sim.png, retention-days: 7 }
   ipa:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -68,22 +84,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         continue-on-error: true
         with: { name: LinuxLab, path: LinuxLab.ipa, retention-days: 7 }
-      - name: Simulatore
-        continue-on-error: true
-        run: |
-          xcodebuild -project iSH.xcodeproj -scheme iSH-ARM64 -configuration Release -sdk iphonesimulator -arch arm64 \
-            -derivedDataPath ds CODE_SIGNING_ALLOWED=NO build > s.log 2>&1 || { grep -E 'error:' s.log | head -20; tail -30 s.log; exit 1; }
-          APP=$(find ds/Build/Products -maxdepth 3 -name '*.app' | head -1); rm -rf "$APP/PlugIns"; cp -R app/RootfsPatch.bundle "$APP/"
-          U=$(xcrun simctl list devices available | grep -E 'iPad (Air|Pro)' | head -1 | grep -oE '[0-9A-F-]{36}'); echo "$U"
-          xcrun simctl boot "$U"; xcrun simctl bootstatus "$U" -b
-          codesign -s - --force --deep "$APP" || true
-          xcrun simctl install "$U" "$APP"
-          xcrun simctl launch "$U" "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")"
-          sleep 40; xcrun simctl io "$U" screenshot sim.png
-          xcrun simctl spawn "$U" log show --last 2m --predicate 'process == "Linux Lab"' 2>/dev/null | tail -40 || true
-      - uses: actions/upload-artifact@v4
-        continue-on-error: true
-        with: { name: simulatore, path: sim.png, retention-days: 7 }
       - name: Release
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
