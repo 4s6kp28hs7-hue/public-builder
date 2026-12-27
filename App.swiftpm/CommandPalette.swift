@@ -22,7 +22,7 @@ private struct PaletteItem: Identifiable {
 
 struct CommandPalette: View {
     @ObservedObject var window: WindowState
-    let vm: ViewModel
+    @ObservedObject var vm: ViewModel
     @ObservedObject private var catalog = Catalog.shared
     @State private var text = ""
     @State private var index = 0
@@ -58,9 +58,11 @@ struct CommandPalette: View {
             items = build()
             focused = true
         }
+        .onChange(of: vm.drivers) { _, _ in items = build() }
         .task {
             // La prima volta scarica i calendari; poi arrivano dal disco
-            for y in catalog.years.reversed() where catalog.meetings[y] == nil {
+            let current = catalog.years.last
+            for y in catalog.years.reversed() where y == current || catalog.meetings[y] == nil {
                 await catalog.load(y)
                 items = build()
             }

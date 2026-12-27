@@ -341,13 +341,16 @@ struct PlotCursor: View {
 
     private func values(_ ctx: GraphicsContext, _ lane: PlotModel.Lane, _ r: CGRect, _ i: Int, _ x: CGFloat) {
         var right = r.maxX
+        // Dove le scritte non stanno accanto al titolo, il colore basta a dire di chi è il valore
+        let short = r.width < 230 + CGFloat(lane.series.count) * 70
+        if short { ctx.fill(Path(CGRect(x: r.minX + 60, y: r.minY - PlotGeometry.header, width: r.width - 60, height: PlotGeometry.header - 2)), with: .color(Theme.panel)) }
         for k in lane.series.indices.reversed() {
             if lane.kind == .delta && k == 0 { continue }
             let trace = model.cmp.traces[k]
             let v = lane.series[k][i]
             let text: String
             if case .channel(let ch) = lane.kind { text = ch.format(v) } else { text = fmtSigned(v) }
-            let t = ctx.resolve(Text("\(trace.name) \(text)").font(.caption2.weight(.semibold)).monospacedDigit()
+            let t = ctx.resolve(Text(short ? text : "\(trace.name) \(text)").font(.caption2.weight(.semibold)).monospacedDigit()
                 .foregroundStyle(trace.color))
             ctx.draw(t, at: CGPoint(x: right, y: r.minY - PlotGeometry.header / 2), anchor: .trailing)
             right -= t.measure(in: CGSize(width: 300, height: 30)).width + 10

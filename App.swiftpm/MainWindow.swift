@@ -26,6 +26,7 @@ final class WindowState: ObservableObject {
     @Published var panelTab: PanelTab = .giri
     @Published var panelHeight = 230.0
     @Published var showSessions = false
+    @Published var column: NavigationSplitViewColumn = .detail     // quale colonna si vede nella finestra stretta
     @Published var showPalette = false
     @Published var showDelta = true
     @Published var channels: Set<Channel> = [.speed, .throttle, .brake, .gear]
@@ -74,12 +75,16 @@ private struct MainContent: View {
     @ObservedObject var vm: ViewModel
 
     private var section: Binding<AppSection?> {
-        Binding(get: { vm.section }, set: { if let s = $0 { vm.section = s } })
+        Binding(get: { vm.section }, set: {
+            guard let s = $0 else { return }
+            vm.section = s
+            window.column = .detail
+        })
     }
 
     var body: some View {
-        NavigationSplitView {
-            Sidebar(vm: vm, section: section)
+        NavigationSplitView(preferredCompactColumn: $window.column) {
+            Sidebar(window: window, vm: vm, section: section)
                 .navigationSplitViewColumnWidth(min: 210, ideal: 240, max: 320)
         } detail: {
             NavigationStack {
@@ -150,6 +155,7 @@ private struct SectionArea: View {
 // MARK: - Barra laterale: sezioni e piloti
 
 private struct Sidebar: View {
+    let window: WindowState
     @ObservedObject var vm: ViewModel
     @Binding var section: AppSection?
 
@@ -163,7 +169,7 @@ private struct Sidebar: View {
             }
             if !vm.drivers.isEmpty {
                 Section("Piloti · giro migliore") {
-                    ForEach(vm.drivers) { DriverRow(vm: vm, driver: $0) }
+                    ForEach(vm.drivers) { DriverRow(window: window, vm: vm, driver: $0) }
                 }
             }
             Section {
@@ -178,6 +184,7 @@ private struct Sidebar: View {
 }
 
 private struct DriverRow: View {
+    let window: WindowState
     @ObservedObject var vm: ViewModel
     let driver: Driver
 
@@ -185,8 +192,11 @@ private struct DriverRow: View {
         let index = vm.selected.firstIndex(of: driver)
         let best = vm.bestTime(driver)
         Button {
+            // Da un'altra sezione, un pilota già scelto si va a vedere: non si toglie
+            let arriving = vm.section != .telemetria
             vm.section = .telemetria
-            vm.toggle(driver)
+            window.column = .detail
+            if !(arriving && index != nil) { vm.toggle(driver) }
         } label: {
             HStack(spacing: 8) {
                 Capsule().fill(index == nil ? Color(hex: driver.team_colour) : vm.color(for: driver)).frame(width: 4, height: 18)
@@ -319,6 +329,9 @@ struct AppCommands: Commands {
         CommandGroup(after: .newItem) {
             Button("Apri sessione…") { window?.showSessions = true }
                 .keyboardShortcut("o")
+                .disabled(window == nil)
+            Button("Ricarica la sessione") { window?.vm.reload() }
+                .keyboardShortcut("r")
                 .disabled(window == nil)
             Button("Cerca…") { window?.showPalette = true }
                 .keyboardShortcut("k")

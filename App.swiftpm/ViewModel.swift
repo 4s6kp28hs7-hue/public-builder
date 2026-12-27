@@ -107,6 +107,7 @@ final class ViewModel: ObservableObject {
     private var loadTask: Task<Void, Never>?
     private var compareTask: Task<Void, Never>?
     private var run = 0                             // solo l'ultimo caricamento può spegnere l'attesa
+    private var sectionRun = 0
     private var autoPicked = false
 
     var year: Int { meeting?.year ?? 0 }
@@ -148,7 +149,7 @@ final class ViewModel: ObservableObject {
     }
 
     func open(_ s: Session, _ m: Meeting) {
-        guard s.session_key != session?.session_key else { return }
+        guard s.session_key != session?.session_key || (drivers.isEmpty && !isLoading) else { return }
         loadTask?.cancel()
         compareTask?.cancel()
         clearAll()
@@ -159,6 +160,38 @@ final class ViewModel: ObservableObject {
             UserDefaults.standard.set(d, forKey: Self.lastKey)
         }
         loadTask = Task { await loadSession() }
+    }
+
+    /// Rilegge la sessione aperta: serve dopo un errore di rete o se la sessione è finita da poco.
+    func reload() {
+        guard let session, let meeting else {
+            Task { await start() }
+            return
+        }
+        loadTask?.cancel()
+        compareTask?.cancel()
+        clearAll()
+        self.session = session
+        self.meeting = meeting
+        loadTask = Task {
+            await loadSession()
+            if !Task.isCancelled { await loadCurrentSection() }
+        }
+    }
+
+    /// Smette di aspettare e torna al confronto che si vede.
+    func cancelComparison() {
+        compareTask?.cancel()
+        run += 1
+        isLoading = false
+        status = ""
+        restoreSelection()
+    }
+
+    private func restoreSelection() {
+        let traces = comparison?.traces ?? []
+        selected = traces.compactMap { t in drivers.first { $0.driver_number == t.driverNumber } }
+        chosenLap = Dictionary(traces.map { ($0.driverNumber, $0.lapNumber) }, uniquingKeysWith: { a, _ in a })
     }
 
     private func clearAll() {
@@ -184,6 +217,8 @@ final class ViewModel: ObservableObject {
         aeroResult = nil
         contextData = nil
         sectionError = nil
+        sectionLoading = false
+        sectionRun += 1
     }
 
     private func isCancel(_ error: Error) -> Bool {
@@ -210,11 +245,12 @@ final class ViewModel: ObservableObject {
             async let c: [RaceControl] = API.get("/race_control?session_key=\(sk)")
             async let t: [Stint] = API.get("/stints?session_key=\(sk)")
             let (list, laps) = try await (d, l)
-            let rc = (try? await c) ?? []
+            let rc = try? await c
             let st = (try? await t) ?? []
+            try Task.checkCancellation()
             guard self.session?.session_key == sk else { return }
 
-            deleted = DeletedLaps.parse(rc.sorted { $0.date < $1.date }.compactMap { $0.message })
+            deleted = DeletedLaps.parse((rc ?? []).sorted { $0.date < $1.date }.compactMap { $0.message })
             stints = st
             let timed = laps.filter { $0.lap_duration != nil && $0.date_start != nil && $0.driver_number != nil }
             lapsBy = Dictionary(grouping: timed) { $0.driver_number ?? 0 }
@@ -225,6 +261,7 @@ final class ViewModel: ObservableObject {
                 let b = best[$1.driver_number] ?? .infinity
                 return a == b ? $0.driver_number < $1.driver_number : a < b
             }
+            if rc == nil { errorText = "Direzione gara non disponibile: i giri cancellati non sono verificati." }
             if timed.isEmpty { errorText = "Nessun giro con un tempo in questa sessione." }
         } catch {
             if !isCancel(error), self.session?.session_key == sk { errorText = error.localizedDescription }
@@ -371,10 +408,18 @@ final class ViewModel: ObservableObject {
         async let c: [CarSample] = API.get("/car_data?session_key=\(sk)&driver_number=\(d.driver_number)&\(q)")
         async let l: [LocSample] = API.get("/location?session_key=\(sk)&driver_number=\(d.driver_number)&\(q)")
         let car = try await c
-        let loc = (try? await l) ?? []
+        let loc: [LocSample]
+        var complete = true
+        do {
+            loc = try await l
+        } catch {
+            if isCancel(error) { throw error }
+            loc = []
+            complete = false                        // errore passeggero: la prossima volta si richiede
+        }
         guard let raw = Analyzer.raw(lap: lap, car: car, loc: loc) else { return nil }
         let out = LapData(raw: raw, car: car)
-        if session?.session_key == sk { lapData[key] = out }
+        if complete, session?.session_key == sk { lapData[key] = out }
         return out
     }
 
@@ -437,11 +482,23 @@ final class ViewModel: ObservableObject {
 
         if let result {
             comparison = result
-            if let r = focus.range, r.upperBound > result.length { focus.reset() }
-        } else if missing.isEmpty {
-            missing.append("Dati insufficienti per il confronto.")
+            keepFocus(result)
+        } else {
+            comparison = nil                        // il grafico di prima non è più quello scelto
+            if missing.isEmpty { missing.append("Dati insufficienti per il confronto.") }
         }
         if !missing.isEmpty { errorText = missing.joined(separator: " · ") }
+    }
+
+    /// La lunghezza è una media dei giri scelti: cambia di pochi metri, lo zoom deve restare.
+    private func keepFocus(_ c: Comparison) {
+        guard let r = focus.range else { return }
+        if c.sectorMarks.count == 2, let i = ["S1", "S2", "S3"].firstIndex(of: focus.label ?? "") {
+            let e = [0, c.sectorMarks[0], c.sectorMarks[1], c.length]
+            focus.range = e[i]...e[i + 1]
+        } else if r.upperBound > c.length {
+            focus.range = min(r.lowerBound, c.length - 100)...c.length
+        }
     }
 
     // MARK: Altre sezioni
@@ -457,17 +514,21 @@ final class ViewModel: ObservableObject {
         }
     }
 
-    /// Attesa ed errori uguali per tutte le sezioni; un risultato di un'altra sessione si butta.
-    private func inSection(_ work: (Int) async throws -> Void) async {
+    /// Attesa ed errori uguali per tutte le sezioni.
+    /// `work` prepara il risultato e restituisce come salvarlo: si salva solo se nessuno ha cambiato sezione nel frattempo.
+    private func inSection(_ work: (Int) async throws -> () -> Void) async {
         guard let sk = session?.session_key else { return }
+        sectionRun += 1
+        let me = sectionRun
         sectionLoading = true
         sectionError = nil
         do {
-            try await work(sk)
+            let save = try await work(sk)
+            if !Task.isCancelled, me == sectionRun { save() }
         } catch {
-            if !isCancel(error), session?.session_key == sk { sectionError = error.localizedDescription }
+            if !isCancel(error), me == sectionRun { sectionError = error.localizedDescription }
         }
-        if session?.session_key == sk { sectionLoading = false }
+        if me == sectionRun { sectionLoading = false }          // una sezione lasciata a metà non spegne l'attesa di quella nuova
     }
 
     private func loadQuali() async {
@@ -476,8 +537,8 @@ final class ViewModel: ObservableObject {
             let laps: [Lap] = try await API.get("/laps?session_key=\(sk)")
             let stints: [Stint] = (try? await API.get("/stints?session_key=\(sk)")) ?? []
             let rc: [RaceControl] = (try? await API.get("/race_control?session_key=\(sk)")) ?? []
-            guard session?.session_key == sk else { return }
-            qualiResult = Analyzer.quali(laps: laps, stints: stints, rc: rc, drivers: drivers)
+            let r = Analyzer.quali(laps: laps, stints: stints, rc: rc, drivers: drivers)
+            return { self.qualiResult = r }
         }
     }
 
@@ -486,8 +547,8 @@ final class ViewModel: ObservableObject {
             let drivers: [Driver] = try await API.get("/drivers?session_key=\(sk)")
             let laps: [Lap] = try await API.get("/laps?session_key=\(sk)")
             let stints: [Stint] = (try? await API.get("/stints?session_key=\(sk)")) ?? []
-            guard session?.session_key == sk else { return }
-            paceResult = Analyzer.pace(laps: laps, stints: stints, drivers: drivers)
+            let r = Analyzer.pace(laps: laps, stints: stints, drivers: drivers)
+            return { self.paceResult = r }
         }
     }
 
@@ -510,8 +571,8 @@ final class ViewModel: ObservableObject {
                     note = "Lunghezza del circuito stimata dalla telemetria di \(best.driver.label): \(f2(d / 1000)) km."
                 }
             }
-            guard session?.session_key == sk else { return }
-            aeroResult = AeroResult(points: pts, length: length, note: note)
+            let r = AeroResult(points: pts, length: length, note: note)
+            return { self.aeroResult = r }
         }
     }
 
@@ -521,9 +582,9 @@ final class ViewModel: ObservableObject {
             let rc: [RaceControl] = (try? await API.get("/race_control?session_key=\(sk)")) ?? []
             let stints: [Stint] = (try? await API.get("/stints?session_key=\(sk)")) ?? []
             let numbers = Set(await corners().compactMap { $0.number })
-            guard session?.session_key == sk else { return }
-            contextData = ContextData(weather: weather, rc: rc, totalLaps: stints.compactMap { $0.lap_end }.max(),
+            let r = ContextData(weather: weather, rc: rc, totalLaps: stints.compactMap { $0.lap_end }.max(),
                                       cornerCount: numbers.isEmpty ? nil : numbers.count)
+            return { self.contextData = r }
         }
     }
 }

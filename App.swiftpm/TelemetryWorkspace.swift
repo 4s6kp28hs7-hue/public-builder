@@ -42,6 +42,7 @@ struct TelemetryWorkspace: View {
             HStack {
                 Label(e, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 Spacer()
+                if vm.comparison == nil { Button("Riprova") { vm.reload() } }
                 Button("Chiudi", systemImage: "xmark") { vm.errorText = nil }.labelStyle(.iconOnly).buttonStyle(.plain)
             }
             .font(.footnote)
@@ -55,7 +56,7 @@ struct TelemetryWorkspace: View {
         ZStack(alignment: .top) {
             if let cmp = vm.comparison {
                 TracePlot(vm: vm, cmp: cmp, lanes: window.lanes(for: cmp), focus: vm.focus)
-            } else if !vm.isLoading {
+            } else if !vm.isLoading, vm.selected.isEmpty {
                 ContentUnavailableView {
                     Label(vm.session == nil ? "Scegli una sessione" : "Scegli un pilota", systemImage: "waveform.path.ecg")
                 } description: {
@@ -66,12 +67,14 @@ struct TelemetryWorkspace: View {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text(vm.status).font(.footnote)
+                    if !vm.selected.isEmpty {
+                        Button("Annulla") { vm.cancelComparison() }.font(.footnote.weight(.semibold)).buttonStyle(.plain)
+                    }
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
                 .glassCapsule()
                 .padding(.top, 24)
-                .allowsHitTesting(false)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -286,9 +289,11 @@ private struct LapTable: View {
                         .fontWeight(best ? .bold : .regular)
                         .foregroundStyle(best ? Color.green : deleted ? Color.secondary : Color.primary)
                         .strikethrough(deleted)
-                    if lap.is_pit_out_lap == true { Text("uscita").font(.caption2).foregroundStyle(.secondary) }
-                    if deleted { Text("cancellato").font(.caption2).foregroundStyle(.secondary) }
+                    if lap.is_pit_out_lap == true { Image(systemName: "arrow.up.right").font(.caption2).foregroundStyle(.secondary).help("Uscita dai box") }
+                    if deleted { Image(systemName: "xmark.circle").font(.caption2).foregroundStyle(.secondary).help("Cancellato dalla direzione gara") }
                 }
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
                 .frame(maxWidth: .infinity, minHeight: 28)
                 .background(chosen ? vm.color(for: d).opacity(0.3) : Theme.panel, in: RoundedRectangle(cornerRadius: 6))
                 .contentShape(Rectangle())
@@ -392,7 +397,7 @@ private struct InspectorPanel: View {
                 let t = cmp.traces[i]
                 HStack(spacing: 8) {
                     if let d = vm.selected.first(where: { $0.driver_number == t.driverNumber }) {
-                        DriverColorPicker(vm: vm, driver: d).scaleEffect(0.8).frame(width: 26, height: 26)
+                        DriverColorPicker(vm: vm, driver: d).id("\(d.driver_number)-\(i)").scaleEffect(0.8).frame(width: 26, height: 26)
                     }
                     VStack(alignment: .leading, spacing: 1) {
                         Text(t.name).font(.subheadline.weight(.bold)).foregroundStyle(t.color)

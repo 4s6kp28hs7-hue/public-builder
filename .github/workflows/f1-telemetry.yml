@@ -37,6 +37,8 @@ jobs:
           $PB -c "Print :UIApplicationSceneManifest" "$PLIST" >/dev/null 2>&1 || $PB -c "Add :UIApplicationSceneManifest dict" "$PLIST"
           $PB -c "Delete :UIApplicationSceneManifest:UIApplicationSupportsMultipleScenes" "$PLIST" 2>/dev/null || true
           $PB -c "Add :UIApplicationSceneManifest:UIApplicationSupportsMultipleScenes bool true" "$PLIST"
+          # Senza questa chiave il mouse può arrivare come un dito: trascinare non selezionerebbe
+          $PB -c "Add :UIApplicationSupportsIndirectInputEvents bool true" "$PLIST" 2>/dev/null || $PB -c "Set :UIApplicationSupportsIndirectInputEvents true" "$PLIST"
           mkdir -p "$RUNNER_TEMP/ipa/Payload" && cp -R "$APP" "$RUNNER_TEMP/ipa/Payload/"
           cd "$RUNNER_TEMP/ipa" && zip -qr F1Telemetry.ipa Payload
       # Una sola Release, sostituita ogni volta: la pulizia di Idle Pro tiene le 10 più recenti di tutti i progetti.

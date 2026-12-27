@@ -13,8 +13,16 @@ struct APIError: LocalizedError {
 actor OpenF1Pacer {
     static let shared = OpenF1Pacer()
     private var budget = RequestBudget.openF1Free
+    private var queue: [Int] = []
+    private var last = 0
 
+    /// Solo il primo della fila prenota: chi rinuncia mentre aspetta non consuma richieste.
     func wait() async throws {
+        last += 1
+        let ticket = last
+        queue.append(ticket)
+        defer { queue.removeAll { $0 == ticket } }
+        while queue.first != ticket { try await Task.sleep(nanoseconds: 40_000_000) }
         let now = ProcessInfo.processInfo.systemUptime
         let at = budget.reserve(now: now)
         if at > now { try await Task.sleep(nanoseconds: UInt64((at - now) * 1_000_000_000)) }
@@ -49,10 +57,17 @@ actor DataStore {
         var isEmpty: Bool { data.count <= 2 }       // "[]"
     }
 
+    private struct Running {
+        let id: Int
+        let task: Task<Data, Error>
+        var waiting: Int                            // viste che aspettano: a zero si annulla
+    }
+
     private static let maxDisk = 500_000_000        // byte
     private static let maxMemory = 80               // risposte
     private var memory: [String: Entry] = [:]
-    private var inFlight: [String: Task<Entry, Error>] = [:]
+    private var inFlight: [String: Running] = [:]
+    private var lastRun = 0
     private let folder: URL
 
     init() {
@@ -70,19 +85,49 @@ actor DataStore {
             return old.data
         }
         // Due viste che chiedono la stessa cosa insieme aspettano la stessa richiesta
-        if let running = inFlight[path] { return try await running.value.data }
-        let task = Task<Entry, Error> { Entry(data: try await Self.download(path), at: Date()) }
-        inFlight[path] = task
-        defer { inFlight[path] = nil }
+        let running: Running
+        if var r = inFlight[path] {
+            r.waiting += 1
+            inFlight[path] = r
+            running = r
+        } else {
+            lastRun += 1
+            let id = lastRun
+            let task = Task<Data, Error> { try await self.fetch(path, id: id, old: old) }
+            running = Running(id: id, task: task, waiting: 1)
+            inFlight[path] = running
+        }
+        return try await withTaskCancellationHandler {
+            try await running.task.value
+        } onCancel: {
+            Task { await self.leave(path, id: running.id) }
+        }
+    }
+
+    private func fetch(_ path: String, id: Int, old: Entry?) async throws -> Data {
+        defer { if inFlight[path]?.id == id { inFlight[path] = nil } }
         do {
-            let new = try await task.value
+            let new = Entry(data: try await Self.download(path), at: Date())
+            // Una risposta vuota passeggera non cancella una copia buona
+            if new.isEmpty, let old, !old.isEmpty { return old.data }
             remember(path, new)
             write(path, new)
             return new.data
         } catch {
             // Senza rete vale quello che c'era già
-            if let old, !old.isEmpty { return old.data }
+            if !Task.isCancelled, let old, !old.isEmpty { return old.data }
             throw error
+        }
+    }
+
+    private func leave(_ path: String, id: Int) {
+        guard var r = inFlight[path], r.id == id else { return }
+        r.waiting -= 1
+        if r.waiting <= 0 {
+            r.task.cancel()
+            inFlight[path] = nil
+        } else {
+            inFlight[path] = r
         }
     }
 
@@ -148,6 +193,9 @@ actor DataStore {
             let code = (response as? HTTPURLResponse)?.statusCode ?? 200
             switch code {
             case 200:
+                guard (try? JSONSerialization.jsonObject(with: data)) != nil else {
+                    throw APIError(message: "Risposta del server non leggibile.")
+                }
                 return data
             case 404:                                   // OpenF1 risponde così quando non ha righe
                 return Data("[]".utf8)

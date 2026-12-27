@@ -31,7 +31,9 @@ enum EnergyAnalysis {
         var closedThrottle = 5.0
         var minSpeed = 200.0            // km/h: sotto non è una fase di fine rettilineo
         var clippingDrop = 5.0          // km/h: sopra il rumore dei dati, che sono interi
-        var minDuration = 0.5           // s: almeno due campioni a 3,7 Hz
+        var minDuration = 0.5           // s, lift and coast: almeno due campioni a 3,7 Hz
+        var minClipping = 1.0           // s: più corto non si distingue dall'inizio della staccata
+        var brakeLead = 0.35            // s prima di lasciare il gas o frenare: la velocità cala già, i pedali arrivano dopo
     }
 
     static func events(_ s: [EnergySample], corners: [ClosedRange<Double>] = [],
@@ -40,7 +42,7 @@ enum EnergyAnalysis {
 
         func add(_ kind: EnergyEvent.Kind, _ a: Int, _ b: Int) {
             let duration = s[b].time - s[a].time
-            guard duration >= limits.minDuration else { return }
+            guard duration >= (kind == .clipping ? limits.minClipping : limits.minDuration) else { return }
             let range = s[a].distance...max(s[a].distance, s[b].distance)
             out.append(EnergyEvent(kind: kind, start: range.lowerBound, end: range.upperBound, duration: duration,
                                    speedLost: s[a].speed - s[b].speed,
@@ -51,7 +53,9 @@ enum EnergyAnalysis {
         for r in runs(s, where: { ($0.throttle ?? -1) >= limits.fullThrottle && $0.brake == 0 }) {
             var peak = r.lowerBound
             var best: (a: Int, b: Int, drop: Double)?
+            let next = r.upperBound + 1
             for i in r {
+                if next < s.count, s[next].time - s[i].time < limits.brakeLead { break }
                 if s[i].speed >= s[peak].speed { peak = i }
                 let drop = s[peak].speed - s[i].speed
                 if drop > (best?.drop ?? 0) { best = (peak, i, drop) }
