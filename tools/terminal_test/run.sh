@@ -15,6 +15,25 @@ mkdir -p /tmp/labfolder; echo 'print("ciao")' > /tmp/labfolder/a.py
 sleep 2; nc -z 127.0.0.1 22 && echo "sshd c'è"
 /tmp/ssh_test terminal 2>&1
 cd "$ROOT/idle-pro.swiftpm"
+# llama.cpp non ha una versione per il simulatore: quella per iPad con l'etichetta cambiata, solo per questa prova
+URL=$(sed -n 's/.*url: "\(https:[^"]*xcframework.zip\)".*/\1/p' Package.swift)
+mkdir -p /tmp/ll && (cd /tmp/ll && curl -fsSL -o l.zip "$URL" && unzip -q l.zip
+  F=$(find . -path "*ios-arm64/llama.framework" | head -1); mkdir sim; cp -R "$F" sim/
+  vtool -set-build-version 7 16.4 26.0 -replace -output sim/llama.framework/llama "$F/llama"; codesign -fs - sim/llama.framework
+  xcodebuild -create-xcframework -framework "$F" -framework sim/llama.framework -output llama.xcframework | tail -1)
+rm -rf ../llamasim; mkdir ../llamasim; cp -R /tmp/ll/llama.xcframework ../llamasim/
+cat > ../llamasim/Package.swift <<'P'
+// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "llamasim", products: [.library(name: "llama", targets: ["llama"])], targets: [.binaryTarget(name: "llama", path: "llama.xcframework")])
+P
+python3 - <<'P'
+import re
+s = open("Package.swift").read()
+s = re.sub(r',\s*\.binaryTarget\(.*?checksum: "[0-9a-f]+"\s*\)', '', s, flags=re.S)
+s = s.replace('"llama",', '.product(name: "llama", package: "llamasim"),').replace('dependencies: [\n        .package(', 'dependencies: [\n        .package(path: "../llamasim"),\n        .package(', 1)
+open("Package.swift", "w").write(s)
+P
 SCHEME=$(xcodebuild -list | sed -n '/Schemes:/,$p' | sed -n '2p' | sed 's/^ *//')
 DEV=$(xcrun simctl list devices available | grep -E "iPad (Air|Pro)" | grep -v "13-inch" | tail -1 | grep -oE "[0-9A-F-]{36}"); echo "simulatore $DEV"
 xcrun simctl boot "$DEV"
