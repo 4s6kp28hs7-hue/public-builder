@@ -32,7 +32,7 @@ enum EnergyAnalysis {
         var minSpeed = 200.0            // km/h: sotto non è una fase di fine rettilineo
         var clippingDrop = 5.0          // km/h: sopra il rumore dei dati, che sono interi
         var minDuration = 0.5           // s, lift and coast: almeno due campioni a 3,7 Hz
-        var minClipping = 1.0           // s: più corto non si distingue dall'inizio della staccata
+        var minClipping = 1.2           // s: più corto non si distingue dall'inizio della staccata
         var brakeLead = 0.35            // s prima di lasciare il gas o frenare: la velocità cala già, i pedali arrivano dopo
     }
 

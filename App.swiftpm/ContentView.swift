@@ -1230,7 +1230,7 @@ enum Analyzer {
     }
     
     static func quali(laps: [Lap], stints: [Stint], rc: [RaceControl], drivers: [Driver]) -> QualiResult {
-        let deleted = DeletedLaps.parse(rc.sorted { $0.date < $1.date }.compactMap { $0.message })
+        let deleted = Analyzer.deleted(rc, laps)
         let byDriver = Dictionary(drivers.map { ($0.driver_number, $0) }, uniquingKeysWith: { a, _ in a })
         let colors = teamColors(drivers)
         
@@ -1622,7 +1622,7 @@ struct TyreBadge: View {
                     Circle().strokeBorder(compoundColor(compound), lineWidth: 3).frame(width: 20, height: 20)
                     Text(String(compound.prefix(1)).uppercased()).font(.system(size: 9, weight: .bold))
                 }
-                if let age { Text("\(age) giri").font(.caption).foregroundStyle(.secondary) }
+                if let age { Text(age == 1 ? "1 giro" : "\(age) giri").font(.caption).foregroundStyle(.secondary) }
             }
         }
     }
@@ -1828,12 +1828,16 @@ struct TrackMap: View {
         Group {
             switch effective {
             case .dominance:
-                HStack(spacing: 12) {
-                    ForEach(0..<cmp.count, id: \.self) { i in
-                        Label(cmp.traces[i].name, systemImage: "circle.fill")
-                            .foregroundStyle(cmp.traces[i].color)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Più veloce nel tratto").foregroundStyle(.secondary)
+                    HStack(spacing: 10) {
+                        ForEach(0..<cmp.count, id: \.self) { i in
+                            HStack(spacing: 4) {
+                                Circle().fill(cmp.traces[i].color).frame(width: 8, height: 8)
+                                Text(cmp.traces[i].name).foregroundStyle(cmp.traces[i].color).fixedSize()
+                            }
+                        }
                     }
-                    Text("più veloce nel tratto").foregroundStyle(.secondary)
                 }
             case .speed:
                 HStack {
@@ -1897,7 +1901,7 @@ struct TrackMap: View {
                             }
                     }
                 }
-                .aspectRatio(1.4, contentMode: .fit)
+                .aspectRatio(expanded ? 1.4 : 1.05, contentMode: .fit)
                 legend
             } else {
                 Text("Dati di posizione non disponibili per questa sessione.")
@@ -2238,7 +2242,7 @@ struct CornersCard: View {
     
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            CardHeader(title: "Curve", unit: "\(cmp.cornerCount)",
+            CardHeader(title: "Curve", unit: "\(cmp.cornerCount) · distacchi stimati, ±0,1 s",
                        info: (cmp.officialCorners
                               ? "Numerazione ufficiale. "
                               : "Curve rilevate dalla telemetria (numerazione non ufficiale). ")

@@ -243,7 +243,7 @@ struct PlotPainter {
         switch lane.kind {
         case .delta:
             if abs(v) < 1e-9 { return "0" }
-            let fine = lane.domain.upperBound - lane.domain.lowerBound < 0.3
+            let fine = abs(v * 10 - (v * 10).rounded()) > 1e-6
             return String(format: fine ? "%+.2f" : "%+.1f", v)
         case .channel(.rpm): return String(format: "%.0fk", v / 1000)
         default: return String(format: "%.0f", v)

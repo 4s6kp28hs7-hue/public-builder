@@ -250,7 +250,7 @@ final class ViewModel: ObservableObject {
             try Task.checkCancellation()
             guard self.session?.session_key == sk else { return }
 
-            deleted = DeletedLaps.parse((rc ?? []).sorted { $0.date < $1.date }.compactMap { $0.message })
+            deleted = Analyzer.deleted(rc ?? [], laps)
             stints = st
             let timed = laps.filter { $0.lap_duration != nil && $0.date_start != nil && $0.driver_number != nil }
             lapsBy = Dictionary(grouping: timed) { $0.driver_number ?? 0 }
@@ -592,6 +592,13 @@ final class ViewModel: ObservableObject {
 // MARK: - Energia: dai campioni del giro agli indizi di Core/EnergyAnalysis.swift
 
 extension Analyzer {
+    static func deleted(_ rc: [RaceControl], _ laps: [Lap]) -> Set<LapRef> {
+        DeletedLaps.find(rc.sorted { $0.date < $1.date }.compactMap { $0.message }, laps: laps.compactMap { l in
+            guard let d = l.driver_number, let t = l.lap_duration else { return nil }
+            return TimedLap(ref: LapRef(driver: d, lap: l.lap_number), time: t)
+        })
+    }
+
     static func energy(_ c: Comparison, driver i: Int, lap: Lap, car: [CarSample]) -> [EnergyEvent] {
         guard let start = lap.date_start, c.grid.count > 1 else { return [] }
         let trace = c.traces[i]
