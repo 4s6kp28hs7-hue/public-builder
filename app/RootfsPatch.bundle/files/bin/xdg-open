@@ -1,0 +1,6 @@
+#!/bin/sh
+# Linux Lab: opens a web address in the iPad's browser (sign-in pages of the agents)
+case "$1" in https://*|http://*) ;; *) echo "xdg-open: only web addresses" >&2; exit 3 ;; esac
+D=/mnt/ipad
+[ -d "$D" ] || D=/tmp
+printf '%s' "$1" > "$D/.open.new" && mv "$D/.open.new" "$D/.open"

@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>version</key>
-    <integer>7</integer>
+    <integer>8</integer>
     <key>files</key>
     <array>
         <dict>
@@ -29,6 +29,18 @@
             <string>files/etc/motd</string>
             <key>dst</key>
             <string>/etc/motd</string>
+        </dict>
+        <dict>
+            <key>src</key>
+            <string>files/bin/xdg-open</string>
+            <key>dst</key>
+            <string>/usr/bin/xdg-open</string>
+        </dict>
+        <dict>
+            <key>src</key>
+            <string>files/etc/profile.d/linuxlab.sh</string>
+            <key>dst</key>
+            <string>/etc/profile.d/linuxlab.sh</string>
         </dict>
     </array>
 </dict>

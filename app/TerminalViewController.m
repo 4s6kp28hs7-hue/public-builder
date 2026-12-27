@@ -77,6 +77,15 @@ extern uint64_t lab_used, lab_free, lab_peak; // AppDelegate.m
     [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *t) {
         if (weak == nil) { [t invalidate]; return; }
         weak.text = [NSString stringWithFormat:@"  RAM %llu MB · free %llu · peak %llu  ", lab_used, lab_free, lab_peak];
+        // xdg-open in Linux leaves the address here: open it in the iPad's browser
+        NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+        NSString *file = [docs stringByAppendingPathComponent:@"Shared/.open"];
+        NSString *address = [NSString stringWithContentsOfFile:file encoding:NSUTF8StringEncoding error:nil];
+        if (address != nil && unlink(file.fileSystemRepresentation) == 0) {
+            NSURL *url = [NSURL URLWithString:address];
+            if ([url.scheme isEqualToString:@"https"] || [url.scheme isEqualToString:@"http"])
+                [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+        }
     }];
 }
 
