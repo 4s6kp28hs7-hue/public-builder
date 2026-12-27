@@ -492,6 +492,7 @@ private struct DriverRow: View {
 }
 
 // MARK: - Menu e scorciatoie
+// Una scorciatoia già del sistema (⌃⌘S, per esempio) fa chiudere l'app all'avvio: la prova di avvio la trova.
 // `FocusedObject` è lo stato della finestra attiva: un comando non arriva mai alle altre finestre.
 
 struct AppCommands: Commands {
@@ -503,8 +504,8 @@ struct AppCommands: Commands {
             Button("Ricarica la sessione") { window?.vm.reload() }.keyboardShortcut("r")
             Button("Cerca o chiedi…") { window?.showPalette = true }.keyboardShortcut("k")
         }
-        CommandGroup(after: .sidebar) {
-            Button("Navigatore") { window?.showSidebar.toggle() }.keyboardShortcut("s", modifiers: [.command, .control])
+        CommandGroup(replacing: .sidebar) {
+            Button("Navigatore") { window?.showSidebar.toggle() }.keyboardShortcut("s", modifiers: [.command, .option])
             Button("Ingegnere") { window?.showAssistant.toggle() }.keyboardShortcut("a", modifiers: [.command, .option])
         }
         CommandMenu("Foglio") {
@@ -527,7 +528,7 @@ struct AppCommands: Commands {
             Button("Dividi a destra") { window?.split(nil, .row) }.keyboardShortcut("d")
             Button("Dividi in basso") { window?.split(nil, .column) }.keyboardShortcut("d", modifiers: [.command, .shift])
             Button("Ingrandisci o riduci il pannello") { window?.toggleMaximised(nil) }.keyboardShortcut(.return, modifiers: [.command, .shift])
-            Button("Chiudi il pannello") { window?.close(nil) }.keyboardShortcut("w", modifiers: [.command, .option])
+            Button("Chiudi il pannello") { window?.close(nil) }.keyboardShortcut("w", modifiers: [.command, .control])
         }
         CommandMenu("Grafico") {
             Button("Ingrandisci") { window?.zoom(by: 0.6) }.keyboardShortcut("+")

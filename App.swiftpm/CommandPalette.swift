@@ -151,7 +151,7 @@ struct CommandPalette: View {
             PaletteItem("Usa i giri più veloci", detail: "Comando", icon: "bolt") { vm.useFastestLaps() },
             PaletteItem("Giro intero", detail: "Comando · ⌘0", icon: "arrow.left.and.right") { vm.focus.reset() },
             PaletteItem("Nuovo foglio", detail: "Comando · ⌘T", icon: "plus.rectangle") { window.newSheet() },
-            PaletteItem("Navigatore", detail: "Comando · ⌃⌘S", icon: "sidebar.leading") { window.showSidebar.toggle() },
+            PaletteItem("Navigatore", detail: "Comando · ⌥⌘S", icon: "sidebar.leading") { window.showSidebar.toggle() },
             PaletteItem("Ingegnere", detail: "Comando · ⌥⌘A", icon: "sparkles") { window.showAssistant.toggle() },
         ]
         for d in vm.drivers where vm.bestTime(d) != nil {
