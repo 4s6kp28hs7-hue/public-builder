@@ -53,8 +53,14 @@
 			</array>
 		</dict>
 	</dict>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).work</string>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).work.*</string>
+	</array>
 	<key>UIBackgroundModes</key>
 	<array>
+		<string>processing</string>
 		<string>location</string>
 	</array>
 	<key>CFBundleDisplayName</key>

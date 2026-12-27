@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <string.h>
 static const uint64_t in[][2]={{0x8000000080000000ull,0x7fffffff80018000ull},{0xff80017f00fe8081ull,0x0102030405060708ull},{0x8000000000000000ull,0x7fffffffffffffffull},{0x3ff8000000000000ull,0xc059000000000000ull},{0x3fc00000c2c80000ull,0x7f800000ffc00000ull},{0,1},{0xffffffffffffffffull,0x00000000fffffffeull}};
-#define T(name,ins) for(unsigned i=0;i<sizeof in/16;i++){uint64_t r[2];__asm__ volatile("ldr q1,[%0]\nmovi v0.16b,#0x55\n" ins "\nstr q0,[%1]"::"r"(in[i]),"r"(r):"v0","v1","memory");printf("%s %u %016llx %016llx\n",name,i,(unsigned long long)r[0],(unsigned long long)r[1]);}
+#define T(name,ins) for(unsigned i=0;i<sizeof in/16;i++){uint64_t r[2];__asm__ volatile("ldr q1,[%0]\nmovi v0.16b,#0x55\n" ins "\nstr q0,[%1]"::"r"(in[i]),"r"(r):"v0","v1","v2","memory");printf("%s %u %016llx %016llx\n",name,i,(unsigned long long)r[0],(unsigned long long)r[1]);}
 int main(void){
 T("sqabs v0.8b,v1.8b","sqabs v0.8b,v1.8b")
 T("sqabs v0.16b,v1.16b","sqabs v0.16b,v1.16b")
@@ -174,4 +174,35 @@ T("sqshlu v0.2d,v1.2d,#0","sqshlu v0.2d,v1.2d,#0")
 T("sqshlu v0.2d,v1.2d,#1","sqshlu v0.2d,v1.2d,#1")
 T("sqshlu v0.2d,v1.2d,#3","sqshlu v0.2d,v1.2d,#3")
 T("sqshlu v0.2d,v1.2d,#63","sqshlu v0.2d,v1.2d,#63")
+
+T("fcmeq s0,s1,s1","fcmeq s0,s1,s1")
+T("fcmeq s0,s1,s0","fcmeq s0,s1,s0")
+T("fcmeq s pair","mov s2,v1.s[1]\nfcmeq s0,s1,s2")
+T("fcmeq d0,d1,d1","fcmeq d0,d1,d1")
+T("fcmeq d0,d1,d0","fcmeq d0,d1,d0")
+T("fcmeq d pair","mov d2,v1.d[1]\nfcmeq d0,d1,d2")
+T("fcmge s0,s1,s1","fcmge s0,s1,s1")
+T("fcmge s0,s1,s0","fcmge s0,s1,s0")
+T("fcmge s pair","mov s2,v1.s[1]\nfcmge s0,s1,s2")
+T("fcmge d0,d1,d1","fcmge d0,d1,d1")
+T("fcmge d0,d1,d0","fcmge d0,d1,d0")
+T("fcmge d pair","mov d2,v1.d[1]\nfcmge d0,d1,d2")
+T("fcmgt s0,s1,s1","fcmgt s0,s1,s1")
+T("fcmgt s0,s1,s0","fcmgt s0,s1,s0")
+T("fcmgt s pair","mov s2,v1.s[1]\nfcmgt s0,s1,s2")
+T("fcmgt d0,d1,d1","fcmgt d0,d1,d1")
+T("fcmgt d0,d1,d0","fcmgt d0,d1,d0")
+T("fcmgt d pair","mov d2,v1.d[1]\nfcmgt d0,d1,d2")
+T("facge s0,s1,s1","facge s0,s1,s1")
+T("facge s0,s1,s0","facge s0,s1,s0")
+T("facge s pair","mov s2,v1.s[1]\nfacge s0,s1,s2")
+T("facge d0,d1,d1","facge d0,d1,d1")
+T("facge d0,d1,d0","facge d0,d1,d0")
+T("facge d pair","mov d2,v1.d[1]\nfacge d0,d1,d2")
+T("facgt s0,s1,s1","facgt s0,s1,s1")
+T("facgt s0,s1,s0","facgt s0,s1,s0")
+T("facgt s pair","mov s2,v1.s[1]\nfacgt s0,s1,s2")
+T("facgt d0,d1,d1","facgt d0,d1,d1")
+T("facgt d0,d1,d0","facgt d0,d1,d0")
+T("facgt d pair","mov d2,v1.d[1]\nfacgt d0,d1,d2")
 return 0;}

@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>version</key>
-    <integer>8</integer>
+    <integer>9</integer>
     <key>files</key>
     <array>
         <dict>
@@ -41,6 +41,24 @@
             <string>files/etc/profile.d/linuxlab.sh</string>
             <key>dst</key>
             <string>/etc/profile.d/linuxlab.sh</string>
+        </dict>
+        <dict>
+            <key>src</key>
+            <string>files/bin/ipad-notify</string>
+            <key>dst</key>
+            <string>/usr/bin/ipad-notify</string>
+        </dict>
+        <dict>
+            <key>src</key>
+            <string>files/bin/background</string>
+            <key>dst</key>
+            <string>/usr/bin/background</string>
+        </dict>
+        <dict>
+            <key>src</key>
+            <string>files/bin/mcp-ipad</string>
+            <key>dst</key>
+            <string>/usr/bin/mcp-ipad</string>
         </dict>
     </array>
 </dict>

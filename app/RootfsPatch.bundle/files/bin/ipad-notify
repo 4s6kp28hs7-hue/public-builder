@@ -1,0 +1,5 @@
+#!/bin/sh
+# Linux Lab: a notification on the iPad (seen when Linux Lab is not in front)
+D=/mnt/ipad
+[ -d "$D" ] || D=/tmp
+printf '%s' "${*:-Linux Lab}" > "$D/.notify.new" && mv "$D/.notify.new" "$D/.notify"

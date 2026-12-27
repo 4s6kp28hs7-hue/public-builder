@@ -74,9 +74,11 @@ extern uint64_t lab_used, lab_free, lab_peak; // AppDelegate.m
         [l.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-10],
     ]];
     __weak UILabel *weak = l;
+    __weak TerminalViewController *me = self;
     [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *t) {
         if (weak == nil) { [t invalidate]; return; }
         weak.text = [NSString stringWithFormat:@"  RAM %llu MB · free %llu · peak %llu  ", lab_used, lab_free, lab_peak];
+        [me lab_fitBar];
         // xdg-open in Linux leaves the address here: open it in the iPad's browser
         NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
         NSString *file = [docs stringByAppendingPathComponent:@"Shared/.open"];
@@ -87,6 +89,24 @@ extern uint64_t lab_used, lab_free, lab_peak; // AppDelegate.m
                 [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
         }
     }];
+}
+
+// Linux Lab: with a real keyboard the measure sent by iPadOS can miss the bar, which then covers the last lines:
+// look at where the bar really is
+- (void)lab_fitBar {
+    UIWindow *w = self.barView.window;
+    if (w == nil || w == self.view.window || self.view.window == nil || !self.termView.isFirstResponder)
+        return;
+    id<UICoordinateSpace> screen = self.view.window.screen.coordinateSpace;
+    CGRect bar = [self.view convertRect:[self.barView convertRect:self.barView.bounds toCoordinateSpace:screen] fromCoordinateSpace:screen];
+    CGFloat pad = CGRectGetMaxY(self.view.bounds) - CGRectGetMinY(bar);
+    if (bar.size.height < 1 || pad <= 0 || pad > self.view.bounds.size.height * 0.8 || !CGRectIntersectsRect(bar, self.view.bounds))
+        return;
+    if (!isfinite(self.bottomConstraint.constant) || self.bottomConstraint.constant < pad - 0.5) {
+        self.bottomConstraint.constant = pad;
+        [self.view setNeedsUpdateConstraints];
+        [self.view layoutIfNeeded];
+    }
 }
 
 - (void)viewDidLoad {
@@ -370,6 +390,8 @@ extern uint64_t lab_used, lab_free, lab_peak; // AppDelegate.m
     if (CGRectEqualToRect(keyboardFrame, CGRectZero))
         return;
     CGRect intersection = CGRectIntersection(keyboardFrame, self.view.bounds);
+    if (CGRectIsNull(intersection)) // the keyboard is off screen
+        intersection = CGRectMake(0, CGRectGetMaxY(self.view.bounds), self.view.bounds.size.width, 0);
     keyboardFrame = intersection;
     NSLog(@"%@ %@", notification.name, @(keyboardFrame));
     self.hasExternalKeyboard = keyboardFrame.size.height < 100;

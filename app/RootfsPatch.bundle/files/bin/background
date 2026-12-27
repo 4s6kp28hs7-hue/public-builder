@@ -1,0 +1,16 @@
+#!/bin/sh
+# Linux Lab: keeps Linux working when another app is in front
+#   background on        asks iPadOS 26 to continue the work (it shows its own banner, from there it can be stopped)
+#   background location  the other way: the location permission keeps the app awake (uses more battery)
+#   background off
+# What really happened is in /mnt/ipad/background.txt
+D=/mnt/ipad
+[ -d "$D" ] || { echo "only on the iPad"; exit 1; }
+ask() { printf '%s' "$1" > "$D/.keep.new" && mv "$D/.keep.new" "$D/.keep"; sleep 2; tail -n 1 "$D/background.txt"; }
+case "$1" in
+  on) ask on ;;
+  off) ask off; [ -e /tmp/location.pid ] && kill "$(cat /tmp/location.pid)" 2>/dev/null; rm -f /tmp/location.pid; echo "off" ;;
+  location) cat /dev/location > /dev/null & echo $! > /tmp/location.pid
+     echo "On: allow the location when iPadOS asks. Stop with: background off" ;;
+  *) sed -n '2,6s/^# *//p' "$0" ;;
+esac

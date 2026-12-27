@@ -16190,3 +16190,74 @@ make_widening_accum umlsl, umlsl
 1:  str d0, [x14]
     str xzr, [x14, #8]
     gret
+
+
+/*
+ * Linux Lab: scalar floating-point compares that give a mask (FCMEQ, FCMGE, FCMGT, FACGE, FACGT Sd/Dd), used by Copilot CLI
+ * Code stream: [gadget addr][rd | rn<<8 | rm<<16 | op<<24 | double<<28]
+ */
+.gadget fcm_scalar_more
+    ldr x8, [_pc]
+    add _pc, _pc, #8
+    and x9, x8, #0x1f
+    ubfx x10, x8, #8, #5
+    ubfx x12, x8, #16, #5
+    ubfx x11, x8, #24, #3
+    add x13, _cpu, #CPU_fp
+    add x14, x13, x9, lsl #4
+    add x15, x13, x10, lsl #4
+    add x16, x13, x12, lsl #4
+    tbnz x8, #28, .Lfcms_d
+    ldr s0, [x15]
+    ldr s1, [x16]
+    cmp x11, #0
+    b.ne 1f
+    fcmeq s0, s0, s1
+    b .Lfcms_end
+1:
+    cmp x11, #1
+    b.ne 1f
+    fcmge s0, s0, s1
+    b .Lfcms_end
+1:
+    cmp x11, #2
+    b.ne 1f
+    fcmgt s0, s0, s1
+    b .Lfcms_end
+1:
+    cmp x11, #3
+    b.ne 1f
+    facge s0, s0, s1
+    b .Lfcms_end
+1:
+    facgt s0, s0, s1
+    b .Lfcms_end
+.Lfcms_d:
+    ldr d0, [x15]
+    ldr d1, [x16]
+    cmp x11, #0
+    b.ne 1f
+    fcmeq d0, d0, d1
+    b .Lfcms_end
+1:
+    cmp x11, #1
+    b.ne 1f
+    fcmge d0, d0, d1
+    b .Lfcms_end
+1:
+    cmp x11, #2
+    b.ne 1f
+    fcmgt d0, d0, d1
+    b .Lfcms_end
+1:
+    cmp x11, #3
+    b.ne 1f
+    facge d0, d0, d1
+    b .Lfcms_end
+1:
+    facgt d0, d0, d1
+    b .Lfcms_end
+.Lfcms_end:
+    str d0, [x14]
+    str xzr, [x14, #8]
+    gret

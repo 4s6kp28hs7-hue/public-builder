@@ -34,37 +34,40 @@ jobs:
           ISH="./build-arm64-release/ish -f ./alpine"
           $ISH /bin/sh -c "echo 'nameserver 1.1.1.1' > /etc/resolv.conf; cat /etc/alpine-release; uname -a"
           for f in fetch-polyfill.js wasm-polyfill.js; do $ISH /bin/sh -c "cat > /lib/$f" < app/RootfsPatch.bundle/files/lib/$f; done
-          $ISH /bin/sh -c "cat > /usr/bin/lab; chmod 755 /usr/bin/lab" < app/RootfsPatch.bundle/files/bin/lab
-          $ISH /bin/sh -c "cat > /usr/bin/xdg-open; chmod 755 /usr/bin/xdg-open" < app/RootfsPatch.bundle/files/bin/xdg-open
+          for f in app/RootfsPatch.bundle/files/bin/*; do n=$(basename $f); $ISH /bin/sh -c "cat > /usr/bin/$n; chmod 755 /usr/bin/$n" < $f; done
       - name: lab
         run: |
-          gtimeout 2400 ./build-arm64-release/ish -f ./alpine /bin/sh -c "PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin HOME=/root lab" || true
-          ./build-arm64-release/ish -f ./alpine /bin/cat /tmp/report-claude.txt | tee r.txt
-          { echo '```'; cat r.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          for a in claude codex gemini opencode copilot qwen; do
+            gtimeout 900 ./build-arm64-release/ish -f ./alpine /bin/sh -c "PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin HOME=/root lab $a" > lab.txt 2>&1 || true
+            echo "##### rapporto $a"; ./build-arm64-release/ish -f ./alpine /bin/cat /tmp/report-$a.txt | tee r.txt
+            { echo '```'; cat r.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          done
       - name: Istruzioni aggiunte, uguali al processore vero
         run: |
           I="./build-arm64-release/ish -f ./alpine"
           clang -O1 tests/lab_neon.c -o neon && ./neon > vero.txt; wc -l vero.txt
           $I /bin/sh -c "export PATH=/usr/bin:/bin:/sbin; apk add gcc musl-dev >/dev/null; cat > /tmp/n.c; gcc -O1 /tmp/n.c -o /tmp/n && /tmp/n > /tmp/n.txt" < tests/lab_neon.c 2>&1 | grep -v NETDIAG || true
           $I /bin/cat /tmp/n.txt > motore.txt; wc -l motore.txt; diff vero.txt motore.txt | head -40 && cmp vero.txt motore.txt && echo ISTRUZIONI UGUALI
-      - name: Diagnosi di Claude Code
+      - name: Agenti a schermo, due insieme, MCP
         continue-on-error: true
         run: |
           I="./build-arm64-release/ish -f ./alpine"
-          E="export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin HOME=/root USE_BUILTIN_RIPGREP=0 DISABLE_AUTOUPDATER=1 TERM=xterm-256color"
-          for c in 'claude -p hi </dev/null' 'cd /root && claude -p hi </dev/null' 'cd /root && IS_SANDBOX=1 claude -p hi --debug </dev/null' 'cd /root; claude auth status' 'cd /root && ANTHROPIC_API_KEY=sk-ant-prova claude -p hi </dev/null'; do
-            echo "##### $c"
-            gtimeout 120 $I /bin/sh -c "$E; ($c) >/tmp/o 2>/tmp/e; echo exit \$?; echo OUT; head -c 1500 /tmp/o; echo; echo ERR; head -c 2500 /tmp/e" 2>&1 | grep -v NETDIAG || true
-          done
-          echo "##### schermo"
-          (sleep 45; printf '\r'; sleep 25; printf '\r'; sleep 25) | gtimeout 110 script -q tui.txt $I /bin/sh -c "$E; stty cols 100 rows 40; cd /root && BROWSER=/usr/bin/xdg-open claude" >/dev/null 2>&1 || true
-          echo "LINK APERTO: $($I /bin/cat /tmp/.open 2>/dev/null | cut -c1-60)"
+          E="export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin HOME=/root USE_BUILTIN_RIPGREP=0 DISABLE_AUTOUPDATER=1 TERM=xterm-256color BROWSER=/usr/bin/xdg-open"
           pip3 install --break-system-packages pyte >/dev/null 2>&1 || true
-          python3 - <<'P' || true
+          cat > schermo.py <<'P'
           import pyte
-          s=pyte.Screen(100,40); st=pyte.ByteStream(s); d=open('tui.txt','rb').read(); print(len(d),'byte')
+          s=pyte.Screen(130,40); st=pyte.ByteStream(s); d=open('tui.txt','rb').read(); print(len(d),'byte')
           st.feed(d); print('\n'.join(l.rstrip() for l in s.display if l.strip()))
           P
+          echo "##### mcp"
+          gtimeout 200 $I /bin/sh -c "$E; cd /root; lab mcp" 2>&1 | grep -v NETDIAG || true
+          for c in codex gemini opencode copilot qwen "lab two claude claude" "lab two claude codex"; do
+            echo "##### schermo $c"
+            ( for x in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do sleep 5; ps -axo rss,comm | awk '/build-arm64-release\/ish/{s+=$1} END{printf "%d ", s/1024}' >> mem.txt; done ) &
+            : > mem.txt
+            (sleep 40; printf '\r'; sleep 30) | gtimeout 80 script -q tui.txt $I /bin/sh -c "$E; stty cols 130 rows 40; cd /root && $c" >/dev/null 2>&1 || true
+            wait; echo "MB ogni 5 s: $(cat mem.txt)"; python3 schermo.py || true
+          done
       - name: Simulatore
         continue-on-error: true
         run: |
@@ -78,8 +81,15 @@ jobs:
           xcrun simctl launch "$U" "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")"
           sleep 40; xcrun simctl io "$U" screenshot sim.png; sips -s format jpeg -s formatOptions 60 -Z 1100 sim.png --out sim.jpg >/dev/null; echo FOTO; base64 -i sim.jpg | fold -w 4000; echo FINEFOTO
           D="$(xcrun simctl get_app_container "$U" "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")" data)/Documents/Shared"; ls -la "$D"
+          cat "$D/.timezone"; echo
+          printf on > "$D/.keep"; sleep 4; cat "$D/background.txt" || echo "NIENTE background.txt"
           printf 'https://example.com' > "$D/.open"; sleep 12; test -e "$D/.open" && echo "LINK NON RACCOLTO" || echo "LINK RACCOLTO"
-          xcrun simctl spawn "$U" launchctl list | grep -i safari || true
+          sleep 5; xcrun simctl launch "$U" "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")"; sleep 4; cat "$D/background.txt" || true
+          echo "tastiera vera"; xcrun simctl shutdown "$U"; defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool true
+          open -a Simulator --args -CurrentDeviceUDID "$U"; xcrun simctl bootstatus "$U" -b >/dev/null
+          defaults read com.apple.iphonesimulator | grep -i hardware || true
+          xcrun simctl launch "$U" "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")"
+          sleep 25; xcrun simctl io "$U" screenshot sim2.png; sips -s format jpeg -s formatOptions 60 -Z 1100 sim2.png --out sim2.jpg >/dev/null; echo FOTO2; base64 -i sim2.jpg | fold -w 4000; echo FINEFOTO2
           xcrun simctl spawn "$U" log show --last 2m --predicate 'process == "Linux Lab"' 2>/dev/null | tail -40 || true
       - uses: actions/upload-artifact@v4
         continue-on-error: true

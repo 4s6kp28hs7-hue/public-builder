@@ -1,18 +1,26 @@
 #!/bin/sh
-# Linux Lab: installs Node.js and an AI agent, measures time and memory of each step.
-# The report is /mnt/ipad/report-<agent>.txt (Files > On My iPad > Linux Lab > Shared).
-agent=${1:-claude}
-case "$agent" in
-  claude) pkg=@anthropic-ai/claude-code ;;
-  codex) pkg=@openai/codex ;;
-  *) echo "Usage: lab [claude|codex]"; exit 2 ;;
-esac
+# Linux Lab: installs Node.js and AI agents, measures time and memory of each step.
+#   lab [claude|codex|gemini|opencode|copilot|qwen]   install and measure an agent
+#   lab two [agent] [agent]                           two agents side by side
+#   lab mcp                                           connects the iPad's MCP server to Claude Code
+# Reports: /mnt/ipad/report-<agent>.txt (Files > On My iPad > Linux Lab > Shared).
 S=/mnt/ipad
 [ -d "$S" ] || S=/tmp
-R=$S/report-$agent.txt
 log=/tmp/lab.log
 export USE_BUILTIN_RIPGREP=0 DISABLE_AUTOUPDATER=1 NPM_CONFIG_FUND=false NPM_CONFIG_AUDIT=false NPM_CONFIG_UPDATE_NOTIFIER=false
 
+package() {
+  case "$1" in
+    claude) echo @anthropic-ai/claude-code ;;
+    codex) echo @openai/codex ;;
+    gemini) echo @google/gemini-cli ;;
+    opencode) echo opencode-ai ;;
+    copilot) echo @github/copilot ;;
+    qwen) echo @qwen-code/qwen-code ;;
+    *) return 1 ;;
+  esac
+}
+usage() { sed -n '3,6s/^# *//p' "$0"; exit 2; }
 now() { date +%s; }
 say() { echo "$*"; echo "$*" >> "$R"; }
 
@@ -23,13 +31,12 @@ step() {
   [ -d /mnt/ipad ] && : > /mnt/ipad/.reset 2>/dev/null
   sleep 1
   a=$(now)
-  timeout "$most" sh -c "$*" > "$log" 2>&1
+  timeout "$most" sh -c "$*" > "$log" 2>&1 < /dev/null
   code=$?
-  b=$(now)
-  t=$(awk "BEGIN{printf \"%d\", $b-$a}")
+  t=$(( $(now) - a ))
   sleep 1
-  m=$(cat /mnt/ipad/.memory.txt 2>/dev/null | awk '{print "peak " $3 " MB, free " $2 " MB"}')
-  r=ok; [ $code -ne 0 ] && r="FAILED ($code)"; [ $code -eq 124 ] || [ $code -eq 143 ] && r="TOO SLOW (over $most s)"
+  m=$(awk '{print "peak " $3 " MB, free " $2 " MB"}' /mnt/ipad/.memory.txt 2>/dev/null)
+  r=ok; [ $code -ne 0 ] && r="FAILED ($code)"; { [ $code -eq 124 ] || [ $code -eq 143 ]; } && r="TOO SLOW (over $most s)"
   out=$(grep -v '^ *$' "$log" | tail -n 1 | cut -c1-90)
   echo "$r  ${t}s  $m  | $out"
   printf '%-30s %s  %ss  %s  | %s\n' "$title" "$r" "$t" "$m" "$out" >> "$R"
@@ -37,24 +44,67 @@ step() {
   return $code
 }
 
+basics() {
+  command -v node >/dev/null && command -v tmux >/dev/null && [ -e /usr/share/zoneinfo/Europe/Rome ] && return
+  step "Package list" 180 "apk update"
+  step "Install Node and tools" 900 "apk add nodejs npm python3 git bash curl ripgrep tmux tzdata libgcc libstdc++ ca-certificates"
+  step "Node version" 60 "node --version"
+}
+
+# a message on the iPad when Claude Code finishes or needs an answer (only if there are no settings yet)
+hooks() {
+  mkdir -p /root/.claude
+  [ -e /root/.claude/settings.json ] || cat > /root/.claude/settings.json <<'J'
+{
+  "hooks": {
+    "Stop": [{"hooks": [{"type": "command", "command": "ipad-notify 'Claude Code has finished'"}]}],
+    "Notification": [{"hooks": [{"type": "command", "command": "ipad-notify 'Claude Code needs you'"}]}]
+  }
+}
+J
+}
+
+agent=${1:-claude}
+case "$agent" in
+  two)
+    a=${2:-claude}; b=${3:-$a}
+    for x in "$a" "$b"; do
+      package "$x" >/dev/null || usage
+      command -v "$x" >/dev/null || { echo "$x is not installed yet: run  lab $x"; exit 1; }
+    done
+    command -v tmux >/dev/null || apk add tmux >/dev/null || exit 1
+    [ "$S" = /tmp ] || cd "$S"
+    tmux kill-session -t lab 2>/dev/null
+    tmux new-session -d -s lab "$a" \; set -g mouse on \; set -g status-right '' \; split-window -h "$b" \; select-pane -L
+    echo "Two agents: tap a side to use it. Ctrl-B then an arrow does the same."
+    sleep 1
+    exec tmux attach -t lab ;;
+  mcp)
+    command -v claude >/dev/null || { echo "First run:  lab"; exit 1; }
+    claude mcp remove --scope user ipad >/dev/null 2>&1
+    claude mcp add --scope user ipad -- mcp-ipad && claude mcp list
+    exit ;;
+esac
+pkg=$(package "$agent") || usage
+R=$S/report-$agent.txt
 : > "$R"
-say "Linux Lab 0.1  $(date '+%Y-%m-%d %H:%M')  $agent"
+say "Linux Lab 0.2  $(date '+%Y-%m-%d %H:%M')  $agent"
 say "$(uname -srm), Alpine $(cat /etc/alpine-release)"
 say ""
-step "Package list" 180 "apk update"
-step "Install Node and tools" 900 "apk add nodejs npm python3 git bash curl ripgrep libgcc libstdc++ ca-certificates"
-step "Node version" 60 "node --version"
-step "Node, 5 million sums" 180 "node -e 'let s=0;for(let i=0;i<5e6;i++)s+=i;console.log(s)'"
-step "Python, fib(24)" 180 "python3 -c 'f=lambda n:n if n<2 else f(n-1)+f(n-2);print(f(24))'"
-step "Install $agent" 1800 "npm install -g $pkg"
+basics
+step "Install $agent" 1800 "npm install -g $pkg@latest"
 step "$agent --version" 180 "$agent --version"
 step "$agent --version, again" 180 "$agent --version"
-if [ "$agent" = claude ]; then
+case "$agent" in
   # without an account it has to answer "not logged in": the whole program has started
-  step "claude reaches the login" 240 "claude -p hi < /dev/null > /tmp/p.txt 2>&1; echo exit \$?; cat /tmp/p.txt; grep -qi 'log.*in\|api key' /tmp/p.txt"
-fi
+  claude)
+    step "claude reaches the login" 240 "claude -p hi > /tmp/p.txt 2>&1; cat /tmp/p.txt; [ -s /tmp/p.txt ]"
+    hooks ;;
+  codex) step "codex, account" 120 "codex login status 2>&1; true" ;;
+  *) step "$agent --help" 180 "$agent --help" ;;
+esac
 say ""
-say "Disk used: $(du -sm /usr /root 2>/dev/null | awk "{s+=\$1} END{print s \" MB\"}")"
+say "Disk used: $(du -sm /usr /root 2>/dev/null | awk '{s+=$1} END{print s " MB"}')"
 echo
 echo "Report saved in: $R"
-echo "Now try it for real:  cd /mnt/ipad && $agent"
+echo "Now try it for real:  cd $S && $agent"

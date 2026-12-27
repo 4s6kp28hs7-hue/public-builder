@@ -418,6 +418,7 @@ extern void gadget_sqrdmulh_vec(void);     // SQRDMULH Vd, Vn, Vm (signed sat ro
 extern void gadget_abs_vec(void);          // ABS Vd, Vn (absolute value)
 extern void gadget_sqabs_vec(void);
 extern void gadget_sqneg_vec(void);
+extern void gadget_fcm_scalar_more(void);  // scalar FCMEQ/FCMGE/FCMGT/FACGE/FACGT
 extern void gadget_vec_shift_imm_more(void);  // fixed-point conversions and saturating shifts by immediate (vector)
 extern void gadget_neg_vec(void);          // NEG Vd, Vn (negate)
 extern void gadget_clz_vec(void);          // CLZ Vd, Vn (count leading zeros)
@@ -5547,6 +5548,18 @@ skip_three_different:
         gen(state, (unsigned long) gadget);
         gen(state, rd | (rn << 8) | (size << 16) | (Q << 24));
         return 1;
+    }
+
+    // Linux Lab: scalar three same, FP compares: 01 U 11110 E sz 1 Rm 1110 ac 1 Rn Rd
+    if ((insn & 0xdf20f400) == 0x5e20e400) {
+        uint32_t U = (insn >> 29) & 1, E = (insn >> 23) & 1, ac = (insn >> 11) & 1;
+        int op = !U && !E && !ac ? 0 : U && !ac ? (E ? 2 : 1) : U && ac ? (E ? 4 : 3) : -1;
+        if (op >= 0) {
+            gen(state, (unsigned long) gadget_fcm_scalar_more);
+            gen(state, (insn & 0x1f) | (((insn >> 5) & 0x1f) << 8) | (((insn >> 16) & 0x1f) << 16) |
+                       ((uint64_t) op << 24) | ((uint64_t) ((insn >> 22) & 1) << 28));
+            return 1;
+        }
     }
 
     // Linux Lab: AdvSIMD shift by immediate, vector: 0 Q U 011110 immh immb opcode 1 Rn Rd

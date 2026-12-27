@@ -8,6 +8,8 @@
 #include <resolv.h>
 #include <arpa/inet.h>
 #include <netdb.h>
+#import <BackgroundTasks/BackgroundTasks.h>
+#import <UserNotifications/UserNotifications.h>
 #import <SystemConfiguration/SystemConfiguration.h>
 #import "AboutViewController.h"
 #import "AppDelegate.h"
@@ -119,6 +121,115 @@ static void lab_note_memory(uint64_t used, uint64_t avail) {
         [line writeToFile:[LabFolder() stringByAppendingPathComponent:@".memory.txt"] atomically:NO
                  encoding:NSUTF8StringEncoding error:nil];
     }
+}
+
+// Linux Lab: working while another app is in front. The time that Linux really kept running is measured, because
+// iPadOS may suspend the app at any moment: a second that nobody counted is a second in which the app was stopped
+static NSDate *lab_awaySince;
+static int lab_awayTicks;
+static UIBackgroundTaskIdentifier lab_shortTask; // about 30 seconds, always granted
+static BGTask *lab_longTask API_AVAILABLE(ios(13.0)); // iPadOS 26: until the user stops it
+static void LabLog(NSString *text) {
+    NSString *path = [LabFolder() stringByAppendingPathComponent:@"background.txt"];
+    NSString *old = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] ?: @"";
+    NSDateFormatter *f = [NSDateFormatter new];
+    f.dateFormat = @"yyyy-MM-dd HH:mm:ss";
+    [[old stringByAppendingFormat:@"%@  %@\n", [f stringFromDate:NSDate.date], text]
+        writeToFile:path atomically:NO encoding:NSUTF8StringEncoding error:nil];
+}
+static NSString *LabTake(NSString *name) { // a request left by a Linux program in the shared folder
+    NSString *path = [LabFolder() stringByAppendingPathComponent:name];
+    NSString *text = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+    return text != nil && unlink(path.fileSystemRepresentation) == 0 ? text : nil;
+}
+static void LabEndShortTask(void) {
+    if (lab_shortTask != UIBackgroundTaskInvalid)
+        [UIApplication.sharedApplication endBackgroundTask:lab_shortTask];
+    lab_shortTask = UIBackgroundTaskInvalid;
+}
+static void LabKeepWorking(void) {
+    if (@available(iOS 26.0, *)) {
+        static BOOL registered;
+        NSString *name = [NSBundle.mainBundle objectForInfoDictionaryKey:@"BGTaskSchedulerPermittedIdentifiers"][0];
+        @try {
+            if (!registered)
+                registered = [BGTaskScheduler.sharedScheduler registerForTaskWithIdentifier:name usingQueue:dispatch_get_main_queue() launchHandler:^(BGTask *task) {
+                    lab_longTask = task;
+                    LabLog(@"on: iPadOS lets Linux continue in the background");
+                    task.expirationHandler = ^{
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            if (lab_longTask == nil) return;
+                            LabLog(@"iPadOS or the user stopped the background work");
+                            [lab_longTask setTaskCompletedWithSuccess:NO];
+                            lab_longTask = nil;
+                        });
+                    };
+                }];
+            if (!registered) {
+                LabLog([NSString stringWithFormat:@"refused: %@ cannot be registered (app %@). Try: background location", name, NSBundle.mainBundle.bundleIdentifier]);
+                return;
+            }
+            BGContinuedProcessingTaskRequest *r = [[BGContinuedProcessingTaskRequest alloc] initWithIdentifier:name title:@"Linux Lab" subtitle:@"Linux is working"];
+            r.strategy = BGContinuedProcessingTaskRequestSubmissionStrategyFail;
+            NSError *error = nil;
+            if (![BGTaskScheduler.sharedScheduler submitTaskRequest:r error:&error])
+                LabLog([NSString stringWithFormat:@"refused: %@ (app %@). Try: background location", error, NSBundle.mainBundle.bundleIdentifier]);
+        } @catch (NSException *e) {
+            LabLog([NSString stringWithFormat:@"refused: %@. Try: background location", e.reason]);
+        }
+    } else {
+        LabLog(@"refused: it needs iPadOS 26. Try: background location");
+    }
+}
+static void LabNotify(NSString *text) {
+    UNUserNotificationCenter *center = UNUserNotificationCenter.currentNotificationCenter;
+    [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionSound completionHandler:^(BOOL ok, NSError *error) {
+        if (!ok) return;
+        UNMutableNotificationContent *c = [UNMutableNotificationContent new];
+        c.title = @"Linux Lab";
+        c.body = text;
+        c.sound = UNNotificationSound.defaultSound;
+        [center addNotificationRequest:[UNNotificationRequest requestWithIdentifier:NSUUID.UUID.UUIDString content:c trigger:nil] withCompletionHandler:nil];
+    }];
+}
+static void LabTick(void) { // once a second, main thread
+    NSString *keep = LabTake(@".keep");
+    if ([keep isEqualToString:@"on"] && lab_longTask == nil)
+        LabKeepWorking();
+    if ([keep isEqualToString:@"off"] && lab_longTask != nil) {
+        [lab_longTask setTaskCompletedWithSuccess:YES];
+        lab_longTask = nil;
+        LabLog(@"off");
+    }
+    NSString *text = LabTake(@".notify");
+    if (text != nil)
+        LabNotify([text substringToIndex:MIN(text.length, 200)]);
+    if (lab_awaySince != nil)
+        lab_awayTicks++;
+    if (@available(iOS 26.0, *)) {
+        if ([lab_longTask isKindOfClass:BGContinuedProcessingTask.class]) { // no progress = iPadOS stops it
+            NSProgress *p = ((BGContinuedProcessingTask *) lab_longTask).progress;
+            p.totalUnitCount = 4 * 3600;
+            p.completedUnitCount = MIN(p.completedUnitCount + 1, p.totalUnitCount - 1);
+        }
+    }
+}
+static void LabStart(void) {
+    [NSTimeZone.localTimeZone.name writeToFile:[LabFolder() stringByAppendingPathComponent:@".timezone"] atomically:NO
+                                      encoding:NSUTF8StringEncoding error:nil];
+    [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *t) { LabTick(); }];
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
+        lab_awaySince = NSDate.date;
+        lab_awayTicks = 0;
+        lab_shortTask = [UIApplication.sharedApplication beginBackgroundTaskWithExpirationHandler:^{ LabEndShortTask(); }];
+    }];
+    [center addObserverForName:UIApplicationWillEnterForegroundNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
+        if (lab_awaySince != nil)
+            LabLog([NSString stringWithFormat:@"away %d s, Linux worked %d s", (int) -lab_awaySince.timeIntervalSinceNow, lab_awayTicks]);
+        lab_awaySince = nil;
+        LabEndShortTask();
+    }];
 }
 
 static void ish_memory_governor_tick(bool pressureCritical) {
@@ -418,6 +529,7 @@ void NetworkReachabilityCallback(SCNetworkReachabilityRef target, SCNetworkReach
 }
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
+    LabStart();
     // get the network permissions popup to appear on chinese devices
     [[NSURLSession.sharedSession dataTaskWithURL:[NSURL URLWithString:@"http://captive.apple.com"]] resume];
 
