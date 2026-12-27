@@ -838,7 +838,7 @@ extension ContentView {
         while Date() < end, still < 4 {
             try? await Task.sleep(nanoseconds: 250_000_000)
             let now = r.text()
-            if now == last && r.state != .starting { still += 1 } else { still = 0 }
+            if now == last && !now.isEmpty && r.state != .starting { still += 1 } else { still = 0 }
             last = now
         }
     }

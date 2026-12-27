@@ -225,6 +225,8 @@ final class RemoteSession: ObservableObject {
     var liveClient: SSHClient? { client }
 
     private var client: SSHClient?
+    private var attempt: SSHClient?                       // the connection being made
+    private var cancelled = false
     private var sftp: SFTPClient?
     private var index: [String: (UInt64, UInt32)] = [:]  // the remote files of the copy: size, mtime
     private var remoteDirs = Set<String>()                // the folders known on the computer
@@ -312,7 +314,10 @@ final class RemoteSession: ObservableObject {
     // MARK: Connect
 
     func connect(_ entry: RemoteHost) {
-        guard status == nil else { return }
+        if let s = status {
+            notify("\(s) Wait for it, or cancel it: tap SSH at the bottom left, then Cancel Connection.")
+            return
+        }
         if connected != nil {
             disconnect { self.connect(entry) }
             return
@@ -326,6 +331,7 @@ final class RemoteSession: ObservableObject {
         status = "Connecting to \(h.label)…"
         typedPassword = nil
         hostWarning = nil
+        cancelled = false
         let saved = Keychain.read(passwordAccount(h))
         let host = h
         Task {
@@ -333,6 +339,7 @@ final class RemoteSession: ObservableObject {
             do {
                 let (c, s) = try await openClient(h, password: saved, canAsk: true)
                 let home = try await s.realpath(".")
+                guard !cancelled else { await c.disconnect(); throw SSHError.closed }
                 client = c
                 sftp = s
                 self.home = home
@@ -352,6 +359,7 @@ final class RemoteSession: ObservableObject {
                 await detectTools()
             } catch {
                 status = nil
+                if cancelled { return }
                 let msg = hostWarning ?? error.localizedDescription
                 if msg.contains("Permission denied"), saved != nil { Keychain.delete(passwordAccount(h)) }
                 notify("Could not establish connection to \"\(h.host)\": \(msg)")
@@ -362,6 +370,8 @@ final class RemoteSession: ObservableObject {
     // canAsk false: connecting again by itself, no questions
     private func openClient(_ h: RemoteHost, password: String?, canAsk: Bool) async throws -> (SSHClient, SFTPClient) {
         let c = SSHClient(host: h.host, port: UInt16(clamping: h.port))
+        attempt = c
+        defer { if attempt === c { attempt = nil } }
         let hostID = h.hostID
         try await c.connect(user: h.user, auth: .key(RemoteKeys.privateKey()),
                             verify: { fp, type in await RemoteSession.shared.verifyHost(hostID, fp, type) },
@@ -411,9 +421,20 @@ final class RemoteSession: ObservableObject {
         }
     }
 
+    // "Connecting…" that doesn't end
+    var isConnecting: Bool { status != nil && connected == nil }
+
+    func cancelConnecting() {
+        guard isConnecting else { return }
+        cancelled = true
+        question?.reply(nil)
+        let c = attempt
+        Task { await c?.disconnect() }
+    }
+
     // what runs in the SSH terminals can go on there (tmux): it is asked every time (chosen by Tommaso)
     func disconnect(then next: (() -> Void)? = nil) {
-        guard let h = connected else { return }
+        guard let h = connected else { cancelConnecting(); return }
         let kept = screens.filter { $0.tmux != nil && $0.state != .ended }.compactMap(\.tmux)
         guard !kept.isEmpty, client != nil else {
             Task { await closeConnection(); next?() }
@@ -478,6 +499,7 @@ final class RemoteSession: ObservableObject {
             guard connected?.id == h.id, !closing else { break }
             do {
                 let (c, s) = try await openClient(h, password: Keychain.read(passwordAccount(h)) ?? sessionPassword, canAsk: false)
+                guard connected?.id == h.id, !closing else { await c.disconnect(); break }
                 client = c
                 sftp = s
                 reconnecting = false

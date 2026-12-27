@@ -391,14 +391,15 @@ extension ContentView {
             guard let h = r.hosts.first(where: { $0.label.lowercased() == want || $0.host.lowercased() == want }) else {
                 return AgentTools.fail("There is no saved computer \(want): the user adds it once from Remote - SSH.")
             }
+            if r.isConnecting { return AgentTools.fail("\(r.status ?? "Connecting…") Wait, or remote disconnect cancels it.") }
             bindRemote()
             r.connect(h)
-            for _ in 0..<150 {
+            for _ in 0..<300 {
                 try? await Task.sleep(nanoseconds: 100_000_000)
                 if r.connected != nil || r.question != nil || (r.status == nil && r.connected == nil) { break }
             }
             if r.question != nil { return AgentTools.fail("The computer asks for the password: the user types it in Idle Pro (the AI never handles passwords).") }
-            return r.connected != nil ? AgentTools.ok("Connected to \(h.label).") : AgentTools.fail(r.status ?? "Couldn't connect.")
+            return r.connected != nil ? AgentTools.ok("Connected to \(h.label).") : AgentTools.fail(r.status.map { $0 + " It isn't done yet: remote status says when, remote disconnect cancels it." } ?? "Couldn't connect.")
         case "run":
             guard r.isConnected else { return AgentTools.fail("Not connected: remote connect first.") }
             guard !r.running else { return AgentTools.fail("A command is already running: remote input answers it, remote interrupt stops it.") }
@@ -433,6 +434,11 @@ extension ContentView {
             guard !want.isEmpty else { return AgentTools.fail("Give path.") }
             return await r.openFolder(want) ? AgentTools.ok("Folder open: \(r.folder ?? "")") : AgentTools.fail(ws.notice ?? "Can't open \(want).")
         case "disconnect":
+            if r.isConnecting {
+                r.cancelConnecting()
+                for _ in 0..<50 where r.isConnecting { try? await Task.sleep(nanoseconds: 100_000_000) }
+                return r.isConnecting ? AgentTools.fail("The connection being made didn't stop: " + (r.status ?? "")) : AgentTools.ok("The connection being made was canceled.")
+            }
             guard r.isConnected else { return AgentTools.ok("Not connected.") }
             r.disconnect()
             // with SSH terminals kept by tmux Idle Pro asks what to do with them: the user answers

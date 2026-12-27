@@ -266,6 +266,16 @@ if CommandLine.arguments.dropFirst().first == "key" {
         try await c.connect(user: NSUserName(), auth: .key(fileKey()), verify: { _, _ in true }, askPassword: { nil })
         try await terminal(c)
         await c.disconnect()
+        // a server that says nothing, and an attempt canceled meanwhile (port 2299: nc -lk, run.sh)
+        for cut in [false, true] {
+            let m = SSHClient(host: "127.0.0.1", port: 2299), t0 = Date()
+            await m.setAnswerTime(3)
+            if cut { Task { try await Task.sleep(nanoseconds: 1_000_000_000); await m.disconnect() } }
+            var why = "connected?"
+            do { try await m.connect(user: "x", auth: .password("x"), verify: { _, _ in true }) } catch { why = error.localizedDescription }
+            let s = Date().timeIntervalSince(t0)
+            check(cut ? "cancel while connecting" : "silent server", cut ? s < 2 : (s > 2.5 && s < 5 && why.contains("answer")), "\(s) \(why)")
+        }
     } catch { print("FAIL  \(error.localizedDescription)"); failures += 1 }
     print(failures == 0 ? "ALL OK" : "\(failures) failed")
 } else {

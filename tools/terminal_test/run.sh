@@ -17,7 +17,8 @@ grep -q homebrew ~/.zprofile 2>/dev/null || echo 'eval "$($(ls /opt/homebrew/bin
 echo "export PATH=\"\$PATH:$(dirname "$(which claude)")\"" >> ~/.zprofile
 mkdir -p /tmp/labfolder; echo 'print("ciao")' > /tmp/labfolder/a.py
 sleep 2; nc -z 127.0.0.1 22 && echo "sshd c'è"
-/tmp/ssh_test terminal 2>&1
+(while true; do sleep 60 | nc -l 127.0.0.1 2299 >/dev/null; done) & MUTO=$!
+/tmp/ssh_test terminal 2>&1; kill $MUTO
 cd "$ROOT/idle-pro.swiftpm"
 if [ ! -d /tmp/labapp/Idle.app ]; then          # già compilata dalla prova di prima (cache del workflow)
 # llama.cpp non ha una versione per il simulatore, e per questa prova non serve: una vuota con gli stessi nomi

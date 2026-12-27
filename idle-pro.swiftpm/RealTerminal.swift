@@ -68,6 +68,7 @@ final class RealTerminal: NSObject, ObservableObject, TerminalViewDelegate {
         let mine = run
         client = c
         tmux = session
+        title = "ssh"
         state = .starting
         exitCode = nil
         started = Date()
@@ -256,7 +257,8 @@ final class RealTerminal: NSObject, ObservableObject, TerminalViewDelegate {
     func setTerminalTitle(source: TerminalView, title t: String) {
         let clean = String(t.unicodeScalars.filter { $0.value >= 32 && $0.value != 127 }.map(Character.init).prefix(40))
             .trimmingCharacters(in: .whitespaces)
-        let new = clean.isEmpty ? "ssh" : clean
+        // Claude Code calls itself claude.exe, on every computer
+        let new = clean.isEmpty ? "ssh" : clean == "claude.exe" ? "claude" : clean
         if new != title { title = new }
     }
 

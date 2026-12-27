@@ -264,6 +264,8 @@ actor SSHClient {
     private var windowWaiters: [UInt32: [CheckedContinuation<Void, Never>]] = [:]
     private var pumpTask: Task<Void, Never>?
     private(set) var isConnected = false
+    var answerTime = 20.0
+    func setAnswerTime(_ s: Double) { answerTime = s }
     var onDisconnect: (@Sendable (String?) -> Void)?
 
     init(host: String, port: UInt16) {
@@ -280,14 +282,16 @@ actor SSHClient {
                  askPassword: (@Sendable () async -> String?)? = nil) async throws {
         try await socket.start()
         socket.send(Array((clientVersion + "\r\n").utf8))
-        while true {
-            let line = try await socket.readLine()
-            if line.hasPrefix("SSH-") { serverVersion = line; break }
+        serverVersion = try await timed(answerTime) {
+            while true {
+                let line = try await socket.readLine()
+                if line.hasPrefix("SSH-") { return line }
+            }
         }
         guard serverVersion.hasPrefix("SSH-2.0") || serverVersion.hasPrefix("SSH-1.99") else {
             throw SSHError.message("Unsupported server: \(serverVersion)")
         }
-        try await keyExchange()
+        try await timed(answerTime) { try await keyExchange() }
         guard await verify(hostFingerprint, hostKeyType) else {
             socket.close()
             throw SSHError.message("Host key not accepted.")
@@ -295,6 +299,25 @@ actor SSHClient {
         try await authenticate(user: user, auth: auth, askPassword: askPassword)
         isConnected = true
         pumpTask = Task { await self.pump() }
+    }
+
+    // A server that accepts the connection and then says nothing: without a limit it would be waited for ever.
+    // (The questions to the user, between one answer and the next, have no limit)
+    private func timed<T>(_ seconds: Double, _ work: () async throws -> T) async throws -> T {
+        let first = OnceFlag()
+        let s = socket
+        let clock = Task.detached {
+            try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            if first.take() { s.close() }
+        }
+        defer { clock.cancel() }
+        do {
+            let r = try await work()
+            if first.take() { return r }
+        } catch {
+            if first.take() { throw error }
+        }
+        throw SSHError.message("The computer accepted the connection but didn't answer.")
     }
 
     func disconnect() {
@@ -528,7 +551,7 @@ actor SSHClient {
         sr.string("ssh-userauth")
         sendPacket(sr.bytes)
         while true {
-            let p = try await readPacket()
+            let p = try await timed(30) { try await readPacket() }
             if p.first == 6 { break }
             if p.first == 7 { continue }                // EXT_INFO
             throw SSHError.message("The server refused the login service.")
@@ -569,7 +592,7 @@ actor SSHClient {
         }
         var triedKeyboard = false
         while true {
-            let p = try await readPacket()
+            let p = try await timed(30) { try await readPacket() }
             switch p.first {
             case 53:                                    // BANNER
                 continue

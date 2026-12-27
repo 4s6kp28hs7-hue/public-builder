@@ -73,6 +73,12 @@ struct RemotePickerOverlay: View {
     // MARK: Not connected: the hosts
 
     @ViewBuilder private var hostRows: some View {
+        if remote.isConnecting {
+            row(.close, "Cancel Connection", remote.status ?? "") {
+                onClose()
+                remote.cancelConnecting()
+            }
+        }
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         let typed = RemoteHost.parse(query)
         if let h = typed, !remote.hosts.contains(where: { $0.label == h.label }) {
