@@ -40,6 +40,23 @@ jobs:
           gtimeout 2400 ./build-arm64-release/ish -f ./alpine /bin/sh -c "PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin HOME=/root lab" || true
           ./build-arm64-release/ish -f ./alpine /bin/cat /tmp/report-claude.txt | tee r.txt
           { echo '```'; cat r.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Diagnosi di Claude Code
+        continue-on-error: true
+        run: |
+          I="./build-arm64-release/ish -f ./alpine"
+          E="export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin HOME=/root USE_BUILTIN_RIPGREP=0 DISABLE_AUTOUPDATER=1 TERM=xterm-256color"
+          for c in 'claude -p hi </dev/null' 'cd /root && claude -p hi </dev/null' 'cd /root && IS_SANDBOX=1 claude -p hi --debug </dev/null' 'cd /root; claude auth status' 'cd /root && ANTHROPIC_API_KEY=sk-ant-prova claude -p hi </dev/null'; do
+            echo "##### $c"
+            gtimeout 120 $I /bin/sh -c "$E; ($c) >/tmp/o 2>/tmp/e; echo exit \$?; echo OUT; head -c 1500 /tmp/o; echo; echo ERR; head -c 2500 /tmp/e" 2>&1 | grep -v NETDIAG || true
+          done
+          echo "##### schermo"
+          (sleep 45; printf '\r'; sleep 25; printf '\r'; sleep 25) | gtimeout 110 script -q tui.txt $I /bin/sh -c "$E; stty cols 100 rows 40; cd /root && claude" >/dev/null 2>&1 || true
+          pip3 install --break-system-packages pyte >/dev/null 2>&1 || true
+          python3 - <<'P' || true
+          import pyte
+          s=pyte.Screen(100,40); st=pyte.ByteStream(s); d=open('tui.txt','rb').read(); print(len(d),'byte')
+          st.feed(d); print('\n'.join(l.rstrip() for l in s.display if l.strip()))
+          P
       - name: Simulatore
         continue-on-error: true
         run: |
@@ -51,12 +68,13 @@ jobs:
           codesign -s - --force --deep "$APP" || true
           xcrun simctl install "$U" "$APP"
           xcrun simctl launch "$U" "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")"
-          sleep 40; xcrun simctl io "$U" screenshot sim.png
+          sleep 40; xcrun simctl io "$U" screenshot sim.png; sips -s format jpeg -s formatOptions 60 -Z 1100 sim.png --out sim.jpg >/dev/null; echo FOTO; base64 -i sim.jpg | fold -w 4000; echo FINEFOTO
           xcrun simctl spawn "$U" log show --last 2m --predicate 'process == "Linux Lab"' 2>/dev/null | tail -40 || true
       - uses: actions/upload-artifact@v4
         continue-on-error: true
         with: { name: simulatore, path: sim.png, retention-days: 7 }
   ipa:
+    if: "!contains(github.event.head_commit.message, '[prova]')"
     runs-on: macos-15-intel
     timeout-minutes: 40
     steps:

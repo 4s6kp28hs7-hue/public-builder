@@ -13,7 +13,7 @@ R=$S/report-$agent.txt
 log=/tmp/lab.log
 export USE_BUILTIN_RIPGREP=0 DISABLE_AUTOUPDATER=1 NPM_CONFIG_FUND=false NPM_CONFIG_AUDIT=false NPM_CONFIG_UPDATE_NOTIFIER=false
 
-now() { cut -d' ' -f1 /proc/uptime; }
+now() { date +%s; }
 say() { echo "$*"; echo "$*" >> "$R"; }
 
 # step "title" seconds-allowed command
@@ -26,7 +26,7 @@ step() {
   timeout "$most" sh -c "$*" > "$log" 2>&1
   code=$?
   b=$(now)
-  t=$(awk "BEGIN{printf \"%.1f\", $b-$a}")
+  t=$(awk "BEGIN{printf \"%d\", $b-$a}")
   sleep 1
   m=$(cat /mnt/ipad/.memory.txt 2>/dev/null | awk '{print "peak " $3 " MB, free " $2 " MB"}')
   r=ok; [ $code -ne 0 ] && r="FAILED ($code)"; [ $code -eq 124 ] || [ $code -eq 143 ] && r="TOO SLOW (over $most s)"
@@ -51,7 +51,7 @@ step "$agent --version" 180 "$agent --version"
 step "$agent --version, again" 180 "$agent --version"
 if [ "$agent" = claude ]; then
   # without an account it has to answer "not logged in": the whole program has started
-  step "claude reaches the login" 240 "claude -p hi < /dev/null 2>&1 | tee /tmp/p.txt; grep -qi 'log.\{0,3\}in\|api key' /tmp/p.txt"
+  step "claude reaches the login" 240 "claude -p hi < /dev/null > /tmp/p.txt 2>&1; echo exit \$?; cat /tmp/p.txt; grep -qi 'log.*in\|api key' /tmp/p.txt"
 fi
 say ""
 say "Disk used: $(du -sm /usr /root 2>/dev/null | awk "{s+=\$1} END{print s \" MB\"}")"
