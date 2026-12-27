@@ -44,7 +44,7 @@ struct BackupFile: Codable {
     var icons: [String: Data] = [:]              // the pictures chosen for the files
     var photos: [String: Data] = [:]             // the photos of the profiles
     var extensionFiles: [String: String] = [:]   // extensions/<name>.js of the folder → its code
-    var skills: [String: Data]? = nil            // <folder>/<file> of Settings/Skills (not in the backups before build 160)
+    var skills: [String: Data]? = nil            // <folder>/<file> of Settings/Skills (not in the backups before build 161)
     var chosen: [BackupPart]? = nil              // only in the copy that waits for the launch
 
     func has(_ p: BackupPart) -> Bool { values[p.rawValue] != nil || (p == .extensions && !extensionFiles.isEmpty) || (p == .skills && skills?.isEmpty == false) }

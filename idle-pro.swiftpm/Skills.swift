@@ -125,6 +125,8 @@ final class SkillStore: ObservableObject {
     // MARK: Reading them
 
     func refresh() { Task { await load() } }
+    // from where there is no main actor (ExtensionHost)
+    nonisolated static func reload() { Task { @MainActor in SkillStore.shared.refresh() } }
 
     func load() async {
         generation += 1
