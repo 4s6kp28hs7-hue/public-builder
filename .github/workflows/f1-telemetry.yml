@@ -55,11 +55,14 @@ jobs:
           ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist")
           D=$(xcrun simctl list devices available | grep -E "iPad mini" | head -1 | grep -oE "[0-9A-F-]{36}")
           xcrun simctl boot "$D"; xcrun simctl bootstatus "$D" >/dev/null; xcrun simctl install "$D" "$APP"
-          PID=$(xcrun simctl launch "$D" "$ID" -prova base | grep -oE "[0-9]+$")
-          sleep 40
-          if kill -0 "$PID" 2>/dev/null; then echo "L'app resta aperta"; exit 0; fi
-          echo "L'APP SI CHIUDE DA SOLA"; sleep 15
-          python3 tools/crash.py ~/Library/Logs/DiagnosticReports/*.ips
+          # --console: errori di Swift ed eccezioni si leggono subito, il rapporto di sistema arriva dopo
+          xcrun simctl launch --console "$D" "$ID" -prova base > "$RUNNER_TEMP/console.txt" 2>&1 &
+          sleep 50
+          if xcrun simctl spawn "$D" launchctl list | grep -F "$ID"; then echo "L'app resta aperta"; xcrun simctl terminate "$D" "$ID"; exit 0; fi
+          echo "L'APP SI CHIUDE DA SOLA"
+          head -c 6000 "$RUNNER_TEMP/console.txt"
+          for i in $(seq 12); do ls ~/Library/Logs/DiagnosticReports/*.ips >/dev/null 2>&1 && break; sleep 10; done
+          find ~/Library/Logs/DiagnosticReports -name "*.ips" -print0 | xargs -0 python3 tools/crash.py
           exit 1
       # Una sola Release, sostituita ogni volta: la pulizia di Idle Pro tiene le 10 più recenti di tutti i progetti.
       # --latest=false: releases/latest resta di Idle Pro
@@ -111,7 +114,6 @@ jobs:
           shoot chiave 15 "$MINI" 11-mini-chiave
           ls -la "$RUNNER_TEMP/foto"
       - name: Schermate nella Release
-        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
