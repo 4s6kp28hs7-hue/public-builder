@@ -504,7 +504,7 @@ struct TerminalPanelActions: View {
             if let h = remote.connected {
                 // connected: the + asks which one (chosen by Tommaso)
                 MenuButton(id: "panel.newTerminal", alignRight: true, agentLabel: "New Terminal: SSH or Python", items: {
-                    [VSMenuItem.item("SSH: \(h.label)", action: onNewSSH), VSMenuItem.item("Python on This iPad", action: onNew)]
+                    [VSMenuItem.item("SSH: \(h.label)") { onNewSSH() }, VSMenuItem.item("Python on This iPad") { onNew() }]
                 }) { open in
                     HStack(spacing: 0) {
                         Codicon(.add, size: 16, color: VS.fg)

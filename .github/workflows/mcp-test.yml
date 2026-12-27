@@ -31,7 +31,7 @@ jobs:
           ls build/Build/Products/*/*.app | head -40
   # il terminale SSH nel simulatore dell'iPad, contro l'sshd di questo Mac: vim, htop, tmux, Claude Code (schermate in terminal-test-out)
   terminal:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4

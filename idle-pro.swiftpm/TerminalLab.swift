@@ -39,13 +39,13 @@ enum TerminalLab {
         }
         Task {
             await pause(4)
-            func tool(_ a: String, _ i: [String: Any] = [:]) async -> String {
+            @MainActor func tool(_ a: String, _ i: [String: Any] = [:]) async -> String {
                 let x = await v.terminalsTool(a, i)
                 say("--- \(a) \(i)\n\(x.isError ? "ERROR " : "")\(x.text)\n")
                 return x.text
             }
-            func check(_ what: String, _ ok: Bool) { say((ok ? "ok    " : "FAIL  ") + what) }
-            func connected(_ s: Double) async -> Bool {
+            @MainActor func check(_ what: String, _ ok: Bool) { say((ok ? "ok    " : "FAIL  ") + what) }
+            @MainActor func connected(_ s: Double) async -> Bool {
                 for _ in 0..<Int(s * 5) { if r.isConnected, r.status == nil, r.screens.contains(where: { $0.state == .running }) { return true }; await pause(0.2) }
                 return false
             }
