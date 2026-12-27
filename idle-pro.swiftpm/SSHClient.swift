@@ -557,6 +557,7 @@ actor SSHClient {
             throw SSHError.message("The server refused the login service.")
         }
         var password: String?
+        var triedPassword = false, asked = false          // Cancel isn't asked twice
         switch auth {
         case .key(let k):
             let pub = [UInt8](k.publicKey.rawRepresentation)
@@ -588,6 +589,7 @@ actor SSHClient {
             sendPacket(m.bytes)
         case .password(let pw):
             password = pw
+            triedPassword = true
             sendPasswordRequest(user, pw)
         }
         var triedKeyboard = false
@@ -602,7 +604,7 @@ actor SSHClient {
                 var r = SSHReader(p, at: 1)
                 let methods = (try? r.text()) ?? ""
                 if !triedKeyboard, methods.contains("keyboard-interactive") {
-                    if password == nil, let ask = askPassword { password = await ask() }
+                    if password == nil, !asked, let ask = askPassword { asked = true; password = await ask() }
                     if password != nil {
                         triedKeyboard = true
                         var m = SSHWriter()
@@ -616,13 +618,16 @@ actor SSHClient {
                         continue
                     }
                 }
-                if case .key = auth, password == nil, methods.contains("password"), let ask = askPassword,
-                   let pw = await ask() {
-                    password = pw
-                    sendPasswordRequest(user, pw)
-                    continue
+                // also after keyboard-interactive said no: a server without PAM (Alpine) offers it and refuses every answer
+                if !triedPassword, methods.contains("password") {
+                    if password == nil, !asked, let ask = askPassword { asked = true; password = await ask() }
+                    if let pw = password {
+                        triedPassword = true
+                        sendPasswordRequest(user, pw)
+                        continue
+                    }
                 }
-                if case .key = auth {
+                if password == nil {
                     throw SSHError.message("Permission denied (\(methods)): the server didn't accept the key of this iPad. Add it to ~/.ssh/authorized_keys on the server.")
                 }
                 throw SSHError.message("Permission denied (\(methods)): wrong user name or password.")
