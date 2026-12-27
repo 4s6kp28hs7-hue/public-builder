@@ -2,7 +2,8 @@
 # Linux Lab: installs Node.js and AI agents, measures time and memory of each step.
 #   lab [claude|codex|gemini|opencode|copilot|qwen]   install and measure an agent
 #   lab two [agent] [agent]                           two agents side by side
-#   lab mcp                                           connects the iPad's MCP server to Claude Code
+#   lab mcp                                           connects the iPad's MCP server and notifications to Claude Code
+#   lab ssh [off]                                     lets Idle Pro connect to this Linux
 # Reports: /mnt/ipad/report-<agent>.txt (Files > On My iPad > Linux Lab > Shared).
 S=/mnt/ipad
 [ -d "$S" ] || S=/tmp
@@ -20,7 +21,7 @@ package() {
     *) return 1 ;;
   esac
 }
-usage() { sed -n '3,6s/^# *//p' "$0"; exit 2; }
+usage() { sed -n '3,7s/^# *//p' "$0"; exit 2; }
 now() { date +%s; }
 say() { echo "$*"; echo "$*" >> "$R"; }
 
@@ -51,17 +52,54 @@ basics() {
   step "Node version" 60 "node --version"
 }
 
-# a message on the iPad when Claude Code finishes or needs an answer (only if there are no settings yet)
+# a message on the iPad when Claude Code finishes or needs an answer, added to the settings that are already there
 hooks() {
-  mkdir -p /root/.claude
-  [ -e /root/.claude/settings.json ] || cat > /root/.claude/settings.json <<'J'
-{
-  "hooks": {
-    "Stop": [{"hooks": [{"type": "command", "command": "ipad-notify 'Claude Code has finished'"}]}],
-    "Notification": [{"hooks": [{"type": "command", "command": "ipad-notify 'Claude Code needs you'"}]}]
-  }
+  python3 - <<'P'
+import json, os
+path = "/root/.claude/settings.json"
+os.makedirs(os.path.dirname(path), exist_ok=True)
+try:
+    with open(path) as f:
+        settings = json.load(f)
+except FileNotFoundError:
+    settings = {}
+except ValueError:
+    raise SystemExit("settings.json is not valid: notifications not added")
+hooks = settings.setdefault("hooks", {})
+changed = False
+for event, text in (("Stop", "Claude Code has finished"), ("Notification", "Claude Code needs you")):
+    entries = hooks.setdefault(event, [])
+    if "ipad-notify" not in json.dumps(entries):
+        entries.append({"hooks": [{"type": "command", "command": f"ipad-notify '{text}'"}]})
+        changed = True
+if changed:
+    with open(path + ".new", "w") as f:
+        json.dump(settings, f, indent=2)
+    os.replace(path + ".new", path)
+P
 }
-J
+
+# a door into Linux for Idle Pro (Remote SSH), open only to the apps of this iPad
+door() {
+  command -v sshd >/dev/null || apk add openssh || exit 1
+  ssh-keygen -A >/dev/null
+  mkdir -p /run/sshd /root/.ssh /etc/ssh
+  cat > /etc/ssh/linuxlab_config <<'C'
+Port 2222
+ListenAddress 127.0.0.1
+PermitRootLogin yes
+PasswordAuthentication yes
+PidFile /run/linuxlab-sshd.pid
+Subsystem sftp internal-sftp
+C
+  if [ "$1" != nopassword ] && grep -q '^root:[*!]*:' /etc/shadow; then
+    echo "Choose a password for Linux (it is asked by Idle Pro, it stays on this iPad):"
+    passwd root || exit 1
+  fi
+  [ -e /run/linuxlab-sshd.pid ] && kill "$(cat /run/linuxlab-sshd.pid)" 2>/dev/null && sleep 1
+  "$(command -v sshd)" -f /etc/ssh/linuxlab_config || exit 1
+  echo "Ready. In Idle Pro, Remote SSH:  root@127.0.0.1  port 2222"
+  echo "Keep the two apps side by side. Close it with: lab ssh off"
 }
 
 agent=${1:-claude}
@@ -79,16 +117,20 @@ case "$agent" in
     echo "Two agents: tap a side to use it. Ctrl-B then an arrow does the same."
     sleep 1
     exec tmux -u attach -t lab ;;
+  ssh)
+    if [ "$2" = off ]; then kill "$(cat /run/linuxlab-sshd.pid)" && echo "Closed"; else door "$2"; fi
+    exit ;;
   mcp)
     command -v claude >/dev/null || { echo "First run:  lab"; exit 1; }
     claude mcp remove --scope user ipad >/dev/null 2>&1
-    claude mcp add --scope user ipad -- mcp-ipad && claude mcp list
+    claude mcp add --scope user ipad -- mcp-ipad && claude mcp list 2>&1 | grep '^ipad'
+    hooks && echo "Notifications: on (when Claude Code finishes or needs you)"
     exit ;;
 esac
 pkg=$(package "$agent") || usage
 R=$S/report-$agent.txt
 : > "$R"
-say "Linux Lab 0.2  $(date '+%Y-%m-%d %H:%M')  $agent"
+say "Linux Lab 0.3  $(date '+%Y-%m-%d %H:%M')  $agent"
 say "$(uname -srm), Alpine $(cat /etc/alpine-release)"
 say ""
 basics

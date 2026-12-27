@@ -6,10 +6,19 @@
 # What really happened is in /mnt/ipad/background.txt
 D=/mnt/ipad
 [ -d "$D" ] || { echo "only on the iPad"; exit 1; }
-ask() { printf '%s' "$1" > "$D/.keep.new" && mv "$D/.keep.new" "$D/.keep"; sleep 2; tail -n 1 "$D/background.txt"; }
+ask() {
+  before=$(wc -l < "$D/background.txt" 2>/dev/null || echo 0)
+  printf '%s' "$1" > "$D/.keep.new" && mv "$D/.keep.new" "$D/.keep"
+  for x in 1 2 3 4 5 6 7 8; do
+    sleep 1
+    [ "$(wc -l < "$D/background.txt" 2>/dev/null || echo 0)" -gt "$before" ] && { tail -n 1 "$D/background.txt"; return; }
+  done
+  [ "$1" = off ] || echo "No answer from the app"
+}
 case "$1" in
   on) ask on ;;
-  off) ask off; [ -e /tmp/location.pid ] && kill "$(cat /tmp/location.pid)" 2>/dev/null; rm -f /tmp/location.pid; echo "off" ;;
+  off) ask off;
+     [ -e /tmp/location.pid ] && kill "$(cat /tmp/location.pid)" 2>/dev/null; rm -f /tmp/location.pid; echo "off" ;;
   location) cat /dev/location > /dev/null & echo $! > /tmp/location.pid
      echo "On: allow the location when iPadOS asks. Stop with: background off" ;;
   *) sed -n '2,6s/^# *//p' "$0" ;;

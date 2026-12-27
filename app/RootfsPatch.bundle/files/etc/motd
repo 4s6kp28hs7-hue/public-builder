@@ -1,10 +1,11 @@
 
-Linux Lab 0.2  (engine: ish-arm64)
+Linux Lab 0.3  (engine: ish-arm64)
 
   lab              installs Claude Code and measures it
   lab codex        the same for codex, gemini, opencode, copilot, qwen
   lab two          two agents side by side (lab two claude codex)
   lab mcp          gives Claude Code some functions of the iPad
+  lab ssh          lets Idle Pro connect to this Linux
   background on    keeps working when another app is in front
 
 Shared folder: /mnt/ipad = Files > On My iPad > Linux Lab > Shared

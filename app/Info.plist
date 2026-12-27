@@ -55,8 +55,7 @@
 	</dict>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
-		<string>$(PRODUCT_BUNDLE_IDENTIFIER).work</string>
-		<string>$(PRODUCT_BUNDLE_IDENTIFIER).work.*</string>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).*</string>
 	</array>
 	<key>UIBackgroundModes</key>
 	<array>

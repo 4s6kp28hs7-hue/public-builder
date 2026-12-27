@@ -149,34 +149,54 @@ static void LabEndShortTask(void) {
 }
 static void LabKeepWorking(void) {
     if (@available(iOS 26.0, *)) {
-        static BOOL registered;
-        NSString *name = [NSBundle.mainBundle objectForInfoDictionaryKey:@"BGTaskSchedulerPermittedIdentifiers"][0];
+        // The name has to begin with the bundle id that the app really has: SideStore adds the team to it, and the
+        // wildcard of Info.plist (com.linuxlab.arm64.*) covers that too. A name can be registered only once
+        NSString *app = NSBundle.mainBundle.bundleIdentifier;
+        NSString *name = [NSString stringWithFormat:@"%@.work.%lld", app, (long long) (NSDate.date.timeIntervalSince1970 * 1000)];
+        __block BOOL started = NO;
         @try {
-            if (!registered)
-                registered = [BGTaskScheduler.sharedScheduler registerForTaskWithIdentifier:name usingQueue:dispatch_get_main_queue() launchHandler:^(BGTask *task) {
-                    lab_longTask = task;
-                    LabLog(@"on: iPadOS lets Linux continue in the background");
-                    task.expirationHandler = ^{
-                        dispatch_async(dispatch_get_main_queue(), ^{
-                            if (lab_longTask == nil) return;
-                            LabLog(@"iPadOS or the user stopped the background work");
-                            [lab_longTask setTaskCompletedWithSuccess:NO];
-                            lab_longTask = nil;
-                        });
-                    };
-                }];
+            BOOL registered = [BGTaskScheduler.sharedScheduler registerForTaskWithIdentifier:name usingQueue:dispatch_get_main_queue() launchHandler:^(BGTask *task) {
+                started = YES;
+                if (lab_longTask != nil) { // already on
+                    [task setTaskCompletedWithSuccess:YES];
+                    return;
+                }
+                lab_longTask = task;
+                LabLog(@"on: iPadOS lets Linux continue in the background");
+                __weak BGTask *weak = task;
+                task.expirationHandler = ^{
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        if (weak == nil || lab_longTask != weak) return;
+                        LabLog(@"iPadOS or the user stopped the background work");
+                        [lab_longTask setTaskCompletedWithSuccess:NO];
+                        lab_longTask = nil;
+                    });
+                };
+            }];
             if (!registered) {
-                LabLog([NSString stringWithFormat:@"refused: %@ cannot be registered (app %@). Try: background location", name, NSBundle.mainBundle.bundleIdentifier]);
+                LabLog([NSString stringWithFormat:@"refused: %@ cannot be registered. Try: background location", name]);
                 return;
             }
             BGContinuedProcessingTaskRequest *r = [[BGContinuedProcessingTaskRequest alloc] initWithIdentifier:name title:@"Linux Lab" subtitle:@"Linux is working"];
             r.strategy = BGContinuedProcessingTaskRequestSubmissionStrategyFail;
             NSError *error = nil;
-            if (![BGTaskScheduler.sharedScheduler submitTaskRequest:r error:&error])
-                LabLog([NSString stringWithFormat:@"refused: %@ (app %@). Try: background location", error, NSBundle.mainBundle.bundleIdentifier]);
+            if (![BGTaskScheduler.sharedScheduler submitTaskRequest:r error:&error]) {
+                LabLog([NSString stringWithFormat:@"refused: %@ (%@). Try: background location", error, name]);
+                return;
+            }
         } @catch (NSException *e) {
             LabLog([NSString stringWithFormat:@"refused: %@. Try: background location", e.reason]);
+            return;
         }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            if (started) return;
+            [BGTaskScheduler.sharedScheduler getPendingTaskRequestsWithCompletionHandler:^(NSArray<BGTaskRequest *> *waiting) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (!started)
+                        LabLog([NSString stringWithFormat:@"accepted but not started after 4 s (%@, %lu waiting). Try: background location", name, (unsigned long) waiting.count]);
+                });
+            }];
+        });
     } else {
         LabLog(@"refused: it needs iPadOS 26. Try: background location");
     }
