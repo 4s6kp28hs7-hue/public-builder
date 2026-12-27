@@ -1,0 +1,9 @@
+
+Linux Lab 0.1  (engine: ish-arm64)
+
+  lab            installs Node and Claude Code and measures them
+  lab codex      the same for Codex
+  claude         after "lab": Claude Code (it asks you to sign in)
+
+Shared folder: /mnt/ipad = Files > On My iPad > Linux Lab > Shared
+

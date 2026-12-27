@@ -1,0 +1,87 @@
+name: Linux Lab
+# Solo per il ramo linux-lab: non tocca le build di Idle Pro (ramo computer-use)
+on:
+  push:
+    branches: [linux-lab]
+permissions:
+  contents: write
+concurrency:
+  group: linux-lab
+  cancel-in-progress: true
+jobs:
+  prova:            # il motore sul Mac, con lo stesso script "lab" dell'iPad
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: true }
+      - run: brew install lld ninja libarchive meson coreutils || true
+      - name: Motore
+        run: |
+          export PKG_CONFIG_PATH="$(brew --prefix libarchive)/lib/pkgconfig"
+          meson setup build-arm64-release -Dguest_arch=arm64 --buildtype=release
+          ninja -C build-arm64-release
+          ls build-arm64-release build-arm64-release/tools
+      - name: Alpine
+        run: |
+          curl -fsSLo root.tar.gz https://dl-cdn.alpinelinux.org/alpine/v3.21/releases/aarch64/alpine-minirootfs-3.21.0-aarch64.tar.gz
+          ./build-arm64-release/tools/fakefsify root.tar.gz alpine
+          ISH="./build-arm64-release/ish -f ./alpine"
+          $ISH /bin/sh -c "echo 'nameserver 1.1.1.1' > /etc/resolv.conf; cat /etc/alpine-release; uname -a"
+          for f in fetch-polyfill.js wasm-polyfill.js; do $ISH /bin/sh -c "cat > /lib/$f" < app/RootfsPatch.bundle/files/lib/$f; done
+          $ISH /bin/sh -c "cat > /usr/bin/lab; chmod 755 /usr/bin/lab" < app/RootfsPatch.bundle/files/bin/lab
+      - name: lab
+        run: |
+          gtimeout 2400 ./build-arm64-release/ish -f ./alpine /bin/sh -c "PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin HOME=/root lab" || true
+          ./build-arm64-release/ish -f ./alpine /bin/cat /tmp/report-claude.txt | tee r.txt
+          { echo '```'; cat r.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: true }
+      - run: brew install llvm lld ninja libarchive meson || true
+      - name: Xcode
+        run: |
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          [ -n "$X" ] && sudo xcode-select -s "$X"
+          xcodebuild -version
+      - name: App per iPad
+        run: |
+          set -o pipefail
+          xcodebuild -project iSH.xcodeproj -scheme iSH-ARM64 -configuration Release -sdk iphoneos -arch arm64 \
+            -derivedDataPath dd CODE_SIGNING_ALLOWED=NO build > x.log 2>&1 || { grep -E 'error:|ERROR|FAILED' x.log | head -40; tail -60 x.log; exit 1; }
+          tail -3 x.log
+      - name: IPA
+        run: |
+          APP=$(find dd/Build/Products -maxdepth 3 -name '*.app' | grep iphoneos | head -1); echo "$APP"
+          rm -rf "$APP/PlugIns"
+          test -s "$APP/root.tar.gz" && test -f "$APP/RootfsPatch.bundle/files/bin/lab"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' -c 'Print :CFBundleDisplayName' "$APP/Info.plist"
+          rm -rf Payload && mkdir Payload && cp -R "$APP" Payload/ && zip -qr LinuxLab.ipa Payload && ls -la LinuxLab.ipa
+      - uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with: { name: LinuxLab, path: LinuxLab.ipa, retention-days: 7 }
+      - name: Simulatore
+        continue-on-error: true
+        run: |
+          xcodebuild -project iSH.xcodeproj -scheme iSH-ARM64 -configuration Release -sdk iphonesimulator -arch arm64 \
+            -derivedDataPath ds CODE_SIGNING_ALLOWED=NO build > s.log 2>&1 || { grep -E 'error:' s.log | head -20; tail -30 s.log; exit 1; }
+          APP=$(find ds/Build/Products -maxdepth 3 -name '*.app' | head -1); rm -rf "$APP/PlugIns"
+          U=$(xcrun simctl list devices available | grep -E 'iPad (Air|Pro)' | head -1 | grep -oE '[0-9A-F-]{36}'); echo "$U"
+          xcrun simctl boot "$U"; xcrun simctl bootstatus "$U" -b
+          codesign -s - --force --deep "$APP" || true
+          xcrun simctl install "$U" "$APP"
+          xcrun simctl launch "$U" "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")"
+          sleep 40; xcrun simctl io "$U" screenshot sim.png
+          xcrun simctl spawn "$U" log show --last 2m --predicate 'process == "Linux Lab"' 2>/dev/null | tail -40 || true
+      - uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with: { name: simulatore, path: sim.png, retention-days: 7 }
+      - name: Release
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release create "linux-lab-${{ github.run_number }}" LinuxLab.ipa --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Linux Lab ${{ github.run_number }} (prova, non è Idle Pro)" \
+            --notes "App di prova: Linux (Alpine) sull'iPad con il motore ish-arm64. Licenza GPL, codice nel ramo linux-lab."

@@ -1,0 +1,60 @@
+#!/bin/sh
+# Linux Lab: installs Node.js and an AI agent, measures time and memory of each step.
+# The report is /mnt/ipad/report-<agent>.txt (Files > On My iPad > Linux Lab > Shared).
+agent=${1:-claude}
+case "$agent" in
+  claude) pkg=@anthropic-ai/claude-code ;;
+  codex) pkg=@openai/codex ;;
+  *) echo "Usage: lab [claude|codex]"; exit 2 ;;
+esac
+S=/mnt/ipad
+[ -d "$S" ] || S=/tmp
+R=$S/report-$agent.txt
+log=/tmp/lab.log
+export USE_BUILTIN_RIPGREP=0 DISABLE_AUTOUPDATER=1 NPM_CONFIG_FUND=false NPM_CONFIG_AUDIT=false NPM_CONFIG_UPDATE_NOTIFIER=false
+
+now() { cut -d' ' -f1 /proc/uptime; }
+say() { echo "$*"; echo "$*" >> "$R"; }
+
+# step "title" seconds-allowed command
+step() {
+  title=$1; most=$2; shift 2
+  printf '%-30s ' "$title"
+  [ -d /mnt/ipad ] && : > /mnt/ipad/.reset 2>/dev/null
+  sleep 1
+  a=$(now)
+  timeout "$most" sh -c "$*" > "$log" 2>&1
+  code=$?
+  b=$(now)
+  t=$(awk "BEGIN{printf \"%.1f\", $b-$a}")
+  sleep 1
+  m=$(cat /mnt/ipad/.memory.txt 2>/dev/null | awk '{print "peak " $3 " MB, free " $2 " MB"}')
+  r=ok; [ $code -ne 0 ] && r="FAILED ($code)"; [ $code -eq 124 ] || [ $code -eq 143 ] && r="TOO SLOW (over $most s)"
+  out=$(grep -v '^ *$' "$log" | tail -n 1 | cut -c1-90)
+  echo "$r  ${t}s  $m  | $out"
+  printf '%-30s %s  %ss  %s  | %s\n' "$title" "$r" "$t" "$m" "$out" >> "$R"
+  [ $code -ne 0 ] && { echo "--- last lines of: $title"; tail -n 12 "$log"; } >> "$R"
+  return $code
+}
+
+: > "$R"
+say "Linux Lab 0.1  $(date '+%Y-%m-%d %H:%M')  $agent"
+say "$(uname -srm), Alpine $(cat /etc/alpine-release)"
+say ""
+step "Package list" 180 "apk update"
+step "Install Node and tools" 900 "apk add nodejs npm python3 git bash curl ripgrep libgcc libstdc++ ca-certificates"
+step "Node version" 60 "node --version"
+step "Node, 5 million sums" 180 "node -e 'let s=0;for(let i=0;i<5e6;i++)s+=i;console.log(s)'"
+step "Python, fib(24)" 180 "python3 -c 'f=lambda n:n if n<2 else f(n-1)+f(n-2);print(f(24))'"
+step "Install $agent" 1800 "npm install -g $pkg"
+step "$agent --version" 180 "$agent --version"
+step "$agent --version, again" 180 "$agent --version"
+if [ "$agent" = claude ]; then
+  # without an account it has to answer "not logged in": the whole program has started
+  step "claude reaches the login" 240 "claude -p hi < /dev/null 2>&1 | tee /tmp/p.txt; grep -qi 'log.\{0,3\}in\|api key' /tmp/p.txt"
+fi
+say ""
+say "Disk used: $(du -sm /usr /root 2>/dev/null | awk "{s+=\$1} END{print s \" MB\"}")"
+echo
+echo "Report saved in: $R"
+echo "Now try it for real:  cd /mnt/ipad && $agent"
