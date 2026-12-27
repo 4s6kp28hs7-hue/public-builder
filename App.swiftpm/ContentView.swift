@@ -18,14 +18,9 @@ enum Tune {
 // MARK: - Liquid Glass helpers
 
 extension View {
-    @ViewBuilder
-    func glassCard(cornerRadius: CGFloat = 24) -> some View {
-        if #available(iOS 26.0, *) {
-            self.glassEffect(.regular, in: .rect(cornerRadius: cornerRadius))
-        } else {
-            self.background(.ultraThinMaterial,
-                            in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-        }
+    /// Fondo pieno per dati e grafici: il vetro resta solo su barre e comandi (docs/INTERFACCIA.md).
+    func panel(cornerRadius: CGFloat = 12) -> some View {
+        self.background(Theme.panel, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     }
     
     @ViewBuilder
@@ -51,7 +46,7 @@ extension View {
     func card() -> some View {
         self.padding(16)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .glassCard()
+            .panel()
     }
 }
 
@@ -157,6 +152,11 @@ struct Meeting: Codable, Identifiable, Hashable {
     let meeting_key: Int
     let meeting_name: String
     let country_name: String?
+    let circuit_short_name: String?
+    let location: String?
+    let date_start: Date?
+    let year: Int?
+    let is_cancelled: Bool?
     var id: Int { meeting_key }
 }
 
@@ -169,6 +169,9 @@ struct Session: Codable, Identifiable, Hashable {
     let location: String?
     let country_name: String?
     let date_start: Date?
+    let date_end: Date?
+    let meeting_key: Int?
+    let is_cancelled: Bool?
     var id: Int { session_key }
 }
 
@@ -290,18 +293,6 @@ struct Trace {
     let drs: [Double]
     let x: [Double]
     let y: [Double]
-}
-
-struct ChartPoint: Identifiable {
-    let id: Int
-    let d: Double
-    let v: Double
-    let who: String
-}
-
-struct CursorSeries {
-    let color: Color
-    let values: [Double]
 }
 
 enum Channel: CaseIterable, Hashable {
@@ -513,7 +504,6 @@ struct Comparison {
     let sectorMarks: [Double]
     let mini: [Int]              // indice del pilota più veloce in ogni punto
     let hasLocation: Bool
-    let points: [Channel: [ChartPoint]]
     let stats: [LapStats]
     let insights: [Insight]
     let corners: [Corner]
@@ -523,6 +513,7 @@ struct Comparison {
     let classes: [ClassStat]
     let thr: [ThrottleStats]
     let weatherNote: String?
+    var energy: [[EnergyEvent]] = []     // indizi per pilota, solo dal 2026
     
     var count: Int { traces.count }
     
@@ -723,96 +714,6 @@ struct ContextData {
     let rc: [RaceControl]
     let totalLaps: Int?
     let cornerCount: Int?
-}
-
-// MARK: - API
-
-struct APIError: LocalizedError {
-    let message: String
-    var errorDescription: String? { message }
-}
-
-/// Fa aspettare le richieste a OpenF1 quanto basta per restare nei limiti gratuiti.
-actor OpenF1Pacer {
-    static let shared = OpenF1Pacer()
-    private var budget = RequestBudget.openF1Free
-    
-    func wait() async throws {
-        let now = ProcessInfo.processInfo.systemUptime
-        let at = budget.reserve(now: now)
-        if at > now { try await Task.sleep(nanoseconds: UInt64((at - now) * 1_000_000_000)) }
-    }
-}
-
-enum API {
-    static let base = "https://api.openf1.org/v1"
-    nonisolated(unsafe) static var cache: [String: Data] = [:]
-    
-    static let decoder: JSONDecoder = {
-        let withFraction = ISO8601DateFormatter()
-        withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let plain = ISO8601DateFormatter()
-        plain.formatOptions = [.withInternetDateTime]
-        let d = JSONDecoder()
-        d.dateDecodingStrategy = .custom { dec in
-            let s = try dec.singleValueContainer().decode(String.self)
-            if let date = withFraction.date(from: s) ?? plain.date(from: s) { return date }
-            throw DecodingError.dataCorrupted(
-                .init(codingPath: dec.codingPath, debugDescription: "Data non valida: \(s)"))
-        }
-        return d
-    }()
-    
-    static func queryString(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = TimeZone(secondsFromGMT: 0)
-        f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss.SSS"
-        return f.string(from: date)
-    }
-    
-    /// Finestra temporale di un giro, come parametri di query
-    static func window(_ lap: Lap) -> String? {
-        guard let s = lap.date_start, let d = lap.lap_duration else { return nil }
-        return "date%3E=\(queryString(s))&date%3C\(queryString(s.addingTimeInterval(d)))"
-    }
-    
-    /// Accetta un percorso OpenF1 ("/laps?...") oppure un URL completo
-    static func raw(_ path: String) async throws -> Data {
-        if let cached = cache[path] { return cached }
-        let full = path.hasPrefix("http") ? path : base + path
-        guard let url = URL(string: full) else { throw URLError(.badURL) }
-        var attempt = 0
-        while true {
-            if full.hasPrefix(base) { try await OpenF1Pacer.shared.wait() }
-            let (data, response) = try await URLSession.shared.data(from: url)
-            let code = (response as? HTTPURLResponse)?.statusCode ?? 200
-            if code == 429 && attempt < 4 {
-                attempt += 1
-                try await Task.sleep(nanoseconds: UInt64(1_200_000_000 * Double(attempt)))
-                continue
-            }
-            if code == 404 {
-                let empty = Data("[]".utf8)
-                cache[path] = empty
-                return empty
-            }
-            if code == 401 {
-                throw APIError(message: "Sessione live in corso: OpenF1 richiede un account per i dati in tempo reale.")
-            }
-            if code == 429 {
-                throw APIError(message: "Troppe richieste a OpenF1, riprova tra qualche secondo.")
-            }
-            if code != 200 { throw APIError(message: "Errore del server (\(code)).") }
-            cache[path] = data
-            return data
-        }
-    }
-    
-    static func get<T: Decodable>(_ path: String) async throws -> [T] {
-        let data = try await raw(path)
-        return try decoder.decode([T].self, from: data)
-    }
 }
 
 // MARK: - Analisi
@@ -1061,17 +962,6 @@ enum Analyzer {
         var marks = anchor.boundaries
         if marks.isEmpty, let s1 = laps[0].duration_sector_1, let s2 = laps[0].duration_sector_2 {
             marks = [interp(traces[0].time, grid, at: s1), interp(traces[0].time, grid, at: s1 + s2)]
-        }
-        
-        // Punti per i grafici
-        var points: [Channel: [ChartPoint]] = [:]
-        for ch in Channel.allCases {
-            var arr: [ChartPoint] = []
-            for (ti, tr) in traces.enumerated() {
-                let vals = ch.values(tr)
-                for k in 0..<n { arr.append(ChartPoint(id: ti * n + k, d: grid[k], v: vals[k], who: tr.name)) }
-            }
-            points[ch] = arr
         }
         
         let statsArr = (0..<n0).map { stats(traces[$0], lap: laps[$0], stints: stints[$0], length: length) }
@@ -1325,7 +1215,7 @@ enum Analyzer {
         
         return Comparison(
             step: step, length: length, grid: grid, traces: traces,
-            sectorMarks: marks, mini: mini, hasLocation: hasLoc, points: points,
+            sectorMarks: marks, mini: mini, hasLocation: hasLoc,
             stats: statsArr, insights: insights,
             corners: corners, cornerCount: cornerCount, officialCorners: official,
             straights: straights, classes: classes, thr: thr, weatherNote: note)
@@ -1340,6 +1230,7 @@ enum Analyzer {
     }
     
     static func quali(laps: [Lap], stints: [Stint], rc: [RaceControl], drivers: [Driver]) -> QualiResult {
+        let deleted = DeletedLaps.parse(rc.sorted { $0.date < $1.date }.compactMap { $0.message })
         let byDriver = Dictionary(drivers.map { ($0.driver_number, $0) }, uniquingKeysWith: { a, _ in a })
         let colors = teamColors(drivers)
         
@@ -1353,6 +1244,7 @@ enum Analyzer {
         }
         let valid = laps.filter { l -> Bool in
             guard let d = l.driver_number, l.lap_duration != nil, l.date_start != nil else { return false }
+            if deleted.contains(LapRef(driver: d, lap: l.lap_number)) { return false }
             return !skip.contains(d * 1000 + l.lap_number)
         }
         
@@ -1549,538 +1441,7 @@ enum Analyzer {
     }
 }
 
-// MARK: - Modelli osservabili separati (cursore e zoom)
-
-final class CursorModel: ObservableObject {
-    @Published var value: Double?
-    
-    /// Binding per chartXSelection: scrive direttamente qui senza stato nella vista del grafico.
-    func selection(limit: Double) -> Binding<Double?> {
-        Binding<Double?>(
-            get: { nil },
-            set: { [weak self] v in
-                if let v { self?.value = Swift.min(Swift.max(v, 0), limit) }
-            })
-    }
-}
-
-/// Zoom condiviso tra mappa e grafici, e tipo di zona evidenziato.
-final class FocusModel: ObservableObject {
-    @Published var range: ClosedRange<Double>?
-    @Published var label: String?
-    @Published var kind: ZoneKind?
-    
-    func reset() {
-        range = nil
-        label = nil
-    }
-    
-    func set(_ r: ClosedRange<Double>, label: String, length: Double) {
-        let lo = max(0, r.lowerBound)
-        let hi = min(length, r.upperBound)
-        if hi - lo > 50 {
-            range = lo...hi
-            self.label = label
-        }
-    }
-    
-    func zoom(by factor: Double, length: Double) {
-        let r = range ?? (0...length)
-        let center = (r.lowerBound + r.upperBound) / 2
-        let half = max(75, (r.upperBound - r.lowerBound) / 2 * factor)
-        if half * 2 >= length {
-            reset()
-            return
-        }
-        var lo = center - half
-        var hi = center + half
-        if lo < 0 { hi -= lo; lo = 0 }
-        if hi > length { lo -= hi - length; hi = length }
-        range = max(0, lo)...hi
-        if label == nil { label = "Zoom" }
-    }
-    
-    func pan(by fraction: Double, length: Double) {
-        guard let r = range else { return }
-        let w = r.upperBound - r.lowerBound
-        var lo = r.lowerBound + w * fraction
-        var hi = r.upperBound + w * fraction
-        if lo < 0 { hi -= lo; lo = 0 }
-        if hi > length { lo -= hi - length; hi = length }
-        range = max(0, lo)...hi
-    }
-}
-
-// MARK: - ViewModel
-
-enum AppSection: String, CaseIterable, Identifiable {
-    case telemetria, qualifica, passo, aero, contesto
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .telemetria: return "Telemetria"
-        case .qualifica: return "Qualifica"
-        case .passo: return "Passo gara"
-        case .aero: return "Aerodinamica"
-        case .contesto: return "Contesto"
-        }
-    }
-    var icon: String {
-        switch self {
-        case .telemetria: return "waveform.path.ecg"
-        case .qualifica: return "stopwatch"
-        case .passo: return "chart.line.uptrend.xyaxis"
-        case .aero: return "wind"
-        case .contesto: return "cloud.sun"
-        }
-    }
-}
-
-@MainActor
-final class ViewModel: ObservableObject {
-    let years = [2023, 2024, 2025, 2026]
-    let cursor = CursorModel()
-    let focus = FocusModel()
-    
-    @Published var section: AppSection = .telemetria
-    
-    @Published var year = 2025 {
-        didSet { if oldValue != year { Task { await loadMeetings() } } }
-    }
-    @Published var meetings: [Meeting] = []
-    @Published var sessions: [Session] = []
-    @Published var drivers: [Driver] = []
-    
-    @Published var meeting: Meeting? {
-        didSet {
-            guard oldValue != meeting else { return }
-            sessions = []
-            session = nil
-            clearAll()
-            if meeting != nil { Task { await loadSessions() } }
-        }
-    }
-    
-    @Published var session: Session? {
-        didSet {
-            guard oldValue != session else { return }
-            clearAll()
-            if session != nil { Task { await loadDrivers() } }
-        }
-    }
-    
-    // Telemetria: da 1 a 5 piloti
-    @Published var selected: [Driver] = []
-    @Published var lapsBy: [Int: [Lap]] = [:]
-    @Published var chosenLap: [Int: Int] = [:]
-    @Published var colorOverride: [Int: Color] = [:]
-    @Published var setupExpanded = true
-    
-    @Published var comparison: Comparison?
-    @Published var isLoading = false
-    @Published var status = ""
-    @Published var errorText: String?
-    
-    @Published var qualiResult: QualiResult?
-    @Published var paceResult: PaceAnalysis?
-    @Published var aeroResult: AeroResult?
-    @Published var contextData: ContextData?
-    @Published var sectionLoading = false
-    @Published var sectionError: String?
-    
-    var sectionTaskKey: String {
-        "\(section.rawValue)-\(session?.session_key ?? 0)"
-    }
-    
-    var sessionSummary: String {
-        let gp = meeting?.meeting_name ?? "Scegli il GP"
-        let s = session?.session_name ?? "sessione"
-        return "\(year) · \(gp) · \(s)"
-    }
-    
-    func clearAll() {
-        drivers = []
-        selected = []
-        lapsBy = [:]
-        chosenLap = [:]
-        comparison = nil
-        setupExpanded = true
-        cursor.value = nil
-        focus.reset()
-        focus.kind = nil
-        errorText = nil
-        qualiResult = nil
-        paceResult = nil
-        aeroResult = nil
-        contextData = nil
-        sectionError = nil
-    }
-    
-    private func pause() async {
-        try? await Task.sleep(nanoseconds: 300_000_000)
-    }
-    
-    private func isCancel(_ error: Error) -> Bool {
-        if error is CancellationError { return true }
-        return (error as? URLError)?.code == .cancelled
-    }
-    
-    // MARK: Colori
-    
-    func color(for d: Driver) -> Color {
-        if let c = colorOverride[d.driver_number] { return c }
-        return teamColors(selected)[d.driver_number] ?? Color(hex: d.team_colour)
-    }
-    
-    func setColor(_ c: Color, for d: Driver) {
-        if c == color(for: d) { return }
-        colorOverride[d.driver_number] = c
-        if let cmp = comparison {
-            var map: [Int: Color] = [:]
-            for s in selected { map[s.driver_number] = color(for: s) }
-            comparison = cmp.recolored(map)
-        }
-    }
-    
-    // MARK: Elenchi
-    
-    func loadMeetings() async {
-        meeting = nil
-        meetings = []
-        sessions = []
-        errorText = nil
-        do {
-            let list: [Meeting] = try await API.get("/meetings?year=\(year)")
-            meetings = list
-        } catch {
-            if !isCancel(error) { errorText = error.localizedDescription }
-        }
-    }
-    
-    func loadSessions() async {
-        guard let meeting else { return }
-        do {
-            let list: [Session] = try await API.get("/sessions?meeting_key=\(meeting.meeting_key)")
-            sessions = list
-        } catch {
-            if !isCancel(error) { errorText = error.localizedDescription }
-        }
-    }
-    
-    func loadDrivers() async {
-        guard let session else { return }
-        do {
-            let list: [Driver] = try await API.get("/drivers?session_key=\(session.session_key)")
-            drivers = list.sorted { $0.driver_number < $1.driver_number }
-        } catch {
-            if !isCancel(error) { errorText = error.localizedDescription }
-        }
-    }
-    
-    // MARK: Telemetria
-    
-    func fastest(_ laps: [Lap]) -> Lap? {
-        laps.filter { $0.is_pit_out_lap != true }
-            .min { ($0.lap_duration ?? .infinity) < ($1.lap_duration ?? .infinity) } ?? laps.first
-    }
-    
-    var canCompare: Bool {
-        !selected.isEmpty && selected.allSatisfy { chosenLap[$0.driver_number] != nil }
-    }
-    
-    var allFastest: Bool {
-        selected.allSatisfy { d in
-            guard let laps = lapsBy[d.driver_number], let f = fastest(laps) else { return true }
-            return chosenLap[d.driver_number] == f.lap_number
-        }
-    }
-    
-    var compareLabel: String {
-        if selected.count == 1 { return "Analizza giro" }
-        return allFastest ? "Confronta giri veloci" : "Confronta giri selezionati"
-    }
-    
-    func tap(_ d: Driver) {
-        errorText = nil
-        if let i = selected.firstIndex(of: d) {
-            selected.remove(at: i)
-            lapsBy[d.driver_number] = nil
-            chosenLap[d.driver_number] = nil
-            comparison = nil
-            setupExpanded = true
-            cursor.value = nil
-            return
-        }
-        guard selected.count < Tune.maxTelemetryDrivers else {
-            errorText = "Puoi confrontare al massimo \(Tune.maxTelemetryDrivers) piloti."
-            return
-        }
-        selected.append(d)
-        comparison = nil
-        setupExpanded = true
-        cursor.value = nil
-        Task { await loadLaps(for: d) }
-    }
-    
-    func loadLaps(for d: Driver) async {
-        guard let session else { return }
-        do {
-            let laps: [Lap] = try await API.get(
-                "/laps?session_key=\(session.session_key)&driver_number=\(d.driver_number)")
-            let valid = laps
-                .filter { $0.lap_duration != nil && $0.date_start != nil }
-                .sorted { $0.lap_number < $1.lap_number }
-            lapsBy[d.driver_number] = valid
-            if chosenLap[d.driver_number] == nil {
-                chosenLap[d.driver_number] = fastest(valid)?.lap_number
-            }
-            if valid.isEmpty {
-                errorText = "Nessun giro con tempo per \(d.label) in questa sessione."
-            }
-        } catch {
-            if !isCancel(error) { errorText = error.localizedDescription }
-        }
-    }
-    
-    func chooseLap(driver: Int, lap: Int) {
-        chosenLap[driver] = lap
-    }
-    
-    func useFastestLaps() {
-        for d in selected {
-            if let laps = lapsBy[d.driver_number], let f = fastest(laps) {
-                chosenLap[d.driver_number] = f.lap_number
-            }
-        }
-    }
-    
-    func loadOfficialCorners() async -> [OfficialCorner] {
-        guard let key = session?.circuit_key else { return [] }
-        let path = "https://api.multiviewer.app/api/v1/circuits/\(key)/\(year)"
-        do {
-            let data = try await API.raw(path)
-            let c = try JSONDecoder().decode(OfficialCircuit.self, from: data)
-            return c.corners ?? []
-        } catch {
-            return []
-        }
-    }
-    
-    func compare() async {
-        guard let session, !selected.isEmpty else { return }
-        var plan: [(Driver, Lap, String)] = []
-        for d in selected {
-            guard let n = chosenLap[d.driver_number],
-                  let lap = lapsBy[d.driver_number]?.first(where: { $0.lap_number == n }),
-                  let q = API.window(lap) else {
-                errorText = "Scegli un giro per \(d.label)."
-                return
-            }
-            plan.append((d, lap, q))
-        }
-        isLoading = true
-        errorText = nil
-        cursor.value = nil
-        focus.reset()
-        defer { isLoading = false; status = "" }
-        do {
-            let sk = session.session_key
-            var raws: [RawTrace] = []
-            var stintList: [[Stint]] = []
-            for (d, lap, q) in plan {
-                status = "Telemetria \(d.label)…"
-                let car: [CarSample] = try await API.get(
-                    "/car_data?session_key=\(sk)&driver_number=\(d.driver_number)&\(q)")
-                await pause()
-                status = "Posizione \(d.label)…"
-                let loc: [LocSample] = (try? await API.get(
-                    "/location?session_key=\(sk)&driver_number=\(d.driver_number)&\(q)")) ?? []
-                await pause()
-                let st: [Stint] = (try? await API.get(
-                    "/stints?session_key=\(sk)&driver_number=\(d.driver_number)")) ?? []
-                await pause()
-                guard let raw = Analyzer.raw(lap: lap, car: car, loc: loc) else {
-                    errorText = "Dati di telemetria insufficienti per \(d.label)."
-                    return
-                }
-                raws.append(raw)
-                stintList.append(st)
-            }
-            
-            status = "Meteo e circuito…"
-            let weather: [Weather] = (try? await API.get("/weather?session_key=\(sk)")) ?? []
-            let official = await loadOfficialCorners()
-            
-            status = "Analisi…"
-            let colors = selected.map { color(for: $0) }
-            guard let result = Analyzer.build(
-                drivers: plan.map { $0.0 }, laps: plan.map { $0.1 },
-                raws: raws, stints: stintList, colors: colors,
-                officialCorners: official, weather: weather) else {
-                errorText = "Dati di telemetria insufficienti per l'analisi."
-                return
-            }
-            comparison = result
-            setupExpanded = false
-        } catch {
-            if !isCancel(error) { errorText = error.localizedDescription }
-        }
-    }
-    
-    func compareFromQuali(_ rows: [QualiRow], segment: Int) async {
-        let picked = Array(rows.prefix(Tune.maxTelemetryDrivers))
-        guard !picked.isEmpty else { return }
-        selected = picked.map { $0.driver }
-        lapsBy = [:]
-        chosenLap = [:]
-        comparison = nil
-        for r in picked {
-            await loadLaps(for: r.driver)
-            await pause()
-            if let n = r.lap(at: segment) { chosenLap[r.driver.driver_number] = n }
-        }
-        section = .telemetria
-        await compare()
-    }
-    
-    func analyzeLap(driver: Driver, lap: Int) async {
-        selected = [driver]
-        lapsBy = [:]
-        chosenLap = [:]
-        comparison = nil
-        await loadLaps(for: driver)
-        chosenLap[driver.driver_number] = lap
-        section = .telemetria
-        await compare()
-    }
-    
-    // MARK: Sezioni
-    
-    func loadCurrentSection() async {
-        guard session != nil else { return }
-        switch section {
-        case .telemetria: break
-        case .qualifica: if qualiResult == nil { await loadQuali() }
-        case .passo: if paceResult == nil { await loadPace() }
-        case .aero: if aeroResult == nil { await loadAero() }
-        case .contesto: if contextData == nil { await loadContext() }
-        }
-    }
-    
-    func loadQuali() async {
-        guard let s = session else { return }
-        let sk = s.session_key
-        sectionLoading = true
-        sectionError = nil
-        defer { sectionLoading = false }
-        do {
-            if drivers.isEmpty { await loadDrivers() }
-            let laps: [Lap] = try await API.get("/laps?session_key=\(sk)")
-            await pause()
-            let stints: [Stint] = (try? await API.get("/stints?session_key=\(sk)")) ?? []
-            await pause()
-            let rc: [RaceControl] = (try? await API.get("/race_control?session_key=\(sk)")) ?? []
-            guard session?.session_key == sk else { return }
-            qualiResult = Analyzer.quali(laps: laps, stints: stints, rc: rc, drivers: drivers)
-        } catch {
-            if !isCancel(error) { sectionError = error.localizedDescription }
-        }
-    }
-    
-    func loadPace() async {
-        guard let s = session else { return }
-        let sk = s.session_key
-        sectionLoading = true
-        sectionError = nil
-        defer { sectionLoading = false }
-        do {
-            if drivers.isEmpty { await loadDrivers() }
-            let laps: [Lap] = try await API.get("/laps?session_key=\(sk)")
-            await pause()
-            let stints: [Stint] = (try? await API.get("/stints?session_key=\(sk)")) ?? []
-            guard session?.session_key == sk else { return }
-            paceResult = Analyzer.pace(laps: laps, stints: stints, drivers: drivers)
-        } catch {
-            if !isCancel(error) { sectionError = error.localizedDescription }
-        }
-    }
-    
-    func loadAero() async {
-        guard let s = session else { return }
-        let sk = s.session_key
-        sectionLoading = true
-        sectionError = nil
-        defer { sectionLoading = false }
-        do {
-            if drivers.isEmpty { await loadDrivers() }
-            let laps: [Lap] = try await API.get("/laps?session_key=\(sk)")
-            let pts = Analyzer.aero(laps: laps, drivers: drivers)
-            guard session?.session_key == sk else { return }
-            var length = 5000.0
-            var note = "Lunghezza del circuito stimata a 5,0 km perché la telemetria non era disponibile: le velocità medie sono indicative."
-            if let fastest = pts.min(by: { $0.time < $1.time }),
-               let lap = laps.first(where: {
-                   $0.driver_number == fastest.driver.driver_number && $0.lap_number == fastest.lap
-               }),
-               let q = API.window(lap) {
-                await pause()
-                let car: [CarSample] = (try? await API.get(
-                    "/car_data?session_key=\(sk)&driver_number=\(fastest.driver.driver_number)&\(q)")) ?? []
-                if let raw = Analyzer.raw(lap: lap, car: car, loc: []), let d = raw.d.last, d > 1500 {
-                    length = d
-                    note = "Lunghezza del circuito stimata dalla telemetria di \(fastest.driver.label): \(f2(d / 1000)) km."
-                }
-            }
-            aeroResult = AeroResult(points: pts, length: length, note: note)
-        } catch {
-            if !isCancel(error) { sectionError = error.localizedDescription }
-        }
-    }
-    
-    func loadContext() async {
-        guard let s = session else { return }
-        let sk = s.session_key
-        sectionLoading = true
-        sectionError = nil
-        defer { sectionLoading = false }
-        do {
-            let weather: [Weather] = try await API.get("/weather?session_key=\(sk)")
-            await pause()
-            let rc: [RaceControl] = (try? await API.get("/race_control?session_key=\(sk)")) ?? []
-            await pause()
-            let stints: [Stint] = (try? await API.get("/stints?session_key=\(sk)")) ?? []
-            let total = stints.compactMap { $0.lap_end }.max()
-            let official = await loadOfficialCorners()
-            let numbers = Set(official.compactMap { $0.number })
-            guard session?.session_key == sk else { return }
-            contextData = ContextData(weather: weather, rc: rc, totalLaps: total,
-                                      cornerCount: numbers.isEmpty ? nil : numbers.count)
-        } catch {
-            if !isCancel(error) { sectionError = error.localizedDescription }
-        }
-    }
-}
-
 // MARK: - Componenti comuni
-
-struct AppBackground: View {
-    let a: Color
-    let b: Color
-    
-    var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: [Color(red: 0.03, green: 0.03, blue: 0.07),
-                         Color(red: 0.07, green: 0.06, blue: 0.14)],
-                startPoint: .top, endPoint: .bottom)
-            Circle().fill(a.opacity(0.35)).frame(width: 420, height: 420)
-                .blur(radius: 110).offset(x: -180, y: -260)
-            Circle().fill(b.opacity(0.30)).frame(width: 460, height: 460)
-                .blur(radius: 120).offset(x: 220, y: 120)
-        }
-        .ignoresSafeArea()
-    }
-}
 
 struct ExpandButton: View {
     let action: (() -> Void)?
@@ -2166,7 +1527,7 @@ struct HintCard: View {
             .foregroundStyle(.secondary)
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .glassCard()
+            .panel()
     }
 }
 
@@ -2179,7 +1540,7 @@ struct LoadingCard: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity)
-        .glassCard()
+        .panel()
     }
 }
 
@@ -2190,7 +1551,7 @@ struct ErrorCard: View {
             .foregroundStyle(.orange)
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .glassCard()
+            .panel()
     }
 }
 
@@ -2233,212 +1594,7 @@ struct PairRow<L: View, R: View>: View {
     }
 }
 
-/// Elenco di widget disposti a coppie (a destra e sinistra, simmetrici).
-struct PairGrid: View {
-    let items: [AnyView]
-    let wide: Bool
-    
-    var body: some View {
-        VStack(spacing: 16) {
-            if wide {
-                ForEach(0..<((items.count + 1) / 2), id: \.self) { r in
-                    HStack(alignment: .top, spacing: 16) {
-                        items[2 * r]
-                        if 2 * r + 1 < items.count { items[2 * r + 1] }
-                    }
-                }
-            } else {
-                ForEach(0..<items.count, id: \.self) { i in items[i] }
-            }
-        }
-    }
-}
-
-/// Mostra un widget normalmente e, con la freccina, a schermo intero.
-struct Expandable<Content: View>: View {
-    let title: String
-    let cmp: Comparison?
-    let cursor: CursorModel?
-    let content: (Bool, (() -> Void)?) -> Content
-    @State private var open = false
-    
-    init(title: String, cmp: Comparison? = nil, cursor: CursorModel? = nil,
-         @ViewBuilder content: @escaping (Bool, (() -> Void)?) -> Content) {
-        self.title = title
-        self.cmp = cmp
-        self.cursor = cursor
-        self.content = content
-    }
-    
-    var body: some View {
-        content(false, { open = true })
-            .fullScreenCover(isPresented: $open) {
-                ExpandedScreen(title: title, cmp: cmp, cursor: cursor, close: { open = false }) {
-                    content(true, nil)
-                }
-            }
-    }
-}
-
-struct ExpandedScreen<Content: View>: View {
-    let title: String
-    let cmp: Comparison?
-    let cursor: CursorModel?
-    let close: () -> Void
-    let content: Content
-    
-    init(title: String, cmp: Comparison?, cursor: CursorModel?, close: @escaping () -> Void,
-         @ViewBuilder content: () -> Content) {
-        self.title = title
-        self.cmp = cmp
-        self.cursor = cursor
-        self.close = close
-        self.content = content()
-    }
-    
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                content.padding(16)
-            }
-            .scrollIndicators(.hidden)
-            .background {
-                AppBackground(a: cmp?.traces.first?.color ?? Color(red: 0.85, green: 0.1, blue: 0.15),
-                              b: cmp?.traces.last?.color ?? Color(red: 0.1, green: 0.35, blue: 0.9))
-            }
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(action: close) {
-                        Image(systemName: "arrow.down.right.and.arrow.up.left")
-                    }
-                }
-            }
-            .safeAreaInset(edge: .bottom) {
-                if let cmp, let cursor { InspectorBar(cmp: cmp, cursor: cursor) }
-            }
-        }
-        .preferredColorScheme(.dark)
-    }
-}
-
-// MARK: - Navigazione: sidebar, pillola sessione, selezione sessione
-
-struct SidebarView: View {
-    @Binding var sel: AppSection?
-    
-    var body: some View {
-        List(selection: $sel) {
-            Section("Analisi") {
-                ForEach(AppSection.allCases) { s in
-                    Label(s.title, systemImage: s.icon).tag(s)
-                }
-            }
-            Section {
-                Text("Dati: OpenF1 · circuiti: MultiViewer")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .listStyle(.sidebar)
-        .navigationTitle("GP Tempo")
-    }
-}
-
-struct SessionPill: View {
-    @ObservedObject var vm: ViewModel
-    let action: () -> Void
-    
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: "flag.checkered")
-                Text(vm.sessionSummary)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                Image(systemName: "chevron.down").font(.caption.weight(.bold))
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .glassCapsule()
-        }
-        .buttonStyle(.plain)
-        .frame(maxWidth: .infinity)
-        .padding(.top, 4)
-        .padding(.bottom, 2)
-    }
-}
-
-struct SessionPicker: View {
-    @ObservedObject var vm: ViewModel
-    
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Picker("Anno", selection: $vm.year) {
-                ForEach(vm.years, id: \.self) { Text(String($0)).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            
-            HStack {
-                Label("Gran Premio", systemImage: "flag.checkered")
-                Spacer()
-                Picker("Gran Premio", selection: $vm.meeting) {
-                    Text("Scegli…").tag(Meeting?.none)
-                    ForEach(vm.meetings) { Text($0.meeting_name).tag(Optional($0)) }
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-            }
-            
-            HStack {
-                Label("Sessione", systemImage: "clock")
-                Spacer()
-                Picker("Sessione", selection: $vm.session) {
-                    Text("Scegli…").tag(Session?.none)
-                    ForEach(vm.sessions) { Text($0.session_name).tag(Optional($0)) }
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-            }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassCard()
-    }
-}
-
-struct SessionSheet: View {
-    @ObservedObject var vm: ViewModel
-    @Binding var show: Bool
-    
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 16) {
-                    SessionPicker(vm: vm)
-                    Text("Scegli la sessione: il pannello si chiude da solo.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    if let e = vm.errorText { ErrorCard(text: e) }
-                }
-                .padding(16)
-            }
-            .navigationTitle("Sessione")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Fatto") { show = false }
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-        .preferredColorScheme(.dark)
-    }
-}
-
-// MARK: - Telemetria: scelta piloti, colori, grafico dei giri
+// MARK: - Colore di un pilota
 
 struct DriverColorPicker: View {
     @ObservedObject var vm: ViewModel
@@ -2453,273 +1609,7 @@ struct DriverColorPicker: View {
     }
 }
 
-struct LapSeries: Identifiable {
-    let id: Int
-    let name: String
-    let color: Color
-    let laps: [Lap]
-    let chosen: Int?
-}
-
-struct LapChooser: View {
-    @ObservedObject var vm: ViewModel
-    @State private var showAll = false
-    
-    func series() -> [LapSeries] {
-        vm.selected.map { d in
-            LapSeries(id: d.driver_number, name: d.label, color: vm.color(for: d),
-                      laps: (vm.lapsBy[d.driver_number] ?? []).filter { $0.lap_duration != nil },
-                      chosen: vm.chosenLap[d.driver_number])
-        }
-    }
-    
-    func shown(_ s: LapSeries, limit: Double) -> [Lap] {
-        s.laps.filter { ($0.lap_duration ?? .infinity) <= limit }
-    }
-    
-    func handleTap(_ location: CGPoint, proxy: ChartProxy, geo: GeometryProxy,
-                   all: [LapSeries], limit: Double) {
-        guard let anchor = proxy.plotFrame else { return }
-        let rect = geo[anchor]
-        let px = location.x - rect.minX
-        let py = location.y - rect.minY
-        var bestD = CGFloat.infinity
-        var pick: (Int, Int)?
-        for s in all {
-            for l in shown(s, limit: limit) {
-                guard let t = l.lap_duration,
-                      let x = proxy.position(forX: Double(l.lap_number)),
-                      let y = proxy.position(forY: t) else { continue }
-                let d = hypot(x - px, y - py)
-                if d < bestD {
-                    bestD = d
-                    pick = (s.id, l.lap_number)
-                }
-            }
-        }
-        if let pick, bestD < 48 { vm.chooseLap(driver: pick.0, lap: pick.1) }
-    }
-    
-    var body: some View {
-        let all = series()
-        let best = all.flatMap { $0.laps }.compactMap { $0.lap_duration }.min() ?? 0
-        let limit = showAll ? Double.infinity : best * 1.12
-        let times = all.flatMap { shown($0, limit: limit) }.compactMap { $0.lap_duration }
-        let lo = (times.min() ?? 0) - 0.4
-        let hi = (times.max() ?? 1) + 0.4
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label("2 · Scegli i giri", systemImage: "hand.tap").font(.headline)
-                InfoButton(text: "Tocca un punto del grafico per scegliere il giro di un pilota (anello bianco). Di default è il più veloce. Attiva \"Tutti i giri\" per includere anche giri lenti, uscite e rientri dai box.")
-                Spacer()
-                Toggle("Tutti i giri", isOn: $showAll)
-                    .font(.caption)
-                    .fixedSize()
-            }
-            
-            if times.isEmpty {
-                HStack(spacing: 8) {
-                    ProgressView()
-                    Text("Carico i giri…").font(.footnote).foregroundStyle(.secondary)
-                }
-            } else {
-                Chart {
-                    ForEach(all) { s in
-                        ForEach(shown(s, limit: limit)) { l in
-                            LineMark(x: .value("Giro", l.lap_number),
-                                     y: .value("Tempo", l.lap_duration ?? 0),
-                                     series: .value("Pilota", s.name))
-                            .foregroundStyle(s.color.opacity(0.35))
-                            .lineStyle(StrokeStyle(lineWidth: 1.2))
-                            if s.chosen == l.lap_number {
-                                PointMark(x: .value("Giro", l.lap_number),
-                                          y: .value("Tempo", l.lap_duration ?? 0))
-                                .foregroundStyle(.white)
-                                .symbolSize(210)
-                            }
-                            PointMark(x: .value("Giro", l.lap_number),
-                                      y: .value("Tempo", l.lap_duration ?? 0))
-                            .foregroundStyle(s.color)
-                            .symbolSize(s.chosen == l.lap_number ? 100 : 34)
-                        }
-                    }
-                }
-                .chartYScale(domain: lo...hi)
-                .chartYAxis {
-                    AxisMarks { value in
-                        AxisGridLine().foregroundStyle(.white.opacity(0.08))
-                        AxisValueLabel {
-                            if let v = value.as(Double.self) { Text(fmtLap(v)).font(.caption2) }
-                        }
-                    }
-                }
-                .chartOverlay { proxy in
-                    GeometryReader { geo in
-                        Rectangle()
-                            .fill(.clear)
-                            .contentShape(Rectangle())
-                            .gesture(
-                                SpatialTapGesture().onEnded { v in
-                                    handleTap(v.location, proxy: proxy, geo: geo, all: all, limit: limit)
-                                }
-                            )
-                    }
-                }
-                .frame(height: 230)
-                
-                HStack(spacing: 12) {
-                    ForEach(all) { s in
-                        Label(s.name, systemImage: "circle.fill")
-                            .foregroundStyle(s.color)
-                            .font(.caption.bold())
-                    }
-                    Spacer()
-                    Text("anello bianco = giro scelto").font(.caption2).foregroundStyle(.secondary)
-                }
-            }
-            
-            Label("3 · Analizza", systemImage: "chart.xyaxis.line").font(.headline).padding(.top, 4)
-            Button {
-                Task { await vm.compare() }
-            } label: {
-                Label(vm.compareLabel, systemImage: "chart.xyaxis.line")
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
-            }
-            .glassButton(prominent: true)
-            .disabled(!vm.canCompare || vm.isLoading)
-            
-            if !vm.allFastest {
-                Button {
-                    vm.useFastestLaps()
-                } label: {
-                    Label("Reimposta ai giri veloci", systemImage: "arrow.counterclockwise")
-                        .frame(maxWidth: .infinity)
-                }
-                .glassButton()
-            }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassCard()
-    }
-}
-
-struct TelemetryControls: View {
-    @ObservedObject var vm: ViewModel
-    
-    func selectedRow(_ i: Int, _ d: Driver) -> some View {
-        HStack(spacing: 8) {
-            Text("\(i + 1)")
-                .font(.caption.bold())
-                .frame(width: 20, height: 20)
-                .background(.white.opacity(0.2), in: Circle())
-            Text(d.label).font(.subheadline.weight(.bold))
-            Text(d.team_name ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            Spacer()
-            if let n = vm.chosenLap[d.driver_number],
-               let l = vm.lapsBy[d.driver_number]?.first(where: { $0.lap_number == n }) {
-                Text("Giro \(n) · \(fmtLap(l.lap_duration ?? 0))")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
-            DriverColorPicker(vm: vm, driver: d)
-        }
-    }
-    
-    var body: some View {
-        VStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    Label("1 · Scegli i piloti", systemImage: "person.2").font(.headline)
-                    InfoButton(text: "Da 1 a \(Tune.maxTelemetryDrivers) piloti. Con un solo pilota analizzi il suo giro, con più piloti li confronti. Tocca il cerchio colorato per cambiare il colore di un pilota.")
-                    Spacer()
-                    if vm.comparison != nil {
-                        Button("Chiudi") { vm.setupExpanded = false }
-                            .font(.footnote.weight(.semibold))
-                    }
-                }
-                if vm.drivers.isEmpty {
-                    Text("Scegli anno, Gran Premio e sessione dalla pillola in alto per vedere i piloti.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 8)], spacing: 8) {
-                        ForEach(vm.drivers) { d in
-                            let idx = vm.selected.firstIndex(of: d)
-                            Button { vm.tap(d) } label: {
-                                HStack(spacing: 6) {
-                                    Circle().fill(Color(hex: d.team_colour)).frame(width: 9, height: 9)
-                                    Text(d.label).font(.subheadline.weight(.semibold))
-                                    if let idx {
-                                        Text("\(idx + 1)")
-                                            .font(.caption2.bold())
-                                            .padding(.horizontal, 6)
-                                            .background(.white.opacity(0.25), in: Capsule())
-                                    }
-                                }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 9)
-                                .frame(maxWidth: .infinity)
-                                .glassCapsule(tint: idx != nil ? Color(hex: d.team_colour) : nil)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-                
-                if !vm.selected.isEmpty {
-                    Divider().overlay(.white.opacity(0.15))
-                    ForEach(Array(vm.selected.enumerated()), id: \.element.id) { i, d in
-                        selectedRow(i, d)
-                    }
-                }
-            }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .glassCard()
-            
-            if !vm.selected.isEmpty { LapChooser(vm: vm) }
-        }
-    }
-}
-
-/// Riepilogo compatto della selezione, mostrato quando l'analisi è pronta.
-struct SetupSummary: View {
-    @ObservedObject var vm: ViewModel
-    
-    var body: some View {
-        HStack(spacing: 10) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(vm.selected) { d in
-                        HStack(spacing: 6) {
-                            Circle().fill(vm.color(for: d)).frame(width: 10, height: 10)
-                            Text(d.label).font(.subheadline.weight(.bold))
-                            if let n = vm.chosenLap[d.driver_number] {
-                                Text("G\(n)").font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(.white.opacity(0.08), in: Capsule())
-                    }
-                }
-            }
-            Button {
-                vm.setupExpanded = true
-            } label: {
-                Label("Modifica", systemImage: "slider.horizontal.3").font(.footnote.weight(.semibold))
-            }
-            .glassButton()
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity)
-        .glassCard(cornerRadius: 22)
-    }
-}
-
-// MARK: - Intestazione risultati
+// MARK: - Gomma
 
 struct TyreBadge: View {
     let compound: String?
@@ -2734,144 +1624,6 @@ struct TyreBadge: View {
                 }
                 if let age { Text("\(age) giri").font(.caption).foregroundStyle(.secondary) }
             }
-        }
-    }
-}
-
-struct DriverBlock: View {
-    let t: Trace
-    let s: LapStats
-    let trailing: Bool
-    let gap: Double?
-    
-    var body: some View {
-        VStack(alignment: trailing ? .trailing : .leading, spacing: 3) {
-            HStack(spacing: 6) {
-                if !trailing { Capsule().fill(t.color).frame(width: 4, height: 28) }
-                Text(t.name).font(.system(size: 30, weight: .black, design: .rounded))
-                if trailing { Capsule().fill(t.color).frame(width: 4, height: 28) }
-            }
-            Text(t.fullName).font(.subheadline).lineLimit(1).minimumScaleFactor(0.7)
-            Text(t.team).font(.caption).foregroundStyle(t.color).lineLimit(1)
-            Text("Giro \(t.lapNumber) · \(fmtLap(t.lapTime))")
-                .font(.footnote.monospacedDigit())
-                .foregroundStyle(.secondary)
-            if let gap {
-                Text(gap < 0.0005 ? "più veloce" : "+\(f3(gap)) s")
-                    .font(.caption.monospacedDigit().weight(.semibold))
-                    .foregroundStyle(gap < 0.0005 ? Color.green : Color.orange)
-            }
-            TyreBadge(compound: s.compound, age: s.tyreAge)
-        }
-    }
-}
-
-struct HeaderCard: View {
-    let cmp: Comparison
-    
-    var body: some View {
-        let fastest = cmp.traces.map { $0.lapTime }.min() ?? 0
-        VStack(spacing: 10) {
-            if cmp.count == 2 {
-                let gap = cmp.traces[1].lapTime - cmp.traces[0].lapTime
-                HStack(alignment: .center) {
-                    DriverBlock(t: cmp.traces[0], s: cmp.stats[0], trailing: false, gap: nil)
-                    Spacer(minLength: 8)
-                    VStack(spacing: 2) {
-                        Text(String(format: "%.3f s", abs(gap)))
-                            .font(.system(.title, design: .rounded).weight(.bold))
-                            .monospacedDigit()
-                        Text("\(gap >= 0 ? cmp.traces[0].name : cmp.traces[1].name) avanti")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 8)
-                    DriverBlock(t: cmp.traces[1], s: cmp.stats[1], trailing: true, gap: nil)
-                }
-            } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 12)], spacing: 12) {
-                    ForEach(0..<cmp.count, id: \.self) { i in
-                        DriverBlock(t: cmp.traces[i], s: cmp.stats[i], trailing: false,
-                                    gap: cmp.count > 1 ? cmp.traces[i].lapTime - fastest : nil)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-            }
-            Text("\(cmp.cornerCount) curve" + (cmp.weatherNote.map { " · " + $0 } ?? ""))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity)
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity)
-        .glassCard()
-    }
-}
-
-// MARK: - Barra zoom e evidenziazione
-
-struct ViewportBar: View {
-    let cmp: Comparison
-    @ObservedObject var focus: FocusModel
-    
-    func chip(_ title: String, active: Bool, tint: Color? = nil, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .glassCapsule(tint: active ? (tint ?? Color.white) : nil)
-        }
-        .buttonStyle(.plain)
-    }
-    
-    func icon(_ name: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: name)
-                .font(.footnote.weight(.semibold))
-                .padding(8)
-                .glassCapsule()
-        }
-        .buttonStyle(.plain)
-    }
-    
-    func sector(_ i: Int) -> ClosedRange<Double>? {
-        guard cmp.sectorMarks.count == 2 else { return nil }
-        switch i {
-        case 0: return 0...cmp.sectorMarks[0]
-        case 1: return cmp.sectorMarks[0]...cmp.sectorMarks[1]
-        default: return cmp.sectorMarks[1]...cmp.length
-        }
-    }
-    
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                chip("Giro intero", active: focus.range == nil) { focus.reset() }
-                if cmp.sectorMarks.count == 2 {
-                    ForEach(0..<3, id: \.self) { i in
-                        chip("S\(i + 1)", active: focus.label == "S\(i + 1)" && focus.range != nil) {
-                            if let r = sector(i) { focus.set(r, label: "S\(i + 1)", length: cmp.length) }
-                        }
-                    }
-                }
-                if let l = focus.label, focus.range != nil, !["S1", "S2", "S3"].contains(l) {
-                    chip("\(l)  ✕", active: true) { focus.reset() }
-                }
-                icon("minus.magnifyingglass") { focus.zoom(by: 1.6, length: cmp.length) }
-                icon("plus.magnifyingglass") { focus.zoom(by: 1 / 1.6, length: cmp.length) }
-                icon("chevron.left") { focus.pan(by: -0.4, length: cmp.length) }
-                icon("chevron.right") { focus.pan(by: 0.4, length: cmp.length) }
-                Text("Evidenzia").font(.caption2).foregroundStyle(.secondary).padding(.leading, 6)
-                ForEach(ZoneKind.allCases) { k in
-                    chip(k.title.replacingOccurrences(of: "Curve ", with: "").capitalized,
-                         active: focus.kind == k, tint: k.color) {
-                        focus.kind = (focus.kind == k) ? nil : k
-                    }
-                }
-            }
-            .padding(.horizontal, 2)
         }
     }
 }
@@ -3152,279 +1904,6 @@ struct TrackMap: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-        }
-        .card()
-    }
-}
-
-// MARK: - Grafici
-
-/// Linea, pallini e cursore disegnati sopra il grafico: si aggiornano da soli.
-struct ChartCursorLayer: View {
-    let proxy: ChartProxy
-    let cmp: Comparison
-    let series: [CursorSeries]
-    @ObservedObject var cursor: CursorModel
-    
-    func dot(_ color: Color, x: CGFloat, y: CGFloat) -> some View {
-        Circle()
-            .fill(color)
-            .frame(width: 9, height: 9)
-            .overlay(Circle().stroke(.white, lineWidth: 1.5))
-            .position(x: x, y: y)
-    }
-    
-    var body: some View {
-        GeometryReader { geo in
-            if let c = cursor.value, let anchor = proxy.plotFrame {
-                let plot = geo[anchor]
-                let i = cmp.index(at: c)
-                if let px = proxy.position(forX: cmp.grid[i]), px >= 0, px <= plot.width {
-                    let x = plot.minX + px
-                    Path { p in
-                        p.move(to: CGPoint(x: x, y: plot.minY))
-                        p.addLine(to: CGPoint(x: x, y: plot.maxY))
-                    }
-                    .stroke(.white.opacity(0.75), lineWidth: 1)
-                    
-                    ForEach(0..<series.count, id: \.self) { j in
-                        if i < series[j].values.count,
-                           let py = proxy.position(forY: series[j].values[i]) {
-                            dot(series[j].color, x: x, y: plot.minY + py)
-                        }
-                    }
-                }
-            }
-        }
-        .allowsHitTesting(false)
-    }
-}
-
-struct MetricValues: View {
-    let cmp: Comparison
-    let channel: Channel
-    @ObservedObject var cursor: CursorModel
-    
-    var body: some View {
-        if let c = cursor.value {
-            let i = cmp.index(at: c)
-            HStack(spacing: 8) {
-                ForEach(0..<cmp.count, id: \.self) { j in
-                    Text(channel.format(channel.values(cmp.traces[j])[i]))
-                        .foregroundStyle(cmp.traces[j].color)
-                }
-            }
-            .font(cmp.count > 3 ? .caption.monospacedDigit().weight(.semibold)
-                  : .subheadline.monospacedDigit().weight(.semibold))
-        }
-    }
-}
-
-struct DeltaValue: View {
-    let cmp: Comparison
-    let ref: Int
-    @ObservedObject var cursor: CursorModel
-    
-    var body: some View {
-        if let c = cursor.value {
-            let i = cmp.index(at: c)
-            HStack(spacing: 8) {
-                ForEach(0..<cmp.count, id: \.self) { j in
-                    if j != ref {
-                        Text(fmtSigned(cmp.traces[j].time[i] - cmp.traces[ref].time[i]))
-                            .foregroundStyle(cmp.traces[j].color)
-                    }
-                }
-            }
-            .font(.caption.monospacedDigit().weight(.semibold))
-        }
-    }
-}
-
-/// Fasce colorate sui grafici per il tipo di zona evidenziato
-struct ZoneBands: ChartContent {
-    let cmp: Comparison
-    let kind: ZoneKind?
-    let dom: ClosedRange<Double>
-    
-    var body: some ChartContent {
-        if let kind {
-            ForEach(cmp.zones(kind), id: \.lowerBound) { z in
-                RectangleMark(
-                    xStart: .value("Inizio", max(cmp.grid[z.lowerBound], dom.lowerBound)),
-                    xEnd: .value("Fine", min(cmp.grid[z.upperBound], dom.upperBound)))
-                .foregroundStyle(kind.color.opacity(0.16))
-            }
-        }
-    }
-}
-
-struct DeltaChart: View {
-    let cmp: Comparison
-    let cursor: CursorModel
-    @ObservedObject var focus: FocusModel
-    var expanded = false
-    var onExpand: (() -> Void)? = nil
-    @State private var ref = 0
-    
-    var body: some View {
-        let r = min(ref, cmp.count - 1)
-        let others = (0..<cmp.count).filter { $0 != r }
-        let dom = focus.range ?? (0...cmp.length)
-        let i0 = max(0, cmp.index(at: dom.lowerBound) - 1)
-        let i1 = min(cmp.grid.count - 1, cmp.index(at: dom.upperBound) + 1)
-        let deltas = others.map { cmp.delta(ref: r, other: $0) }
-        let maxAbs = deltas.flatMap { Array($0[i0...i1]) }.map { abs($0) }.max() ?? 0.1
-        let m = max(0.1, maxAbs * 1.15)
-        VStack(alignment: .leading, spacing: 6) {
-            CardHeader(title: "Delta", unit: "s",
-                       info: cmp.count == 2
-                       ? "Sopra lo zero: \(cmp.traces[r].name) avanti. Sotto: \(cmp.traces[others[0]].name) avanti. Cambia il riferimento dal menu. Tocca e trascina per leggere i valori."
-                       : "Distacco di ogni pilota dal riferimento: sopra lo zero è dietro, sotto è davanti. Cambia il riferimento dal menu. Tocca e trascina per leggere i valori.",
-                       onExpand: onExpand) {
-                DeltaValue(cmp: cmp, ref: r, cursor: cursor)
-            }
-            HStack {
-                Text("Riferimento").font(.caption2).foregroundStyle(.secondary)
-                Picker("Riferimento", selection: $ref) {
-                    ForEach(0..<cmp.count, id: \.self) { Text(cmp.traces[$0].name).tag($0) }
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                Spacer()
-            }
-            
-            Chart {
-                ZoneBands(cmp: cmp, kind: focus.kind, dom: dom)
-                ForEach(cmp.sectorMarks.filter { dom.contains($0) }, id: \.self) { mk in
-                    RuleMark(x: .value("Settore", mk))
-                        .foregroundStyle(.white.opacity(0.2))
-                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                }
-                RuleMark(y: .value("Zero", 0))
-                    .foregroundStyle(cmp.traces[r].color.opacity(0.8))
-                if cmp.count == 2, let d0 = deltas.first {
-                    ForEach(i0...i1, id: \.self) { k in
-                        AreaMark(x: .value("Distanza", cmp.grid[k]),
-                                 yStart: .value("Zero", 0.0),
-                                 yEnd: .value("Delta", max(d0[k], 0)))
-                        .foregroundStyle(cmp.traces[r].color.opacity(0.5))
-                    }
-                    ForEach(i0...i1, id: \.self) { k in
-                        AreaMark(x: .value("Distanza", cmp.grid[k]),
-                                 yStart: .value("Zero", 0.0),
-                                 yEnd: .value("Delta", min(d0[k], 0)))
-                        .foregroundStyle(cmp.traces[others[0]].color.opacity(0.5))
-                    }
-                }
-                ForEach(0..<others.count, id: \.self) { j in
-                    ForEach(i0...i1, id: \.self) { k in
-                        LineMark(x: .value("Distanza", cmp.grid[k]),
-                                 y: .value("Delta", deltas[j][k]),
-                                 series: .value("Pilota", cmp.traces[others[j]].name))
-                        .foregroundStyle(cmp.traces[others[j]].color)
-                        .lineStyle(StrokeStyle(lineWidth: 1.8))
-                    }
-                }
-            }
-            .chartXScale(domain: dom)
-            .chartYScale(domain: -m...m)
-            .chartXSelection(value: cursor.selection(limit: cmp.length))
-            .chartXAxis {
-                AxisMarks(values: .automatic(desiredCount: 6)) { value in
-                    AxisGridLine().foregroundStyle(.white.opacity(0.08))
-                    AxisValueLabel {
-                        if let v = value.as(Double.self) {
-                            Text(f2(v / 1000)).font(.caption2)
-                        }
-                    }
-                }
-            }
-            .chartYAxis {
-                AxisMarks { value in
-                    AxisGridLine().foregroundStyle(.white.opacity(0.08))
-                    AxisValueLabel {
-                        if let v = value.as(Double.self) {
-                            Text(String(format: "%+.1f", v)).font(.caption2)
-                        }
-                    }
-                }
-            }
-            .chartOverlay { proxy in
-                ChartCursorLayer(
-                    proxy: proxy, cmp: cmp,
-                    series: others.enumerated().map { CursorSeries(color: cmp.traces[$0.element].color, values: deltas[$0.offset]) },
-                    cursor: cursor)
-            }
-            .frame(height: expanded ? 380 : 170)
-            
-            Text("Distanza (km)").font(.caption2).foregroundStyle(.secondary)
-        }
-        .card()
-    }
-}
-
-struct MetricChart: View {
-    let cmp: Comparison
-    let channel: Channel
-    let cursor: CursorModel
-    @ObservedObject var focus: FocusModel
-    var expanded = false
-    var onExpand: (() -> Void)? = nil
-    
-    var body: some View {
-        let dom = focus.range ?? (0...cmp.length)
-        let pts = (cmp.points[channel] ?? []).filter {
-            $0.d >= dom.lowerBound - cmp.step && $0.d <= dom.upperBound + cmp.step
-        }
-        VStack(alignment: .leading, spacing: 6) {
-            CardHeader(title: channel.title, unit: channel.unit,
-                       info: "Tocca e trascina sul grafico: il cursore si sincronizza con la pista e con gli altri grafici. Usa la barra di zoom per ingrandire un tratto o evidenziare un tipo di zona.",
-                       onExpand: onExpand) {
-                MetricValues(cmp: cmp, channel: channel, cursor: cursor)
-            }
-            
-            Chart {
-                ZoneBands(cmp: cmp, kind: focus.kind, dom: dom)
-                ForEach(cmp.sectorMarks.filter { dom.contains($0) }, id: \.self) { mk in
-                    RuleMark(x: .value("Settore", mk))
-                        .foregroundStyle(.white.opacity(0.2))
-                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                }
-                ForEach(pts) { p in
-                    LineMark(x: .value("Distanza", p.d),
-                             y: .value(channel.title, p.v),
-                             series: .value("Pilota", p.who))
-                    .foregroundStyle(by: .value("Pilota", p.who))
-                    .interpolationMethod(channel.stepped ? .stepEnd : .linear)
-                    .lineStyle(StrokeStyle(lineWidth: 1.8))
-                }
-            }
-            .chartForegroundStyleScale(domain: cmp.traces.map { $0.name },
-                                       range: cmp.traces.map { $0.color })
-            .chartLegend(.hidden)
-            .chartXScale(domain: dom)
-            .chartYScale(domain: channel.domain(cmp.traces))
-            .chartXSelection(value: cursor.selection(limit: cmp.length))
-            .chartXAxis {
-                AxisMarks(values: .automatic(desiredCount: 6)) { value in
-                    AxisGridLine().foregroundStyle(.white.opacity(0.08))
-                    AxisValueLabel {
-                        if let v = value.as(Double.self) {
-                            Text(f2(v / 1000)).font(.caption2)
-                        }
-                    }
-                }
-            }
-            .chartOverlay { proxy in
-                ChartCursorLayer(
-                    proxy: proxy, cmp: cmp,
-                    series: cmp.traces.map { CursorSeries(color: $0.color, values: channel.values($0)) },
-                    cursor: cursor)
-            }
-            .frame(height: expanded ? 380 : 150)
-            
-            Text("Distanza (km)").font(.caption2).foregroundStyle(.secondary)
         }
         .card()
     }
@@ -3802,212 +2281,6 @@ struct CornersCard: View {
     }
 }
 
-// MARK: - Inspector (cursore)
-
-struct Inspector: View {
-    let cmp: Comparison
-    let cursor: Double
-    let onClose: () -> Void
-    
-    func column(_ t: Trace, _ idx: Int, _ i: Int, compact: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 5) {
-                Circle().fill(t.color).frame(width: 9, height: 9)
-                Text(t.name).font(.subheadline.weight(.bold))
-                if t.drs[i] >= 10 {
-                    Text("DRS").font(.caption2.bold())
-                        .padding(.horizontal, 5).padding(.vertical, 1)
-                        .background(.green.opacity(0.8), in: Capsule())
-                }
-            }
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text("\(Int(t.speed[i]))")
-                    .font(.system(size: compact ? 22 : 30, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                Text("km/h").font(.caption2).foregroundStyle(.secondary)
-                Spacer(minLength: 2)
-                Text("\(Int(t.gear[i]))ª").font(compact ? .subheadline.weight(.bold) : .title3.weight(.bold))
-            }
-            ProgressView(value: min(max(t.throttle[i], 0), 100), total: 100).tint(.green)
-            ProgressView(value: min(max(t.brake[i], 0), 100), total: 100).tint(.red)
-            Text("\(Int(t.rpm[i])) rpm")
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.secondary)
-            if idx > 0 {
-                let d = t.time[i] - cmp.traces[0].time[i]
-                Text("\(fmtSigned(d)) s")
-                    .font(.caption.monospacedDigit().weight(.semibold))
-                    .foregroundStyle(d <= 0 ? Color.green : Color.orange)
-            } else {
-                Text(fmtLap(t.time[i]))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-    
-    var body: some View {
-        let i = cmp.index(at: cursor)
-        let corner = cmp.corners.min { abs($0.index - i) < abs($1.index - i) }
-        VStack(spacing: 8) {
-            HStack {
-                Text(f2(cmp.grid[i] / 1000) + " km")
-                    .font(.subheadline.monospacedDigit().weight(.semibold))
-                if let corner, abs(corner.index - i) <= 6 {
-                    Text("Curva \(corner.label)")
-                        .font(.caption.bold())
-                        .padding(.horizontal, 8).padding(.vertical, 2)
-                        .background(corner.kind.color.opacity(0.9), in: Capsule())
-                        .foregroundStyle(.black)
-                }
-                Spacer()
-                if cmp.count > 1 {
-                    Text("Δ rispetto a \(cmp.traces[0].name)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Button(action: onClose) {
-                    Image(systemName: "xmark.circle.fill").font(.title3)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-            }
-            HStack(alignment: .top, spacing: 12) {
-                ForEach(0..<cmp.count, id: \.self) { idx in
-                    column(cmp.traces[idx], idx, i, compact: cmp.count >= 4)
-                }
-            }
-        }
-        .padding(14)
-        .glassCard(cornerRadius: 26)
-    }
-}
-
-struct InspectorBar: View {
-    let cmp: Comparison
-    @ObservedObject var cursor: CursorModel
-    
-    var body: some View {
-        Group {
-            if let c = cursor.value {
-                Inspector(cmp: cmp, cursor: c) { cursor.value = nil }
-                    .frame(maxWidth: 820)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 6)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        .animation(.snappy, value: cursor.value == nil)
-    }
-}
-
-// MARK: - Sezione Telemetria
-
-enum ResultTab: String, CaseIterable, Identifiable {
-    case panoramica, canali, analisi
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .panoramica: return "Panoramica"
-        case .canali: return "Canali"
-        case .analisi: return "Analisi"
-        }
-    }
-}
-
-struct ResultsView: View {
-    let cmp: Comparison
-    let cursor: CursorModel
-    @ObservedObject var focus: FocusModel
-    let wide: Bool
-    @State private var tab: ResultTab = .panoramica
-    
-    func widget<C: View>(_ title: String, withCursor: Bool = false,
-                         @ViewBuilder _ content: @escaping (Bool, (() -> Void)?) -> C) -> AnyView {
-        AnyView(Expandable(title: title, cmp: cmp, cursor: withCursor ? cursor : nil, content: content))
-    }
-    
-    func items(_ tab: ResultTab) -> [AnyView] {
-        var v: [AnyView] = []
-        switch tab {
-        case .panoramica:
-            v.append(widget("Pista", withCursor: true) { e, x in
-                TrackMap(cmp: cmp, cursor: cursor, focus: focus, expanded: e, onExpand: x)
-            })
-            if cmp.count >= 2 {
-                v.append(widget("Delta", withCursor: true) { e, x in
-                    DeltaChart(cmp: cmp, cursor: cursor, focus: focus, expanded: e, onExpand: x)
-                })
-            }
-            v.append(widget("Confronto giro") { _, x in
-                StatsCard(cmp: cmp, onExpand: x)
-            })
-            v.append(widget("Tratto visibile") { _, x in
-                ZoneStatsCard(cmp: cmp, focus: focus, onExpand: x)
-            })
-        case .canali:
-            for ch in Channel.allCases {
-                v.append(widget(ch.title, withCursor: true) { e, x in
-                    MetricChart(cmp: cmp, channel: ch, cursor: cursor, focus: focus, expanded: e, onExpand: x)
-                })
-            }
-        case .analisi:
-            v.append(widget("Insight") { _, x in
-                InsightsCard(cmp: cmp, cursor: cursor, focus: focus, onExpand: x)
-            })
-            v.append(widget("Curve e rettilinei") { _, x in
-                ClassCard(cmp: cmp, focus: focus, onExpand: x)
-            })
-            v.append(widget("Uso del gas") { _, x in
-                ThrottleCard(cmp: cmp, onExpand: x)
-            })
-            v.append(widget("Curve", withCursor: true) { _, x in
-                CornersCard(cmp: cmp, cursor: cursor, focus: focus, onExpand: x)
-            })
-        }
-        return v
-    }
-    
-    var body: some View {
-        VStack(spacing: 16) {
-            HeaderCard(cmp: cmp)
-            Picker("Vista", selection: $tab) {
-                ForEach(ResultTab.allCases) { Text($0.title).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            if tab != .analisi {
-                ViewportBar(cmp: cmp, focus: focus)
-            }
-            PairGrid(items: items(tab), wide: wide)
-        }
-    }
-}
-
-struct TelemetrySection: View {
-    @ObservedObject var vm: ViewModel
-    let wide: Bool
-    
-    var body: some View {
-        VStack(spacing: 16) {
-            if vm.session == nil {
-                HintCard(text: "Scegli anno, Gran Premio e sessione dalla pillola in alto per iniziare.")
-            } else if vm.comparison != nil && !vm.setupExpanded {
-                SetupSummary(vm: vm)
-            } else {
-                TelemetryControls(vm: vm)
-            }
-            
-            if vm.isLoading { LoadingCard(text: vm.status) }
-            if let e = vm.errorText { ErrorCard(text: e) }
-            
-            if let cmp = vm.comparison, !vm.setupExpanded || true {
-                ResultsView(cmp: cmp, cursor: vm.cursor, focus: vm.focus, wide: wide)
-            }
-        }
-    }
-}
-
 // MARK: - Sezione Qualifica
 
 struct QualiControls: View {
@@ -4080,7 +2353,7 @@ struct QualiControls: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassCard()
+        .panel()
     }
 }
 
@@ -4404,7 +2677,7 @@ struct QualiSection: View {
     var body: some View {
         VStack(spacing: 16) {
             if vm.session == nil {
-                HintCard(text: "Scegli anno, Gran Premio e una sessione di qualifica dalla pillola in alto.")
+                HintCard(text: "Scegli anno, Gran Premio e una sessione di qualifica dal titolo in alto.")
             } else {
                 if !isQuali {
                     HintCard(text: "Questa sessione non sembra una qualifica: i risultati mostrano il giro migliore di ciascun pilota.")
@@ -4778,13 +3051,13 @@ struct PaceSection: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassCard()
+        .panel()
     }
     
     var body: some View {
         VStack(spacing: 16) {
             if vm.session == nil {
-                HintCard(text: "Scegli una gara, una sprint o una sessione di prove libere dalla pillola in alto.")
+                HintCard(text: "Scegli una gara, una sprint o una sessione di prove libere dal titolo in alto.")
             } else if let p = vm.paceResult {
                 if p.drivers.isEmpty {
                     HintCard(text: "Nessun giro utile trovato per questa sessione.")
@@ -5101,7 +3374,7 @@ struct AeroSection: View {
     var body: some View {
         VStack(spacing: 16) {
             if vm.session == nil {
-                HintCard(text: "Scegli una sessione dalla pillola in alto. La Downforce Map ha più senso in qualifica o in prove libere con giri veloci.")
+                HintCard(text: "Scegli una sessione dal titolo in alto. La Downforce Map ha più senso in qualifica o in prove libere con giri veloci.")
             } else if let r = vm.aeroResult {
                 if r.points.count < 2 {
                     HintCard(text: "Dati di velocità insufficienti per questa sessione.")
@@ -5360,7 +3633,7 @@ struct ContextSection: View {
     var body: some View {
         VStack(spacing: 16) {
             if vm.session == nil {
-                HintCard(text: "Scegli anno, Gran Premio e sessione dalla pillola in alto per vedere meteo e contesto.")
+                HintCard(text: "Scegli anno, Gran Premio e sessione dal titolo in alto per vedere meteo e contesto.")
             } else if let ctx = vm.contextData, let s = vm.session {
                 PairRow(wide: wide) {
                     Expandable(title: "Sessione e circuito") { _, x in
@@ -5380,86 +3653,6 @@ struct ContextSection: View {
             } else if let e = vm.sectionError {
                 ErrorCard(text: e)
             }
-        }
-    }
-}
-
-// MARK: - Schermata principale
-
-struct DetailView: View {
-    @ObservedObject var vm: ViewModel
-    let wide: Bool
-    let openSession: () -> Void
-    
-    var body: some View {
-        ScrollView {
-            VStack(spacing: 16) {
-                switch vm.section {
-                case .telemetria:
-                    TelemetrySection(vm: vm, wide: wide)
-                case .qualifica:
-                    QualiSection(vm: vm, wide: wide)
-                case .passo:
-                    PaceSection(vm: vm, wide: wide)
-                case .aero:
-                    AeroSection(vm: vm, wide: wide)
-                case .contesto:
-                    ContextSection(vm: vm, wide: wide)
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .padding(.bottom, 24)
-        }
-        .scrollIndicators(.hidden)
-        .background {
-            AppBackground(
-                a: vm.comparison?.traces.first?.color ?? Color(red: 0.85, green: 0.1, blue: 0.15),
-                b: vm.comparison?.traces.last?.color ?? Color(red: 0.1, green: 0.35, blue: 0.9))
-        }
-        .safeAreaInset(edge: .top) {
-            SessionPill(vm: vm, action: openSession)
-        }
-        .safeAreaInset(edge: .bottom) {
-            if vm.section == .telemetria, let cmp = vm.comparison {
-                InspectorBar(cmp: cmp, cursor: vm.cursor)
-            }
-        }
-        .navigationTitle(vm.section.title)
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-struct ContentView: View {
-    @StateObject private var vm = ViewModel()
-    @State private var sel: AppSection? = .telemetria
-    @State private var showSession = true
-    
-    var body: some View {
-        NavigationSplitView {
-            SidebarView(sel: $sel)
-        } detail: {
-            NavigationStack {
-                GeometryReader { geo in
-                    DetailView(vm: vm, wide: geo.size.width > 760,
-                               openSession: { showSession = true })
-                }
-            }
-        }
-        .preferredColorScheme(.dark)
-        .sheet(isPresented: $showSession) {
-            SessionSheet(vm: vm, show: $showSession)
-        }
-        .task { await vm.loadMeetings() }
-        .task(id: vm.sectionTaskKey) { await vm.loadCurrentSection() }
-        .onChange(of: sel) { _, new in
-            if let new { vm.section = new }
-        }
-        .onChange(of: vm.section) { _, new in
-            if sel != new { sel = new }
-        }
-        .onChange(of: vm.session) { _, new in
-            if new != nil { showSession = false }
         }
     }
 }
