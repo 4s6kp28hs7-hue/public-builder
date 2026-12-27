@@ -11,6 +11,11 @@ struct WhatsNew: Identifiable {
     var id: Int { build }
 
     static let all: [WhatsNew] = [
+        WhatsNew(build: 163, title: "A real SSH terminal", lines: [
+            "Connect to a computer and a real terminal opens next to the one of Run: vim, htop, tmux and Claude Code work.",
+            "A bar with Esc, Tab, Ctrl, arrows and symbols. Settings › Layout says when it is shown.",
+            "With tmux on the computer, what is running is found again after you leave the app.",
+            "While you are connected, + asks whether to open an SSH terminal or a Python one."]),
         WhatsNew(build: 162, title: "MCP servers and formulas", lines: [
             "The chat can use tools on the internet: Settings › AI › MCP Servers. A few are ready to add, or write an address.",
             "You are asked before each new tool, and the chat says which server was used.",

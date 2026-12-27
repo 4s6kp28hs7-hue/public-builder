@@ -356,6 +356,8 @@ final class SettingsStore: ObservableObject {
     // the history of what is copied (Clipboard.swift), and how many texts it keeps
     @Published var clipboardHistory: Bool { didSet { UserDefaults.standard.set(clipboardHistory, forKey: "set.clipboardHistory") } }
     @Published var clipboardItems: Int { didSet { UserDefaults.standard.set(clipboardItems, forKey: "set.clipboardItems") } }
+    // the bar of Esc, Tab, Ctrl and the arrows of a real terminal
+    @Published var terminalKeyBar: TerminalKeyBar { didSet { UserDefaults.standard.set(terminalKeyBar.rawValue, forKey: "set.terminalKeyBar") } }
     @Published var undoSeconds: Int { didSet { UserDefaults.standard.set(undoSeconds, forKey: "set.undoSeconds") } }
     // the order of the files in Explorer (ExplorerOrder.swift)
     @Published var explorerSort: ExplorerSort { didSet { UserDefaults.standard.set(explorerSort.rawValue, forKey: "set.explorerSort") } }
@@ -409,6 +411,7 @@ final class SettingsStore: ObservableObject {
         undoDelete = d.object(forKey: "set.undoDelete") as? Bool ?? true
         clipboardHistory = d.object(forKey: "set.clipboardHistory") as? Bool ?? true
         clipboardItems = d.object(forKey: "set.clipboardItems") as? Int ?? 50
+        terminalKeyBar = TerminalKeyBar(rawValue: d.string(forKey: "set.terminalKeyBar") ?? "") ?? .keyboard
         undoSeconds = d.object(forKey: "set.undoSeconds") as? Int ?? 10
         showMenuBar = d.object(forKey: "set.showMenuBar") as? Bool ?? true
         showActivityBar = d.object(forKey: "set.showActivityBar") as? Bool ?? true

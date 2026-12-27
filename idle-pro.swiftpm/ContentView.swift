@@ -1545,6 +1545,14 @@ struct ContentView: View {
         remote.term = py.term
         let p = py
         remote.log = { [weak p] text, kind in p?.log(text, kind) }
+        remote.terms = terms
+        let v = self
+        remote.onLink = { u in v.openBrowser(u) }
+        // connected: the SSH terminal comes in front, next to the one of Run
+        remote.onTerminals = {
+            v.showTerminals()
+            v.focusScreen(v.terms.active)
+        }
     }
 
     // Git, Remote - SSH, extensions, About: one overlay (fewer modifiers for the type checker)
@@ -1625,7 +1633,7 @@ struct ContentView: View {
             RemoteKeyOverlay(onClose: { showRemoteKey = false })
                 .agentWindow("remoteKey", "SSH key") { showRemoteKey = false }
         } else if showRemotePicker {
-            RemotePickerOverlay(remote: remote, onShowKey: { showRemoteKey = true },
+            RemotePickerOverlay(remote: remote, onShowKey: { showRemoteKey = true }, onTerminal: { newSSHTerminal() },
                                 onClose: { showRemotePicker = false })
                 .agentWindow("remote", "Open a Remote Window (SSH)") { showRemotePicker = false }
         }
@@ -2278,6 +2286,9 @@ struct WorkbenchChanges: ViewModifier {
         if LaunchOptions.current.settingsFiles { SettingsFiles.start() }
         LaunchGuard.mark("Remote - SSH")
         Perf.measure("Launch: Remote - SSH", over: 20) { view.bindRemote() }
+        #if DEBUG
+        TerminalLab.start(view)
+        #endif
         LaunchGuard.mark("extensions")
         Perf.measure("Launch: extensions", over: 20) { view.bindExtensions() }
         LaunchGuard.mark("Aula live")

@@ -887,7 +887,7 @@ extension ContentView {
             case .terminal:
                 // the active terminal, New (+), Split, Kill, Clear (like VS Code)
                 TerminalPanelActions(terms: terms, py: py, primaryTitle: terminalTitle, compact: f.panel.width < 420,
-                                     onNew: { newTerminal() }, onSplit: { splitTerminal() },
+                                     onNew: { newTerminal() }, onNewSSH: { newSSHTerminal() }, onSplit: { splitTerminal() },
                                      onKill: { killActiveTerminal() }, onClear: { clearActiveTerminal() })
             case .output:
                 // the channel shown: Python (the app) or one of the extensions, like the menu of VS Code
@@ -999,6 +999,9 @@ extension ContentView {
         let suffix = active ? "" : "@\(s.number)"
         if s.primary {
             return AnyView(primaryTerminal(agentSuffix: suffix, focusKey: s.id.uuidString))
+        }
+        if let r = s.real {
+            return AnyView(RealTerminalPane(terminal: r, number: s.number, fontSize: CGFloat(max(11, settings.editorFontSize - 1)), active: active))
         }
         let w = ws
         let v = self

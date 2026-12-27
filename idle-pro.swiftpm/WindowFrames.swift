@@ -142,7 +142,8 @@ extension ContentView {
     func workbenchFrames(_ size: CGSize, _ p: WindowPlan) -> WindowFrames {
         let wish = WindowFrames.Panel(position: settings.panelPosition, alignment: settings.panelAlignment,
                                       height: CGFloat(panelHeight), width: CGFloat(panelWidth),
-                                      maximized: panelMaximized, tabsOnly: keys.overCode)
+                                      // a program that draws needs lines: while the keyboard is on screen the terminal takes the room
+                                      maximized: panelMaximized || keys.overTerminal, tabsOnly: keys.overCode)
         return WindowFrames.make(size, gap: settings.modernLayout ? VS.cardGap : 0,
                                  activity: settings.showActivityBar ? VS.activityBarWidth : 0,
                                  right: settings.sideBarRight,

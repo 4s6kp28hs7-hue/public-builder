@@ -792,7 +792,7 @@ private struct MCPRow: View {
             let on = tools.filter { store.isOn(server, $0) }.count
             return (on == tools.count ? "\(on) tool\(on == 1 ? "" : "s")" : "\(on) of \(tools.count) tools") + " · " + server.host
         case .needsAccess: return store.hasAccess(server) ? "The access isn't good any more" : "Needs a token or a sign-in"
-        case .needsClient: return "Needs a Client ID"
+        case .needsClient: return "Needs a token or a Client ID"
         case .failed(let e): return e
         case .idle: return server.host
         }
@@ -867,7 +867,7 @@ private struct MCPRow: View {
                 .agentField(id + "/header", "Name of the header of the token", text: $header))
                 .frame(maxWidth: 140)
             // agent: skip the token is typed only by the user
-            field(SecureField("", text: $token, prompt: hint("Token")).onSubmit(saveToken))
+            field(SecureField("", text: $token, prompt: hint(server.on && state == .ready ? "Token (optional)" : "Token")).onSubmit(saveToken))
             SettingsButton(title: "Save", id: id + "/saveToken", label: "Save the token of " + server.name,
                            secondary: state == .needsAccess, enabled: !token.trimmingCharacters(in: .whitespaces).isEmpty, action: saveToken)
         }
@@ -881,7 +881,7 @@ private struct MCPRow: View {
 
     private var clientRow: some View {
         VStack(alignment: .leading, spacing: 8) {
-            small("\(server.name) accepts only the apps it knows. Create one in its settings with this redirect address, then write its Client ID here (and its secret, if it gives one):")
+            small("The easiest way is a token: create one in the settings of \(server.name) and write it at the end. To sign in, \(server.name) wants an app it knows: create one with this redirect address, then write its Client ID here (and its secret, if it gives one).")
             Text(MCPOAuth.redirect(MCPOAuth.port)).font(.system(size: 12, design: .monospaced)).foregroundStyle(VS.fg)
                 .copyMenu { MCPOAuth.redirect(MCPOAuth.port) }
             HStack(spacing: 8) {

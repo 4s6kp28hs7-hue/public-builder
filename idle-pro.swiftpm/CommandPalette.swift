@@ -590,7 +590,7 @@ struct PaletteHost: ViewModifier {
                 v.setLayout(l)
             })
         }
-        out.append(PaletteItem(id: "term.new", title: "Terminal: Create New Terminal", shortcut: "⌃⇧`") { v.newTerminal() })
+        out.append(PaletteItem(id: "term.new", title: "Terminal: Create New Terminal", shortcut: "⌃⇧`") { v.askNewTerminal() })
         out.append(PaletteItem(id: "term.split", title: "Terminal: Split Terminal", shortcut: "⇧⌘5") { v.splitTerminal() })
         out.append(PaletteItem(id: "term.kill", title: "Terminal: Kill the Active Terminal Instance", shortcut: nil) { v.killActiveTerminal() })
         out.append(PaletteItem(id: "term.next", title: "Terminal: Focus Next Terminal in Terminal Group", shortcut: "⌥⌘→") { v.focusTerminal(1) })
@@ -797,6 +797,7 @@ struct PaletteHost: ViewModifier {
         out.append(PaletteItem(id: "sshconnect", title: "Remote-SSH: Connect to Host…", shortcut: nil) { v.openRemotePicker() })
         out.append(PaletteItem(id: "sshkey", title: "Remote-SSH: Show the Public Key of this iPad", shortcut: nil) { v.showRemoteKey = true })
         if rs.isConnected {
+            out.append(PaletteItem(id: "sshterm", title: "Remote-SSH: New SSH Terminal", shortcut: nil) { v.newSSHTerminal() })
             out.append(PaletteItem(id: "sshclose", title: "Remote-SSH: Close Remote Connection", shortcut: nil) { rs.disconnect() })
             out.append(PaletteItem(id: "sshrefresh", title: "Remote-SSH: Refresh Remote Folder", shortcut: nil) {
                 Task { await rs.refreshFromRemote(quiet: false) }
@@ -931,7 +932,7 @@ struct PaletteHost: ViewModifier {
         case .sourceControl:
             palette = nil
             view.showView(.scm)
-        case .newTerminal: view.newTerminal()
+        case .newTerminal: view.askNewTerminal()
         case .splitTerminal: view.splitTerminal()
         case .killTerminal: view.killActiveTerminal()
         case .focusNextTerminal: view.focusTerminal(1)

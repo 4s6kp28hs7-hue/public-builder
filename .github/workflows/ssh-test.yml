@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Compile
-        run: swiftc -o ssh_test tools/ssh_test/main.swift idle-pro.swiftpm/SSHClient.swift idle-pro.swiftpm/RemoteShell.swift
+        run: swiftc -o ssh_test tools/ssh_test/main.swift idle-pro.swiftpm/SSHClient.swift idle-pro.swiftpm/RemoteShell.swift idle-pro.swiftpm/RemoteTerminal.swift && brew install -q tmux
       - name: sshd with the test key
         run: |
           mkdir -p ~/.ssh && chmod 700 ~/.ssh

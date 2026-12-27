@@ -49,6 +49,7 @@ enum SettingsJSON {
             ("editor.guides.indentation", b(s.indentGuides)),
             ("editor.quickSuggestions", b(s.autocompleteEnabled)),
             ("terminal.hideWhileTyping", b(s.hideTerminalWhileTyping)),
+            ("idle.terminal.keyBar", q(s.terminalKeyBar.rawValue)),
             ("python.version", q(s.pythonVersion)),
             ("idle.visualize.enabled", b(s.vizEnabled)),
             ("idle.ai.cursor", q(s.aiCursor.rawValue)),
@@ -165,6 +166,10 @@ enum SettingsJSON {
         bool("editor.guides.indentation") { s.indentGuides = $0 }
         bool("editor.quickSuggestions") { s.autocompleteEnabled = $0 }
         bool("terminal.hideWhileTyping") { s.hideTerminalWhileTyping = $0 }
+        if let v = obj["idle.terminal.keyBar"] {
+            if let k = (v as? String).flatMap({ TerminalKeyBar(rawValue: $0) }) { s.terminalKeyBar = k }
+            else { problems.append("idle.terminal.keyBar must be " + TerminalKeyBar.allCases.map(\.rawValue).joined(separator: ", ")) }
+        }
         if let v = obj["idle.ai.cursor"] {
             if let c = (v as? String).flatMap({ AICursor(rawValue: $0) }) { s.aiCursor = c }
             else { problems.append("idle.ai.cursor must be \"off\", \"default\" or \"full\"") }
@@ -183,7 +188,7 @@ enum SettingsJSON {
                                   "idle.inlineProblems.enabled", "window.menuBarVisibility", "idle.explorer.sortOrder", "idle.homeIcon.followsAccent", "idle.undoDelete.enabled", "idle.undoDelete.seconds", "idle.clipboard.enabled", "idle.clipboard.items",
                                   "workbench.activityBar.visible", "workbench.statusBar.visible", "workbench.sideBar.location", "workbench.panel.defaultLocation",
                                   "idle.panel.alignment", "idle.centeredLayout.enabled", "window.density.editorTabHeight", "idle.density.listsAndBars", "idle.quickInput.position",
-                                  "editor.guides.indentation", "editor.quickSuggestions", "terminal.hideWhileTyping",
+                                  "editor.guides.indentation", "editor.quickSuggestions", "terminal.hideWhileTyping", "idle.terminal.keyBar",
                                   "python.version", "idle.ai.cursor", "idle.visualize.enabled", "idle.cheatSheet.enabled", "idle.pdfPanel.enabled",
                                   "idle.icons.files", "idle.icons.types", "idle.icons.folders", "idle.icons.folderColor"]
         let unknown = obj.keys.filter { !known.contains($0) }.sorted()

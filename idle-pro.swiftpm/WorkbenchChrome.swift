@@ -430,7 +430,7 @@ extension ContentView {
         let canRun = canRunActive
         let running = py.running
         var m: [VSMenuItem] = []
-        m.append(VSMenuItem.item("New Terminal", "⌃⇧`") { newTerminal() })
+        m.append(VSMenuItem.item("New Terminal", "⌃⇧`") { askNewTerminal() })
         m.append(VSMenuItem.item("Split Terminal", "⇧⌘5") { splitTerminal() })
         m.append(VSMenuItem.item("Show Terminal", "⌘J") { showTerminalPanel() })
         m.append(VSMenuItem.separator)

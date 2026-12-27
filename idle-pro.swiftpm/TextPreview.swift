@@ -80,8 +80,10 @@ enum TextPreview {
             var one = ["tex": latex]
             if list.count < 500, let d = MathDraw.draw(latex, size: 14, display: display, color: color), let png = d.image.pngData() {
                 one["src"] = "data:image/png;base64," + png.base64EncodedString()
-                let w = String(format: "%.1f", d.image.size.width)
-                one["css"] = display ? "display:block;margin:12px auto;width:\(w)px;max-width:none" : "width:\(w)px;max-width:none;vertical-align:-" + String(format: "%.1f", d.depth) + "px"
+                // in em of the text around it (14 px here): bigger in a title
+                let w = String(format: "%.3f", d.image.size.width / 14)
+                let down = String(format: "%.3f", d.depth / 14)
+                one["css"] = display ? "display:block;margin:12px auto;width:\(w)em;max-width:none" : "width:\(w)em;max-width:none;vertical-align:-\(down)em"
             }
             out += "\u{E000}\(list.count)\u{E001}"
             list.append(one)
