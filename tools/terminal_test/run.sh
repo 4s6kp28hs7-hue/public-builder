@@ -62,7 +62,7 @@ export SIMCTL_CHILD_LAB_HOST="$USER@127.0.0.1" SIMCTL_CHILD_LAB_KEY=$(base64 < /
 for k in 1 2 3; do xcrun simctl launch "$DEV" "$ID" && break; sleep 8; done
 T=$(which tmux)
 for i in $(seq 1 1800); do
-  [ "$i" = 60 ] && [ ! -e /tmp/lab/result.txt ] && { echo "non è partita"; sleep 5; break; }
+  [ "$i" = 600 ] && [ ! -e /tmp/lab/result.txt ] && { echo "non è partita"; sleep 5; break; }
   for f in /tmp/lab/*.ask; do
     [ -e "$f" ] || continue
     n=$(basename "$f" .ask)
