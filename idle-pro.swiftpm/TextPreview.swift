@@ -1,4 +1,5 @@
-import Foundation
+import SwiftUI
+import UIKit
 
 // MARK: - Show Preview for Markdown, CSV/TSV and SVG (in the Live Preview panel, next to the editor)
 //
@@ -63,8 +64,36 @@ enum TextPreview {
 
     // MARK: Markdown
 
+    // The formulas are drawn here, like in the chat, and go in as pictures: marks in the text, changed after marked worked
+    private static func formulas(_ text: String) -> (text: String, list: String) {
+        let color = UIColor(Color(hex: SettingsStore.shared.background.fg))
+        var out = ""
+        var list: [[String: String]] = []
+        for p in MathText.pieces(text) {
+            var latex = ""
+            var display = false
+            switch p {
+            case .text(let t): out += t; continue
+            case .inline(let t): latex = t
+            case .display(let t): latex = t; display = true
+            }
+            var one = ["tex": latex]
+            if list.count < 500, let d = MathDraw.draw(latex, size: 14, display: display, color: color), let png = d.image.pngData() {
+                one["src"] = "data:image/png;base64," + png.base64EncodedString()
+                let w = String(format: "%.1f", d.image.size.width)
+                one["css"] = display ? "display:block;margin:12px auto;width:\(w)px;max-width:none" : "width:\(w)px;max-width:none;vertical-align:-" + String(format: "%.1f", d.depth) + "px"
+            }
+            out += "\u{E000}\(list.count)\u{E001}"
+            list.append(one)
+        }
+        let data = (try? JSONSerialization.data(withJSONObject: list)) ?? Data("[]".utf8)
+        return (out, String(decoding: data, as: UTF8.self).replacingOccurrences(of: "</", with: "<\\/")
+            .replacingOccurrences(of: "\u{2028}", with: "\\u2028").replacingOccurrences(of: "\u{2029}", with: "\\u2029"))
+    }
+
     private static func markdown(_ path: String, _ text: String) -> String {
-        """
+        let math = formulas(text)
+        return """
         <!DOCTYPE html><html><head><meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <title>Preview \(escape(Workspace.displayName(path)))</title>
@@ -73,9 +102,24 @@ enum TextPreview {
         </head><body><div id="out"></div>
         <script>
         var src = \(jsString(text));
+        var marked_ = \(jsString(math.text));
+        var F = \(math.list);
         var out = document.getElementById('out');
         if (window.marked) {
-          out.innerHTML = marked.parse(src, { gfm: true, breaks: false });
+          out.innerHTML = marked.parse(marked_, { gfm: true, breaks: false });
+          var w = document.createTreeWalker(out, NodeFilter.SHOW_TEXT), n, found = [];
+          while ((n = w.nextNode())) { if (n.data.indexOf('\\uE000') >= 0) found.push(n); }
+          found.forEach(function (n) {
+            var box = document.createDocumentFragment();
+            n.data.split(/\\uE000(\\d+)\\uE001/).forEach(function (p, i) {
+              if (i % 2 === 0) { box.appendChild(document.createTextNode(p)); return; }
+              var f = F[+p], e;
+              if (f.src) { e = new Image(); e.src = f.src; e.alt = f.tex; e.style.cssText = f.css; }
+              else { e = document.createElement('code'); e.textContent = f.tex; }
+              box.appendChild(e);
+            });
+            n.parentNode.replaceChild(box, n);
+          });
         } else {
           out.innerHTML = '<p class="note">The Markdown renderer couldn\\'t be downloaded (it needs the internet once). The text is shown as it is.</p>';
           var pre = document.createElement('pre'); pre.textContent = src; out.appendChild(pre);

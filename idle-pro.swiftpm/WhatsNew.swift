@@ -11,6 +11,11 @@ struct WhatsNew: Identifiable {
     var id: Int { build }
 
     static let all: [WhatsNew] = [
+        WhatsNew(build: 162, title: "MCP servers and formulas", lines: [
+            "The chat can use tools on the internet: Settings › AI › MCP Servers. A few are ready to add, or write an address.",
+            "You are asked before each new tool, and the chat says which server was used.",
+            "Servers can have a token or a sign-in. Tokens stay in the Keychain.",
+            "Formulas written in LaTeX are drawn in the chat, in notebooks and in the preview of Markdown files."]),
         WhatsNew(build: 161, title: "Skills", lines: [
             "Teach the AI how to do a task your way: Settings › AI › Skills.",
             "The AI chooses the right skill by itself, or you choose it with / or + in the chat.",

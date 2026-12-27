@@ -415,8 +415,8 @@ final class ChatStore: ObservableObject {
         } else {
             s += "\n\nYou are in Ask mode: you can read files, but not change them. Show code in the chat."
         }
-        let skills = SkillStore.shared.promptText
-        return skills.isEmpty ? s : s + "\n\n" + skills
+        for more in [SkillStore.shared.promptText, MCPStore.shared.promptText] where !more.isEmpty { s += "\n\n" + more }
+        return s
     }
 
     // the text of the code block at the cursor of the editor
@@ -1015,6 +1015,7 @@ struct ChatView: View {
             case .done: Codicon(.check, size: 13, color: Color(hex: 0x89D185))
             case .failed: Codicon(.close, size: 13, color: Color(hex: 0xF14C4C))
             }
+            if c.name.hasPrefix("mcp__") { Codicon(.plug, size: 13, color: VS.descFg) }
             Text(c.title).font(.system(size: 12)).foregroundStyle(VS.fg).lineLimit(1)
             if !c.detail.isEmpty {
                 Text(c.detail).font(.system(size: 11)).foregroundStyle(VS.descFg).lineLimit(1)
@@ -1271,10 +1272,10 @@ struct ChatMarkdown: View {
             ForEach(Array(ChatMarkdown.parts(text).enumerated()), id: \.offset) { _, p in
                 switch p {
                 case .text(let t):
-                    MarkdownBlock(text: t)
+                    MarkdownBlock(text: t, widest: 240)
                         .copyMenu { t }
                 case .code(let lang, let code):
-                    codeBlock(lang, code)
+                    if lang.lowercased() == "math" { MathBlockView(latex: code) } else { codeBlock(lang, code) }
                 }
             }
         }

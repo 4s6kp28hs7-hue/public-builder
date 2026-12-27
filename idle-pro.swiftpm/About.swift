@@ -243,7 +243,7 @@ struct CreditGroup: Identifiable {
 }
 
 enum Credits {
-    static let all: [CreditGroup] = [look, python, web, documents, ai, cFamily, java, other]
+    static let all: [CreditGroup] = [look, python, web, formulas, documents, ai, cFamily, java, other]
 
     private static let look = CreditGroup("Icons", [
         ("Codicons © Microsoft", "CC BY 4.0"),
@@ -258,6 +258,10 @@ enum Credits {
         ("chii and chobitsu © liriliri", "MIT"),
         ("Chrome DevTools frontend © The Chromium Authors", "BSD"),
         ("marked © Christopher Jeffrey", "MIT")])
+
+    private static let formulas = CreditGroup("Formulas", [
+        ("SwiftMath © Computer Inspirations, from iosMath © Kostub Deshmukh", "MIT"),
+        ("Latin Modern Math and the other fonts of SwiftMath", "GUST Font License and SIL OFL")])
 
     private static let documents = CreditGroup("MarkItDown", [
         ("MarkItDown © Microsoft", "MIT"),

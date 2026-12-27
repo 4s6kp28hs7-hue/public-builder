@@ -29,6 +29,8 @@ struct AppQuestion {
     var onPlace: ((String, String) -> Void)? = nil      // with the text and the place, instead of action
     var checks: [QuestionCheck] = []             // things to choose (question.check:<id>), all on at the start
     var onChecks: ((Set<String>) -> Void)? = nil // with the ones left on, instead of action
+    var second: String? = nil                    // one more button before the main one (question.second), with onSecond instead of action
+    var onSecond: () -> Void = {}
     var onCancel: () -> Void = {}
     let action: (String) -> Void
 
@@ -61,6 +63,7 @@ final class QuestionModel: ObservableObject {
     @Published var place: String
     @Published var problem: String?
     var answer: (Bool) -> Void = { _ in }
+    var answerSecond: () -> Void = {}
 
     init(_ q: AppQuestion) {
         question = q
@@ -81,6 +84,7 @@ final class QuestionController: UIViewController {
         modalPresentationStyle = .overFullScreen
         modalTransitionStyle = .crossDissolve
         model.answer = { [weak self] ok in self?.finish(ok) }
+        model.answerSecond = { [weak self] in self?.finish(true, second: true) }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -141,7 +145,7 @@ final class QuestionController: UIViewController {
         if !answered && presentingViewController == nil { finish(false) }
     }
 
-    func finish(_ ok: Bool) {
+    func finish(_ ok: Bool, second: Bool = false) {
         guard !answered else { return }
         if ok && !model.question.checks.isEmpty && model.checked.isEmpty { return }      // nothing chosen
         if ok, let why = model.question.problem?(model.text, model.place) { model.problem = why; return }
@@ -157,6 +161,8 @@ final class QuestionController: UIViewController {
             if let b = self?.before, b.window != nil { b.becomeFirstResponder() }
             if !ok {
                 q.onCancel()
+            } else if second {
+                q.onSecond()
             } else if let f = q.onChecks {
                 f(checked)
             } else if let f = q.onPlace {
@@ -223,6 +229,9 @@ struct QuestionCard: View {
                 Spacer(minLength: 0)
                 if let c = q.cancel {
                     SettingsButton(title: c, id: "question.cancel", secondary: true) { model.answer(false) }
+                }
+                if let s = q.second {
+                    SettingsButton(title: s, id: "question.second", label: s + ": " + q.title, secondary: true, sensitive: q.sensitive) { model.answerSecond() }
                 }
                 SettingsButton(title: q.button, id: "question.confirm", label: q.button + ": " + q.title,
                                enabled: q.checks.isEmpty || !model.checked.isEmpty, destructive: q.destructive, sensitive: q.sensitive) { model.answer(true) }
