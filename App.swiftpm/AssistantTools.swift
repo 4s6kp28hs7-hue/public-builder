@@ -65,7 +65,7 @@ struct AssistantTools {
         ToolSpec(name: "classifica", doing: "Leggo la classifica",
                  description: "Tutti i piloti della sessione aperta con il giro migliore valido, distacco e gomma. Nelle gare anche posizione e distacco all'ultimo giro."),
         ToolSpec(name: "giri", doing: "Leggo i giri",
-                 description: "Tutti i giri di un pilota: tempo, settori, gomma, uscite dai box, giri cancellati.",
+                 description: "I giri di un pilota che hanno un tempo: tempo, settori, gomma, uscite dai box, giri cancellati.",
                  properties: ["pilota": string("Sigla di tre lettere")], required: ["pilota"]),
         ToolSpec(name: "confronta", doing: "Confronto i giri",
                  description: "Mette a confronto da uno a cinque giri nell'app e restituisce settori, velocità, ogni curva, uso del gas, distacchi e indizi di energia. Il primo pilota è il riferimento.",
@@ -116,6 +116,36 @@ struct AssistantTools {
     // MARK: Esecuzione
 
     func run(_ name: String, _ input: [String: Any]) async -> ToolOutcome {
+        var r = await perform(name, input)
+        // Un collegamento vecchio torna prima alla sua sessione, e se serve ai suoi giri
+        if let go = r.again, let s = vm.session, let m = vm.meeting {
+            let vm = vm
+            let laps = ["tratto", "mostra"].contains(name) ? vm.comparison?.traces.map { ($0.driverNumber, $0.lapNumber) } ?? [] : []
+            r.again = {
+                Task { @MainActor in
+                    if vm.session?.session_key != s.session_key {
+                        vm.open(s, m)
+                        await vm.settled()
+                        guard vm.session?.session_key == s.session_key else { return }
+                    }
+                    let now = vm.comparison?.traces.map { ($0.driverNumber, $0.lapNumber) } ?? []
+                    if !laps.isEmpty, !now.elementsEqual(laps, by: { $0 == $1 }) {
+                        vm.compare(laps.compactMap { n, lap in vm.drivers.first { $0.driver_number == n }.map { ($0, lap) } })
+                        await vm.settled()
+                    }
+                    go()
+                }
+            }
+        }
+        return r
+    }
+
+    /// Che cosa dire quando un'analisi non c'è.
+    private func missing(_ p: DataPart, _ text: String) -> ToolOutcome {
+        .fail(vm.partErrors[p] ?? (vm.loadingParts.contains(p) ? "I dati stanno ancora arrivando: riprova tra poco." : text))
+    }
+
+    private func perform(_ name: String, _ input: [String: Any]) async -> ToolOutcome {
         func num(_ k: String) -> Double? { (input[k] as? NSNumber)?.doubleValue }
         func int(_ k: String) -> Int? { num(k).map { Int($0) } }
         if name == "cerca_sessioni" { return await search(input["testo"] as? String ?? "") }
@@ -182,6 +212,10 @@ struct AssistantTools {
         return .fail("Codice sconosciuto: usa prima cerca_sessioni.")
     }
 
+    private var unverified: String {
+        vm.deletedUnknown ? "ATTENZIONE: direzione gara non scaricata, i giri cancellati non sono riconosciuti.\n" : ""
+    }
+
     private func standings() -> ToolOutcome {
         let first = vm.drivers.first.flatMap { vm.bestTime($0) }
         let lines = vm.drivers.enumerated().map { i, d -> String in
@@ -191,7 +225,7 @@ struct AssistantTools {
             if let g = vm.gaps[d.driver_number]?.last { s += String(format: "; ultimo giro concluso %d: P%d a %.1f s", g.lap, g.position, g.gap) }
             return s
         }
-        return ToolOutcome(text: "Giro migliore valido di ogni pilota\(vm.isRace ? " (non è l'ordine d'arrivo; posizioni e distacchi in pista, senza penalità)" : ""):\n"
+        return ToolOutcome(text: unverified + "Giro migliore valido di ogni pilota\(vm.isRace ? " (non è l'ordine d'arrivo; posizioni e distacchi in pista, senza penalità)" : ""):\n"
                            + lines.joined(separator: "\n"), label: "Classifica della sessione")
     }
 
@@ -205,7 +239,7 @@ struct AssistantTools {
             if vm.isDeleted(l, d) { t += " CANCELLATO" }
             return t
         }
-        return ToolOutcome(text: "Giri di \(d.label): giro, tempo (settori in s), gomma\n" + lines.joined(separator: "\n"), label: "Giri di \(d.label)")
+        return ToolOutcome(text: unverified + "Giri di \(d.label) con un tempo (in gara il primo di solito manca): giro, tempo (settori in s), gomma\n" + lines.joined(separator: "\n"), label: "Giri di \(d.label)")
     }
 
     private func compare(_ names: [String], _ laps: [Int]) async -> ToolOutcome {
@@ -222,12 +256,15 @@ struct AssistantTools {
         let vm = vm
         vm.compare(list)
         await vm.settled()
-        guard let c = vm.comparison, c.traces.map({ $0.driverNumber }) == list.map({ $0.0.driver_number }) else {
+        guard let c = vm.comparison, c.traces.map({ $0.driverNumber }) == list.map({ $0.0.driver_number }),
+              c.traces.map({ $0.lapNumber }) == list.map({ $0.1 ?? 0 }) else {
             return .fail(vm.errorText ?? "Telemetria non disponibile per questi giri.")
         }
         return ToolOutcome(text: describe(c), label: "Confronto " + c.traces.map { "\($0.name) G\($0.lapNumber)" }.joined(separator: ", "),
                            again: { vm.compare(list) })
     }
+
+    private func diff(_ t: [Double], _ i: Int) -> String { i == 0 ? "" : " (\(fmtSigned(t[i] - t[0])))" }
 
     private func describe(_ c: Comparison) -> String {
         var out = [String(format: "Giro di %.0f m, %d curve%@. Distacchi rispetto a %@, positivo = più lento.", c.length, c.cornerCount,
@@ -247,13 +284,13 @@ struct AssistantTools {
             if let g = s.compound { l += "; gomma \(g)" + (s.tyreAge.map { " di \($0) giri" } ?? "") }
             out.append(l)
         }
-        out.append("Curve (metri, tipo; per pilota velocità minima in km/h e tempo nella zona in s, errore ±0,1 s):")
+        out.append("Curve (metri, tipo; per pilota velocità minima in km/h, tempo nella zona in s e tra parentesi differenza dal riferimento, stimati, errore ±0,1 s):")
         for k in c.corners {
-            let v = c.traces.indices.map { "\(c.traces[$0].name) \(Int(k.minSpeeds[$0])) \(f3(k.times[$0]))" }.joined(separator: ", ")
+            let v = c.traces.indices.map { "\(c.traces[$0].name) \(Int(k.minSpeeds[$0])) \(f3(k.times[$0]))\(diff(k.times, $0))" }.joined(separator: ", ")
             out.append(String(format: "C%@ a %.0f m, %@: ", k.label, k.distance, k.kind.title.lowercased()) + v)
         }
         for s in c.straights {
-            let v = c.traces.indices.map { "\(c.traces[$0].name) punta \(Int(s.tops[$0])), \(f3(s.times[$0])) s" }.joined(separator: ", ")
+            let v = c.traces.indices.map { "\(c.traces[$0].name) punta \(Int(s.tops[$0])), \(f3(s.times[$0])) s\(diff(s.times, $0))" }.joined(separator: ", ")
             out.append(String(format: "Rettilineo %.0f–%.0f m: ", s.startD, s.endD) + v)
         }
         for (i, list) in c.energy.enumerated() where i < c.count {
@@ -288,7 +325,7 @@ struct AssistantTools {
 
     private func pace() async -> ToolOutcome {
         await vm.load(.passo)
-        guard let p = vm.paceResult, !p.drivers.isEmpty else { return .fail(vm.partErrors[.passo] ?? "Nessun passo calcolabile.") }
+        guard let p = vm.paceResult, !p.drivers.isEmpty else { return missing(.passo, "Nessun passo calcolabile.") }
         let lines = p.drivers.map { d -> String in
             let stints = d.stints.filter { $0.laps.count >= 3 }.map { s -> String in
                 let slope = s.laps.count >= 5 ? s.regression(fuel: Tune.fuelEffect).map { String(format: ", degrado stimato %+.3f s/giro", $0.slope) } ?? "" : ""
@@ -297,7 +334,7 @@ struct AssistantTools {
             return "\(d.name): mediana \(fmtLap(d.median)), \(d.clean.count) giri puliti; " + stints.joined(separator: " | ")
         }
         let window = window
-        return ToolOutcome(text: "Passo, dal più veloce. Degrado corretto con un effetto carburante ipotizzato di \(f2(Tune.fuelEffect)) s/giro; traffico e safety car non sono tolti.\n"
+        return ToolOutcome(text: "Passo, dal più veloce. Degrado corretto con un effetto carburante ipotizzato di \(f2(Tune.fuelEffect)) s/giro; Esclusi: primo giro, uscita dai box e giro prima, giri oltre il 107% della mediana (quindi quasi tutta la safety car). Il traffico non è tolto.\n"
                            + lines.joined(separator: "\n"), label: "Passo e degrado", again: { window.show(.passo) })
     }
 
@@ -314,8 +351,9 @@ struct AssistantTools {
 
     private func control(_ filter: String) async -> ToolOutcome {
         await vm.load(.contesto)
-        guard let c = vm.contextData else { return .fail(vm.partErrors[.contesto] ?? "Dati non disponibili.") }
-        let list = c.rc.sorted { $0.date < $1.date }.filter { filter.isEmpty || ($0.message ?? "").localizedCaseInsensitiveContains(filter) }
+        guard let c = vm.contextData else { return missing(.contesto, "Dati non disponibili.") }
+        guard let all = c.rc else { return .fail("Direzione gara non scaricata: non si sa se ci sono messaggi.") }
+        let list = all.sorted { $0.date < $1.date }.filter { filter.isEmpty || ($0.message ?? "").localizedCaseInsensitiveContains(filter) }
         let lines = list.suffix(80).map { m in (m.lap_number.map { "giro \($0): " } ?? "") + (m.message ?? "") }
         return ToolOutcome(text: lines.isEmpty ? "Nessun messaggio." : "\(list.count) messaggi, gli ultimi \(lines.count):\n" + lines.joined(separator: "\n"),
                            label: "Direzione gara" + (filter.isEmpty ? "" : ": \(filter)"))
@@ -323,7 +361,7 @@ struct AssistantTools {
 
     private func weather() async -> ToolOutcome {
         await vm.load(.contesto)
-        guard let w = vm.contextData?.weather.sorted(by: { $0.date < $1.date }), !w.isEmpty else { return .fail(vm.partErrors[.contesto] ?? "Meteo non disponibile.") }
+        guard let w = vm.contextData?.weather.sorted(by: { $0.date < $1.date }), !w.isEmpty else { return missing(.contesto, "Meteo non disponibile.") }
         func v(_ x: Double?, _ u: String) -> String { x.map { f1($0) + " " + u } ?? "–" }
         let lines = [("Inizio", w[0]), ("Metà", w[w.count / 2]), ("Fine", w[w.count - 1])].map { n, x in
             "\(n): pista \(v(x.track_temperature, "°C")), aria \(v(x.air_temperature, "°C")), umidità \(v(x.humidity, "%")), vento \(v(x.wind_speed, "m/s"))"
@@ -338,8 +376,14 @@ struct AssistantTools {
         guard kind != nil || from != nil || at != nil else { return .fail("Indica un pannello, un tratto o un cursore.") }
         if (from != nil) != (to != nil) { return .fail("Per un tratto servono da e a.") }
         if from != nil || at != nil, vm.comparison == nil { return .fail("Nessun confronto aperto: usa confronta.") }
+        // Un tratto senza pannello si vede sulle tracce, se il foglio aperto non ha già un grafico del giro
+        let kinds = window.book.sheet.root.panes.map { $0.kind }
+        let pane = kind ?? (kinds.contains(where: { [.tracce, .mappa, .dispersione].contains($0) }) ? nil : .tracce)
+        if let from, let to, let c = vm.comparison, min(max(from, to), c.length) - max(min(from, to), 0) <= 50 {
+            return .fail(String(format: "Tratto fuori dalla pista o più corto di 50 m. Il giro è lungo %.0f m.", c.length))
+        }
         let go = {
-            if let kind { window.show(kind) }
+            if let pane { window.show(pane) }
             guard let c = vm.comparison else { return }
             if let from, let to { vm.focus.set(min(from, to)...max(from, to), label: "Tratto", length: c.length) }
             if let p = at ?? from.flatMap({ f in to.map { (f + $0) / 2 } }) { vm.cursor.value = min(max(p, 0), c.length) }

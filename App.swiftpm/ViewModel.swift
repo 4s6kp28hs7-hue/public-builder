@@ -18,13 +18,17 @@ final class FocusModel: ObservableObject {
         label = nil
     }
 
-    func set(_ r: ClosedRange<Double>, label: String, length: Double) {
+    /// Falso se il tratto è troppo corto o fuori dalla pista: lo zoom resta com'era.
+    @discardableResult
+    func set(_ r: ClosedRange<Double>, label: String, length: Double) -> Bool {
         let lo = max(0, r.lowerBound)
         let hi = min(length, r.upperBound)
         if hi - lo > 50 {
             range = lo...hi
             self.label = label
+            return true
         }
+        return false
     }
 
     func zoom(by factor: Double, at anchor: Double? = nil, length: Double) {
@@ -82,6 +86,7 @@ final class ViewModel: ObservableObject {
     @Published var paceResult: PaceAnalysis?
     @Published var aeroResult: AeroResult?
     @Published var contextData: ContextData?
+    private(set) var deletedUnknown = false         // direzione gara non scaricata: nessun giro cancellato noto
     @Published private(set) var loadingParts: Set<DataPart> = []
     @Published private(set) var partErrors: [DataPart: String] = [:]
 
@@ -189,6 +194,7 @@ final class ViewModel: ObservableObject {
         lapsBy = [:]
         stints = []
         deleted = []
+        deletedUnknown = false
         selected = []
         chosenLap = [:]
         comparison = nil
@@ -239,6 +245,7 @@ final class ViewModel: ObservableObject {
             guard self.session?.session_key == sk else { return }
 
             deleted = Analyzer.deleted(rc ?? [], laps)
+            deletedUnknown = rc == nil
             stints = st
             if isRace { setGaps(laps, rc ?? []) }
             let timed = laps.filter { $0.lap_duration != nil && $0.date_start != nil && $0.driver_number != nil }
@@ -260,11 +267,11 @@ final class ViewModel: ObservableObject {
     }
 
     private func setGaps(_ laps: [Lap], _ rc: [RaceControl]) {
-        gaps = RaceGaps.compute(laps.compactMap { l in
-            l.driver_number.map { RaceLap(driver: $0, lap: l.lap_number, start: l.date_start?.timeIntervalSince1970, duration: l.lap_duration) }
-        })
         let messages = rc.sorted { $0.date < $1.date }.compactMap { m in m.message.map { (lap: m.lap_number ?? 1, text: $0) } }
         phases = NeutralPhases.find(messages, lastLap: laps.map { $0.lap_number }.max() ?? 1)
+        gaps = RaceGaps.compute(laps.compactMap { l in
+            l.driver_number.map { RaceLap(driver: $0, lap: l.lap_number, start: l.date_start?.timeIntervalSince1970, duration: l.lap_duration) }
+        }, phases: phases)
     }
 
     /// All'apertura si vede subito qualcosa: i due giri migliori.
@@ -340,10 +347,26 @@ final class ViewModel: ObservableObject {
     func settled() async {
         while true {
             let load = loadTask, comp = compareTask
-            await load?.value
-            await comp?.value
-            if Task.isCancelled || (load == loadTask && comp == compareTask) { return }
+            guard await Self.wait(load), await Self.wait(comp) else { return }
+            if (load == loadTask && comp == compareTask) { return }
         }
+    }
+
+    /// `await task.value` non si accorge che chi aspetta è stato annullato: qui sì, e c'è un tempo massimo.
+    private static func wait(_ t: Task<Void, Never>?) async -> Bool {
+        guard let t else { return !Task.isCancelled }
+        final class Flag { var done = false }
+        let flag = Flag()
+        Task {
+            await t.value
+            flag.done = true
+        }
+        let limit = Date().addingTimeInterval(120)
+        while !flag.done {
+            if Task.isCancelled || Date() > limit { return false }
+            try? await Task.sleep(nanoseconds: 40_000_000)
+        }
+        return !Task.isCancelled
     }
 
     func solo(_ d: Driver) { setSelection([(d, chosenLap[d.driver_number])]) }
@@ -528,7 +551,10 @@ final class ViewModel: ObservableObject {
     /// Più pannelli possono chiedere la stessa analisi: il lavoro è uno solo e tutti lo aspettano.
     func load(_ p: DataPart) async {
         guard session != nil, !has(p) else { return }
-        if let t = partTasks[p] { return await t.value }
+        if let t = partTasks[p] {
+            _ = await Self.wait(t)
+            return
+        }
         let t = Task {
             switch p {
             case .qualifica: await loadQuali()
@@ -538,7 +564,7 @@ final class ViewModel: ObservableObject {
             }
         }
         partTasks[p] = t
-        await t.value
+        _ = await Self.wait(t)
     }
 
     /// `work` prepara il risultato e restituisce come salvarlo: se intanto si è aperta un'altra sessione si butta.
@@ -564,7 +590,7 @@ final class ViewModel: ObservableObject {
             let drivers: [Driver] = try await API.get("/drivers?session_key=\(sk)")
             let laps: [Lap] = try await API.get("/laps?session_key=\(sk)")
             let stints: [Stint] = (try? await API.get("/stints?session_key=\(sk)")) ?? []
-            let rc: [RaceControl] = (try? await API.get("/race_control?session_key=\(sk)")) ?? []
+            let rc: [RaceControl] = try await API.get("/race_control?session_key=\(sk)")     // senza, i cancellati varrebbero
             let r = Analyzer.quali(laps: laps, stints: stints, rc: rc, drivers: drivers)
             return { self.qualiResult = r }
         }
@@ -607,7 +633,7 @@ final class ViewModel: ObservableObject {
     private func loadContext() async {
         await part(.contesto) { sk in
             let weather: [Weather] = try await API.get("/weather?session_key=\(sk)")
-            let rc: [RaceControl] = (try? await API.get("/race_control?session_key=\(sk)")) ?? []
+            let rc: [RaceControl]? = try? await API.get("/race_control?session_key=\(sk)")
             let stints: [Stint] = (try? await API.get("/stints?session_key=\(sk)")) ?? []
             let numbers = Set(await corners().compactMap { $0.number })
             let r = ContextData(weather: weather, rc: rc, totalLaps: stints.compactMap { $0.lap_end }.max(),

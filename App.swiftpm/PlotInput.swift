@@ -14,6 +14,7 @@ struct PlotInput: UIViewRepresentable {
     var onReset: () -> Void
     var onStep: (Int) -> Void                               // frecce
     var menu: (CGFloat) -> UIMenu?
+    var onPress: () -> Void = {}                            // clic: il pannello diventa quello attivo
 
     func makeUIView(context: Context) -> PlotInputView {
         let v = PlotInputView()
@@ -81,6 +82,7 @@ final class PlotInputView: UIView, UIContextMenuInteractionDelegate, UIGestureRe
     }
 
     @objc private func tapped(_ g: UITapGestureRecognizer) {
+        owner?.onPress()
         becomeFirstResponder()
         owner?.onCursor(g.location(in: self).x)
     }
@@ -91,6 +93,7 @@ final class PlotInputView: UIView, UIContextMenuInteractionDelegate, UIGestureRe
         let x = g.location(in: self).x
         switch g.state {
         case .began:
+            owner?.onPress()
             becomeFirstResponder()
             dragStart = x - g.translation(in: self).x
             owner?.onSelect(dragStart ?? x, x, false)

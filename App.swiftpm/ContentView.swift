@@ -703,7 +703,7 @@ struct AeroResult {
 
 struct ContextData {
     let weather: [Weather]
-    let rc: [RaceControl]
+    let rc: [RaceControl]?              // nil: non scaricata
     let totalLaps: Int?
     let cornerCount: Int?
 }
@@ -3651,7 +3651,11 @@ struct ContextSection: View {
                     }
                 } right: {
                     Expandable(title: "Direzione gara") { _, x in
-                        RaceControlCard(rc: ctx.rc, onExpand: x)
+                        if let rc = ctx.rc {
+                            RaceControlCard(rc: rc, onExpand: x)
+                        } else {
+                            ErrorCard(text: "Direzione gara non disponibile. Riprova con ⌘R.")
+                        }
                     }
                 }
                 Expandable(title: "Meteo") { e, x in

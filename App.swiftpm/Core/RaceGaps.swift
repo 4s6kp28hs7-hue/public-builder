@@ -18,7 +18,10 @@ struct GapPoint: Equatable {
 }
 
 enum RaceGaps {
-    static func compute(_ laps: [RaceLap]) -> [Int: [GapPoint]] {
+    /// Con la gara sospesa, chi non aveva ancora finito il giro lo chiude alla ripartenza, mezz'ora dopo: non è un
+    /// distacco. In quei giri chi sta oltre un salto di 5 minuti resta senza dato.
+    static func compute(_ laps: [RaceLap], phases: [NeutralPhase] = []) -> [Int: [GapPoint]] {
+        let stopped = phases.filter { $0.kind == .red }.map { ($0.first - 3)...($0.last + 1) }
         var ends: [Int: [Int: Double]] = [:]            // giro → pilota → istante di fine
         for (driver, list) in Dictionary(grouping: laps, by: { $0.driver }) {
             let starts = Dictionary(list.compactMap { l in l.start.map { (l.lap, $0) } }, uniquingKeysWith: { a, _ in a })
@@ -34,7 +37,9 @@ enum RaceGaps {
         for lap in ends.keys.sorted() {
             let order = (ends[lap] ?? [:]).sorted { $0.value == $1.value ? $0.key < $1.key : $0.value < $1.value }
             guard let first = order.first?.value else { continue }
+            let suspended = stopped.contains { $0.contains(lap) }
             for (i, e) in order.enumerated() {
+                if suspended, i > 0, e.value - order[i - 1].value > 300 { break }
                 out[e.key, default: []].append(GapPoint(lap: lap, gap: e.value - first, position: i + 1))
             }
         }

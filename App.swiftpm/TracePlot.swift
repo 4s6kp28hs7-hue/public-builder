@@ -118,6 +118,7 @@ struct TracePlot: View {
     let cmp: Comparison
     let lanes: [PlotLane]
     @ObservedObject var focus: FocusModel
+    var onPress: () -> Void = {}
 
     var body: some View {
         let model = PlotModel(cmp: cmp, range: focus.range ?? 0...cmp.length, lanes: lanes)
@@ -163,7 +164,8 @@ struct TracePlot: View {
             onPan: { dx in focus.pan(by: -Double(dx / geo.width) * geo.span, length: length) },
             onReset: { focus.reset() },
             onStep: { step(by: $0) },
-            menu: { menu(at: geo.distance($0)) })
+            menu: { menu(at: geo.distance($0)) },
+            onPress: onPress)
     }
 
     private func menu(at d: Double) -> UIMenu {

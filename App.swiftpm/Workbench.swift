@@ -21,15 +21,21 @@ final class WindowState: ObservableObject {
     private static let key = "fogli"
 
     init() {
-        let saved = UserDefaults.standard.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(Workbook.self, from: $0) }
-        book = saved ?? .standard
+        book = UserDefaults.standard.data(forKey: Self.key).flatMap(Self.read) ?? .standard
         vm.onTelemetry = { [weak self] in self?.show(.tracce) }
         assistant.window = self
     }
 
     func save() {
-        if let d = try? JSONEncoder().encode(book) { UserDefaults.standard.set(d, forKey: Self.key) }
+        guard let d = try? JSONEncoder().encode(book) else { return }
+        UserDefaults.standard.set(d, forKey: Self.key)          // da qui parte la prossima finestra nuova
+        onSave?(d)
     }
+
+    /// Ogni finestra ha i suoi fogli: due finestre aperte non se li cancellano a vicenda.
+    var onSave: ((Data) -> Void)?
+
+    static func read(_ d: Data) -> Workbook? { try? JSONDecoder().decode(Workbook.self, from: d) }
 
     func edit(_ change: (inout Workbook) -> Void) {
         change(&book)
@@ -101,9 +107,15 @@ final class WindowState: ObservableObject {
 
 struct MainWindow: View {
     @StateObject private var window = WindowState()
+    @SceneStorage("fogli") private var saved: Data?
 
     var body: some View {
         WorkbenchView(window: window, vm: window.vm)
+            .onAppear {
+                guard window.onSave == nil else { return }
+                if let b = saved.flatMap(WindowState.read) { window.book = b }
+                window.onSave = { saved = $0 }
+            }
             .focusedSceneObject(window)
             .preferredColorScheme(.dark)
             .dynamicTypeSize(.xSmall)
@@ -129,7 +141,7 @@ private struct WorkbenchView: View {
     var body: some View {
         GeometryReader { g in
             let compact = g.size.width < 700
-            let floats = g.size.width - (window.showSidebar ? Self.side : 0) - Self.chat < 420
+            let floats = g.size.width - (window.showSidebar ? Self.side : 0) - Self.chat < 400
             VStack(spacing: 0) {
                 TopBar(window: window, vm: vm)
                 HLine()
@@ -164,6 +176,8 @@ private struct WorkbenchView: View {
                 window.compact = c
                 window.showSidebar = !c
             }
+            // Dove non ci stanno tutti e due, l'ingegnere prende il posto del navigatore
+            .onChange(of: window.showAssistant) { _, on in if on && floats { window.showSidebar = false } }
         }
         .background(Theme.window)
         .overlay {

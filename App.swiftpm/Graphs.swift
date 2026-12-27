@@ -77,24 +77,14 @@ struct LapGraph: View {
     var phases: [NeutralPhase] = []
     let format: (Double) -> String
     let onPick: (Int, Int) -> Void      // pilota, giro
-    @State private var hover: (series: Int, point: Int)?
 
     var body: some View {
         GeometryReader { g in
             let axes = GraphAxes(size: g.size, x: laps, y: values, flipped: flipped)
             ZStack {
                 Canvas { ctx, _ in draw(ctx, axes) }
-                Canvas { ctx, _ in drawHover(ctx, axes) }.allowsHitTesting(false)
+                LapHover(series: series, axes: axes, format: format, onPick: onPick)
             }
-            .contentShape(Rectangle())
-            .onContinuousHover { phase in
-                if case .active(let p) = phase { hover = nearest(p, axes) } else { hover = nil }
-            }
-            .gesture(SpatialTapGesture().onEnded { t in
-                guard let n = nearest(t.location, axes) else { return }
-                hover = n
-                onPick(series[n.series].id, series[n.series].points[n.point].lap)
-            })
         }
         .background(Theme.plot)
     }
@@ -130,6 +120,32 @@ struct LapGraph: View {
                             at: CGPoint(x: min(a.px(Double(e.lap)) + 4, a.rect.maxX - 22), y: a.py(e.value) - 7), anchor: .leading)
             }
         }
+    }
+}
+
+/// Il puntatore sta in una vista sua: muoverlo non ridisegna le linee.
+private struct LapHover: View {
+    let series: [LapSeries]
+    let axes: GraphAxes
+    let format: (Double) -> String
+    let onPick: (Int, Int) -> Void
+    @State private var hover: (series: Int, point: Int)?
+
+    var body: some View {
+        Canvas { ctx, _ in drawHover(ctx, axes) }
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                if case .active(let p) = phase { set(nearest(p, axes)) } else { set(nil) }
+            }
+            .gesture(SpatialTapGesture().onEnded { t in
+                guard let n = nearest(t.location, axes) else { return }
+                set(n)
+                onPick(series[n.series].id, series[n.series].points[n.point].lap)
+            })
+    }
+
+    private func set(_ n: (series: Int, point: Int)?) {
+        if n?.series != hover?.series || n?.point != hover?.point { hover = n }
     }
 
     private func drawHover(_ ctx: GraphicsContext, _ a: GraphAxes) {

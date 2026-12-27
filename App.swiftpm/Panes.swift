@@ -321,7 +321,8 @@ private struct PaneContent: View {
         switch pane.kind {
         case .tracce:
             let lanes = pane.channels.compactMap { PlotLane($0) }.filter { $0 != .delta || cmp.count > 1 }
-            TracePlot(vm: vm, cmp: cmp, lanes: lanes.isEmpty ? [.channel(.speed)] : lanes, focus: vm.focus)
+            TracePlot(vm: vm, cmp: cmp, lanes: lanes.isEmpty ? [.channel(.speed)] : lanes, focus: vm.focus,
+                      onPress: { if window.active != pane.id { window.active = pane.id } })
         case .mappa: TrackMap(cmp: cmp, cursor: vm.cursor, focus: vm.focus).background(Theme.plot)
         case .valori: ScrollView { CursorTable(cmp: cmp, cursor: vm.cursor) }
         case .dispersione:
@@ -353,11 +354,18 @@ private struct PaneContent: View {
             } else {
                 GapsPlot(vm: vm, fromReference: pane.x == "rif")
             }
-        case .qualifica: scroll { QualiSection(vm: vm, wide: wide) }.task(id: vm.epoch) { await vm.load(.qualifica) }
-        case .passo: scroll { PaceSection(vm: vm, wide: wide) }.task(id: vm.epoch) { await vm.load(.passo) }
-        case .aero: scroll { AeroSection(vm: vm, wide: wide) }.task(id: vm.epoch) { await vm.load(.aero) }
-        case .contesto: scroll { ContextSection(vm: vm, wide: wide) }.task(id: vm.epoch) { await vm.load(.contesto) }
+        case .qualifica: scroll { retry(.qualifica); QualiSection(vm: vm, wide: wide) }.task(id: vm.epoch) { await vm.load(.qualifica) }
+        case .passo: scroll { retry(.passo); PaceSection(vm: vm, wide: wide) }.task(id: vm.epoch) { await vm.load(.passo) }
+        case .aero: scroll { retry(.aero); AeroSection(vm: vm, wide: wide) }.task(id: vm.epoch) { await vm.load(.aero) }
+        case .contesto: scroll { retry(.contesto); ContextSection(vm: vm, wide: wide) }.task(id: vm.epoch) { await vm.load(.contesto) }
         default: EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private func retry(_ p: DataPart) -> some View {
+        if vm.partErrors[p] != nil {
+            Button("Riprova") { Task { await vm.load(p) } }.buttonStyle(BarButtonStyle(on: true))
         }
     }
 

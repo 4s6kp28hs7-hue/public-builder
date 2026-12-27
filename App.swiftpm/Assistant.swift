@@ -94,8 +94,12 @@ enum ClaudeAPI {
             "system": system, "tools": tools, "messages": messages,
         ]
         if fallbackPrefixes.contains(where: { model.hasPrefix($0) }) {
-            r.setValue("server-side-fallback-2026-07-01", forHTTPHeaderField: "anthropic-beta")
             body["fallbacks"] = "default"
+        }
+        // Serve anche a rileggere una storia in cui il cambio è già avvenuto
+        let handedOver = messages.contains { ($0["content"] as? [[String: Any]])?.contains { $0["type"] as? String == "fallback" } == true }
+        if body["fallbacks"] != nil || handedOver {
+            r.setValue("server-side-fallback-2026-07-01", forHTTPHeaderField: "anthropic-beta")
         }
         r.httpMethod = "POST"
         r.timeoutInterval = 300
@@ -147,6 +151,7 @@ final class Assistant: ObservableObject {
     private var history: [[String: Any]] = []
     private var sources: [String] = []
     private var task: Task<Void, Never>?
+    private var generation = 0                      // una conversazione azzerata non riceve più nulla
     private static let maxSteps = 24
 
     // MARK: Chiave
@@ -187,6 +192,9 @@ final class Assistant: ObservableObject {
 
     func reset() {
         stop()
+        generation += 1
+        busy = false
+        status = ""
         items = []
         history = []
         sources = []
@@ -208,8 +216,10 @@ final class Assistant: ObservableObject {
         items.append(ChatItem(role: .user, text: question))
         busy = true
         status = "Penso…"
+        let me = generation
         task = Task {
             await run(question, key: key)
+            guard me == generation else { return }
             busy = false
             status = ""
         }
@@ -217,7 +227,7 @@ final class Assistant: ObservableObject {
 
     private func run(_ question: String, key: String) async {
         guard let window else { return }
-        let before = history
+        let before = history, me = generation
         let tools = AssistantTools(window: window)
         let state = tools.state()
         sources += [question, state]
@@ -227,6 +237,7 @@ final class Assistant: ObservableObject {
                 var answer: Int?
                 let s = try await ClaudeAPI.stream(key: key, model: model, system: AssistantTools.instructions,
                                                    tools: AssistantTools.specs.map { $0.json }, messages: history) { event in
+                    guard me == generation else { return }
                     switch event {
                     case .text(let t):
                         if let answer { items[answer].text += t } else {
@@ -236,12 +247,16 @@ final class Assistant: ObservableObject {
                     case .tool: status = "Preparo i dati…"
                     }
                 }
-                if let answer { items[answer].unsourced = NumberCheck.unsourced(items[answer].text, sources: sources) }
+                guard me == generation else { return }
+                if let answer { items[answer].unsourced = NumberCheck.unsourced(items[answer].text, sources: sources + [AssistantTools.instructions]) }
                 switch s.stopReason {
                 case "tool_use":
                     history.append(["role": "assistant", "content": s.content])
                     var results: [[String: Any]] = []
-                    for c in s.calls { results.append(await result(of: c, tools)) }
+                    for c in s.calls {
+                        results.append(await result(of: c, tools))
+                        guard me == generation else { return }
+                    }
                     history.append(["role": "user", "content": results])
                     try Task.checkCancellation()
                     status = "Penso…"
@@ -260,6 +275,7 @@ final class Assistant: ObservableObject {
             }
             note("Mi sono fermato dopo \(Self.maxSteps) passaggi. Scrivi “continua” per andare avanti.")
         } catch {
+            guard me == generation else { return }
             history = before                        // una domanda a metà non resta nella conversazione
             if error is CancellationError || (error as? URLError)?.code == .cancelled {
                 note("Interrotto.")
@@ -285,7 +301,9 @@ final class Assistant: ObservableObject {
         }
         if let p = ToolInput.problem(input, schema: spec.schema) { return fail(p) }
         status = spec.doing + "…"
+        let me = generation
         let r = await tools.run(c.name, input)
+        guard me == generation else { return fail("Interrotto dall'utente.") }
         if r.failed { return fail(r.text) }
         items.append(ChatItem(role: .tool, text: r.label, again: r.again))
         sources.append(r.text)

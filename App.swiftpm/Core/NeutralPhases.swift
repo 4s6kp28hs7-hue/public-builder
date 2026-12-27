@@ -20,7 +20,7 @@ enum NeutralPhases {
         }
         for m in messages {
             let t = m.text.uppercased()
-            if t.contains("RED FLAG") {
+            if t.hasPrefix("RED FLAG") {        // non "CHEQUERED FLAG", né "… RED FLAG INFRINGEMENT"
                 close(m.lap)
                 open = (.red, m.lap)
             } else if t.contains("VIRTUAL SAFETY CAR DEPLOYED") || t.hasPrefix("VSC DEPLOYED") {
