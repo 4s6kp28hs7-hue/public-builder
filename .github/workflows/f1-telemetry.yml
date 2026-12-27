@@ -13,7 +13,7 @@ concurrency:
 jobs:
   build:
     runs-on: macos-26
-    timeout-minutes: 40
+    timeout-minutes: 55
     env:
       PROJ: App.swiftpm
     steps:
@@ -85,7 +85,8 @@ jobs:
         run: |
           gh release delete f1-telemetry --cleanup-tag --yes 2>/dev/null || true
           gh release create f1-telemetry "$RUNNER_TEMP/ipa/F1Telemetry.ipa" --target "$GITHUB_SHA" --latest=false \
-            --title "F1 Telemetry ${{ github.run_number }} (non è Idle Pro)" --notes "$(git log -1 --pretty=%s)"
+            --title "Flowvis ${{ github.run_number }} (non è Idle Pro)" \
+            --notes "$(git log -1 --pretty=%s). App personale non ufficiale, non legata a Formula 1. Dati nelle schermate: OpenF1, CC BY-NC-SA 4.0."
       - name: Fotografa
         run: |
           APP=$(find "$RUNNER_TEMP/sim/Build/Products" -name "*.app" -maxdepth 3 | head -1)
@@ -123,6 +124,17 @@ jobs:
           shoot ingegnere 25 "$BIG" 7-ingegnere
           shoot sessioni 15 "$BIG" 8-sessioni
           shoot cerca 20 "$BIG" 9-cerca
+          shoot menu 20 "$BIG" 12-menu
+          shoot sottomenu 20 "$BIG" 13-sottomenu
+          shoot destro 20 "$BIG" 14-destro
+          shoot canali 20 "$BIG" 15-canali
+          shoot spiega 20 "$BIG" 16-spiega
+          shoot comesiusa 15 "$BIG" 17-comesiusa
+          shoot condividi 25 "$BIG" 18-condividi
+          shoot largo 20 "$BIG" 19-largo
+          shoot assetto 25 "$BIG" 20-assetto
+          shoot sessione 25 "$BIG" 21-sessione
+          shoot replay 70 "$BIG" 22-replay
           shoot base 60 "$MINI" 10-mini-verticale
           shoot chiave 15 "$MINI" 11-mini-chiave
           ls -la "$RUNNER_TEMP/foto"

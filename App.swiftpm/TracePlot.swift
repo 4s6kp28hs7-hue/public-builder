@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 
 // MARK: - Il grafico della telemetria: più canali, un solo asse e un solo cursore
 // Due disegni separati: le curve (cambiano con zoom e selezione) e il cursore (cambia col puntatore).
@@ -119,6 +118,7 @@ struct TracePlot: View {
     let lanes: [PlotLane]
     @ObservedObject var focus: FocusModel
     var onPress: () -> Void = {}
+    @Environment(\.desk) private var desk
 
     var body: some View {
         let model = PlotModel(cmp: cmp, range: focus.range ?? 0...cmp.length, lanes: lanes)
@@ -128,15 +128,19 @@ struct TracePlot: View {
                 Canvas { ctx, _ in PlotPainter(model: model, geo: geo, kind: focus.kind).draw(ctx) }
                 PlotCursor(model: model, geo: geo, cursor: vm.cursor)
                 input(geo)
+                    .accessibilityElement()
+                    .accessibilityIdentifier("telemetry.plot")
+                    .accessibilityLabel(spoken)
+                    .accessibilityAdjustableAction { step(by: $0 == .increment ? 10 : -10) }
+                    .accessibilityAction(named: "Altre azioni") { openMenu(vm.cursor.value ?? 0, CGPoint(x: 200, y: 200)) }
+                LaneSpots(model: model, geo: geo)
             }
         }
         .background(Theme.plot)
         .clipped()
-        .accessibilityElement()
-        .accessibilityIdentifier("telemetry.plot")
-        .accessibilityLabel("Grafico della telemetria: " + cmp.traces.map { $0.fullName }.joined(separator: ", "))
-        .accessibilityAdjustableAction { step(by: $0 == .increment ? 10 : -10) }
     }
+
+    private var spoken: String { "Grafico della telemetria: " + cmp.traces.map { $0.fullName }.joined(separator: ", ") }
 
     private func step(by n: Int) {
         let r = focus.range ?? 0...cmp.length
@@ -164,35 +168,78 @@ struct TracePlot: View {
             onPan: { dx in focus.pan(by: -Double(dx / geo.width) * geo.span, length: length) },
             onReset: { focus.reset() },
             onStep: { step(by: $0) },
-            menu: { menu(at: geo.distance($0)) },
+            onMenu: { x, p in openMenu(geo.distance(x), p) },
             onPress: onPress)
     }
 
-    private func menu(at d: Double) -> UIMenu {
-        var items: [UIMenuElement] = []
-        let length = cmp.length
+    private func openMenu(_ d: Double, _ p: CGPoint) {
+        desk?.open(at: CGRect(origin: p, size: .zero)) { menu(at: d) }
+    }
+
+    private func menu(at d: Double) -> [DeskItem] {
+        let length: Double = cmp.length
+        var items: [DeskItem] = []
         if let c = cmp.corners.min(by: { abs($0.distance - d) < abs($1.distance - d) }) {
-            let zone = cmp.grid[c.lo] - 150...cmp.grid[c.hi] + 150
-            items.append(UIAction(title: "Ingrandisci la curva \(c.label)", image: UIImage(systemName: "plus.magnifyingglass")) { _ in
-                focus.set(zone, label: "Curva \(c.label)", length: length)
-            })
+            let zone: ClosedRange<Double> = cmp.grid[c.lo] - 150...cmp.grid[c.hi] + 150
+            items.append(DeskItem("Ingrandisci la curva \(c.label)") { focus.set(zone, label: "Curva \(c.label)", length: length) })
         }
         if cmp.sectorMarks.count == 2 {
-            let edges = [0, cmp.sectorMarks[0], cmp.sectorMarks[1], length]
-            let i = d < edges[1] ? 0 : d < edges[2] ? 1 : 2
-            items.append(UIAction(title: "Ingrandisci il settore \(i + 1)", image: UIImage(systemName: "flag")) { _ in
-                focus.set(edges[i]...edges[i + 1], label: "S\(i + 1)", length: length)
-            })
+            let edges: [Double] = [0, cmp.sectorMarks[0], cmp.sectorMarks[1], length]
+            let i: Int = d < edges[1] ? 0 : d < edges[2] ? 1 : 2
+            items.append(DeskItem("Ingrandisci il settore \(i + 1)") { focus.set(edges[i]...edges[i + 1], label: "S\(i + 1)", length: length) })
         }
-        items.append(UIAction(title: "Giro intero", image: UIImage(systemName: "arrow.left.and.right"),
-                              attributes: focus.range == nil ? .disabled : []) { _ in focus.reset() })
-        let others = vm.selected.dropFirst()
-        if !others.isEmpty {
-            items.append(UIMenu(title: "Riferimento", image: UIImage(systemName: "scope"), children: others.map { drv in
-                UIAction(title: drv.label) { _ in vm.makeReference(drv) }
-            }))
+        items.append(DeskItem("Giro intero", detail: "⌘0", enabled: focus.range != nil) { focus.reset() })
+        items.append(.separator)
+        items.append(.submenu("Evidenzia", zoneItems(focus)))
+        let others: [Driver] = Array(vm.selected.dropFirst())
+        items.append(.submenu("Riferimento", enabled: !others.isEmpty, vm.selected.map { drv in
+            DeskItem(drv.label, checked: drv == vm.selected.first) { vm.makeReference(drv) }
+        }))
+        return items
+    }
+}
+
+/// Le voci di "Evidenzia", comuni alla barra e al clic destro.
+func zoneItems(_ focus: FocusModel) -> [DeskItem] {
+    [DeskItem("Niente", checked: focus.kind == nil) { focus.kind = nil }, .separator]
+        + ZoneKind.allCases.map { k in DeskItem(k.title, checked: focus.kind == k) { focus.kind = k } }
+}
+
+/// Il nome di ogni corsia si può premere: spiega la grandezza.
+private struct LaneSpots: View {
+    let model: PlotModel
+    let geo: PlotGeometry
+
+    var body: some View {
+        ForEach(model.lanes.indices, id: \.self) { i in
+            let spot = TermSpot(text: model.lanes[i].title, term: model.lanes[i].kind.term, size: 10)
+            spot.position(x: 5 + spot.width / 2, y: geo.rects[i].minY - PlotGeometry.header / 2)
         }
-        return UIMenu(children: items)
+    }
+}
+
+extension PlotLane {
+    var term: Term {
+        switch self {
+        case .delta: return .delta
+        case .channel(let c): return c.term
+        }
+    }
+}
+
+/// Le stesse curve senza puntatore, per le immagini.
+struct TraceImage: View {
+    let cmp: Comparison
+    let lanes: [PlotLane]
+    let range: ClosedRange<Double>?
+    let kind: ZoneKind?
+
+    var body: some View {
+        let model = PlotModel(cmp: cmp, range: range ?? 0...cmp.length, lanes: lanes)
+        GeometryReader { g in
+            let geo = PlotGeometry(size: g.size, model: model)
+            Canvas { ctx, _ in PlotPainter(model: model, geo: geo, kind: kind).draw(ctx) }
+        }
     }
 }
 
@@ -234,13 +281,13 @@ struct PlotPainter {
     }
 
     private func frame(_ ctx: GraphicsContext, _ lane: PlotModel.Lane, _ r: CGRect) {
-        ctx.draw(Text(lane.title).font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary),
+        ctx.draw(Text(lane.title).font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.dim),
                  at: CGPoint(x: 8, y: r.minY - PlotGeometry.header / 2), anchor: .leading)
         for v in ticks(lane, r) {
             let y = geo.y(v, lane.domain, r)
             let zero = (lane.kind == .delta || lane.kind == .channel(.accel)) && abs(v) < 1e-9
             line(ctx, CGPoint(x: r.minX, y: y), CGPoint(x: r.maxX, y: y), zero ? .white.opacity(0.3) : Theme.grid)
-            ctx.draw(Text(label(v, lane)).font(.system(size: 9)).monospacedDigit().foregroundStyle(.secondary),
+            ctx.draw(Text(label(v, lane)).font(.system(size: 9)).monospacedDigit().foregroundStyle(Theme.dim),
                      at: CGPoint(x: r.minX - 5, y: y), anchor: .trailing)
         }
         line(ctx, CGPoint(x: 0, y: r.maxY + 5), CGPoint(x: geo.size.width, y: r.maxY + 5), Theme.line)
@@ -323,7 +370,7 @@ struct PlotPainter {
         }
         for d in PlotMath.ticks(model.range.lowerBound, model.range.upperBound, count: max(2, Int(geo.width / 90))) {
             let text = geo.span < 2000 ? String(format: "%.0f m", d) : String(format: "%.1f km", d / 1000)
-            ctx.draw(Text(text).font(.system(size: 9)).monospacedDigit().foregroundStyle(.secondary),
+            ctx.draw(Text(text).font(.system(size: 9)).monospacedDigit().foregroundStyle(Theme.dim),
                      at: CGPoint(x: geo.x(d), y: bottom + 19))
         }
     }

@@ -4,7 +4,8 @@ import UIKit
 // MARK: - Puntatore, rotella, trackpad, tocco e tastiera sopra un grafico
 // SwiftUI non dà la rotella né distingue mouse e dito: qui ogni gesto ha il suo riconoscitore.
 //   passaggio e dito: cursore · trascinare col mouse: seleziona · rotella e pizzico: zoom
-//   ⇧ rotella, scorrimento orizzontale o due dita: sposta · doppio clic: giro intero · clic destro: menu
+//   ⇧ rotella, scorrimento orizzontale o due dita: sposta · doppio clic: giro intero
+//   clic destro o tocco prolungato: il nostro menu (DeskMenu)
 
 struct PlotInput: UIViewRepresentable {
     var onCursor: (CGFloat) -> Void
@@ -13,7 +14,7 @@ struct PlotInput: UIViewRepresentable {
     var onPan: (CGFloat) -> Void                            // punti verso destra
     var onReset: () -> Void
     var onStep: (Int) -> Void                               // frecce
-    var menu: (CGFloat) -> UIMenu?
+    var onMenu: (CGFloat, CGPoint) -> Void                  // punto nel grafico, punto nella finestra
     var onPress: () -> Void = {}                            // clic: il pannello diventa quello attivo
 
     func makeUIView(context: Context) -> PlotInputView {
@@ -25,7 +26,7 @@ struct PlotInput: UIViewRepresentable {
     func updateUIView(_ v: PlotInputView, context: Context) { v.owner = self }
 }
 
-final class PlotInputView: UIView, UIContextMenuInteractionDelegate, UIGestureRecognizerDelegate {
+final class PlotInputView: UIView, UIGestureRecognizerDelegate {
     var owner: PlotInput?
     private var dragStart: CGFloat?
 
@@ -38,6 +39,7 @@ final class PlotInputView: UIView, UIContextMenuInteractionDelegate, UIGestureRe
 
         let mouse = UIPanGestureRecognizer(target: self, action: #selector(mouseDrag(_:)))
         mouse.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+        mouse.delegate = self
         addGestureRecognizer(mouse)
 
         let finger = UIPanGestureRecognizer(target: self, action: #selector(fingerDrag(_:)))
@@ -67,7 +69,12 @@ final class PlotInputView: UIView, UIContextMenuInteractionDelegate, UIGestureRe
         // Il clic singolo non aspetta il doppio: porta solo il cursore
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped(_:))))
 
-        addInteraction(UIContextMenuInteraction(delegate: self))
+        let right = UITapGestureRecognizer(target: self, action: #selector(rightClicked(_:)))
+        SecondaryClick.prepare(right)
+        addGestureRecognizer(right)
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
+        HoldPress.prepare(hold)
+        addGestureRecognizer(hold)
     }
 
     required init?(coder: NSCoder) { nil }
@@ -135,11 +142,20 @@ final class PlotInputView: UIView, UIContextMenuInteractionDelegate, UIGestureRe
         g.scale = 1
     }
 
-    func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
-                                configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
-        guard let menu = owner?.menu(location.x) else { return nil }
-        owner?.onCursor(location.x)
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
+    @objc private func rightClicked(_ g: UITapGestureRecognizer) { if g.state == .ended { menu(g) } }
+
+    @objc private func held(_ g: UILongPressGestureRecognizer) { if g.state == .began { menu(g) } }
+
+    private func menu(_ g: UIGestureRecognizer) {
+        owner?.onPress()
+        let x: CGFloat = g.location(in: self).x
+        owner?.onCursor(x)
+        owner?.onMenu(x, g.location(in: nil))
+    }
+
+    /// Trascinare col pulsante destro non seleziona un tratto.
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive event: UIEvent) -> Bool {
+        !event.buttonMask.contains(.secondary)
     }
 
     // Frecce: solo dopo un clic sul grafico, così non rubano i tasti ai campi di testo

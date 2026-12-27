@@ -23,7 +23,7 @@ enum Probe {
             vm.cursor.value = 2100
         case "cerca": window.showPalette = true
         case "sessioni": window.showSessions = true
-        case "guida", "energia", "qualifica": sheet(scene.capitalized)
+        case "guida", "energia", "qualifica", "assetto", "sessione": sheet(scene.capitalized)
         case "gara":
             sheet("Gara")
             let catalog = Catalog.shared
@@ -45,6 +45,33 @@ enum Probe {
                 ChatItem(role: .tool, text: m.label, again: m.again),
             ])
         case "chiave": window.showAssistant = true
+        case "replay": await replayProbe(window)
+        case "comesiusa": window.desk.panel = .howTo("")
+        case "largo":
+            window.sideWidth = 360
+        case "menu", "sottomenu", "destro", "spiega", "condividi", "canali": await desk(scene, window)
+        default: break
+        }
+    }
+
+    /// Menu, schede e immagini, aperti accanto al primo pannello come farebbe un clic.
+    @MainActor
+    private static func desk(_ scene: String, _ window: WindowState) async {
+        try? await Task.sleep(nanoseconds: 1_500_000_000)       // i pannelli devono aver detto dove stanno
+        guard let pane = window.book.sheet.root.panes.first, let r = window.frames[pane.id] else { return }
+        let more = CGRect(x: r.maxX - 74, y: r.minY, width: 24, height: Theme.paneBar)
+        switch scene {
+        case "menu": window.desk.open(at: more) { window.paneItems(pane.id, at: { more }) }
+        case "sottomenu":
+            window.desk.open(at: more) { window.paneItems(pane.id, at: { more }) }
+            if let i = window.desk.items.firstIndex(where: { $0.text == "Sostituisci con" }) { window.desk.choose(0, i, first: true) }
+        case "destro":
+            if let d = window.vm.drivers.dropFirst(4).first {
+                window.desk.open(at: CGRect(x: 120, y: 320, width: 0, height: 0)) { driverMenu(window.vm, d) }
+            }
+        case "canali": window.desk.open(at: CGRect(x: r.minX + 80, y: r.minY, width: 50, height: Theme.paneBar)) { window.optionItems(pane.id) }
+        case "spiega": window.desk.explain(.delta, at: CGRect(x: r.minX + 5, y: r.midY, width: 90, height: 15))
+        case "condividi": window.share(pane)
         default: break
         }
     }

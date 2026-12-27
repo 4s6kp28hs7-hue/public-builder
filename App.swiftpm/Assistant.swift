@@ -1,127 +1,5 @@
 import Foundation
-import Security
 import SwiftUI
-
-// MARK: - La chiave dell'utente, solo nel Portachiavi
-
-enum KeyStore {
-    private static let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                              kSecAttrService as String: "telemetria.ia",
-                                              kSecAttrAccount as String: "anthropic"]
-
-    static func read() -> String? {
-        var q = base
-        q[kSecReturnData as String] = true
-        var out: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
-        return String(data: d, encoding: .utf8)
-    }
-
-    @discardableResult
-    static func write(_ value: String) -> Bool {
-        delete()
-        var q = base
-        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        q[kSecValueData as String] = Data(value.utf8)
-        return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
-    }
-
-    static func delete() { SecItemDelete(base as CFDictionary) }
-}
-
-// MARK: - Messages API
-
-struct ClaudeError: LocalizedError {
-    let status: Int
-    let message: String
-    var errorDescription: String? { message }
-
-    static func from(_ status: Int, _ body: Data) -> ClaudeError {
-        let o = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
-        let text = (o?["error"] as? [String: Any])?["message"] as? String ?? ""
-        switch status {
-        case 401: return .init(status: status, message: "La chiave non è valida o è stata revocata.")
-        case 403: return .init(status: status, message: "La chiave non ha accesso a questo modello.")
-        case 429: return .init(status: status, message: "Troppe richieste o credito al limite: riprova tra un minuto. \(text)")
-        case 500...: return .init(status: status, message: "Il servizio è sovraccarico: riprova tra poco.")
-        default: return .init(status: status, message: text.isEmpty ? "Errore \(status)." : text)
-        }
-    }
-}
-
-struct ClaudeModel: Identifiable, Equatable {
-    let id: String
-    let name: String
-}
-
-enum ClaudeAPI {
-    static let defaultModel = "claude-opus-5-6"
-
-    private static func request(_ path: String, key: String) -> URLRequest? {
-        guard let url = URL(string: "https://api.anthropic.com/v1/" + path) else { return nil }
-        var r = URLRequest(url: url)
-        r.setValue(key, forHTTPHeaderField: "x-api-key")
-        r.setValue("2026-10-21", forHTTPHeaderField: "anthropic-version")
-        return r
-    }
-
-    /// I modelli che la chiave può usare, letti dal servizio: i nomi cambiano. Solo quelli con ragionamento adattivo.
-    static func models(key: String) async throws -> [ClaudeModel] {
-        guard let r = request("models?limit=100", key: key) else { return [] }
-        let (data, response) = try await URLSession.shared.data(for: r)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard status == 200 else { throw ClaudeError.from(status, data) }
-        let o = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        return (o?["data"] as? [[String: Any]] ?? []).compactMap { m in
-            guard let id = m["id"] as? String,
-                  let caps = m["capabilities"] as? [String: Any],
-                  let types = (caps["thinking"] as? [String: Any])?["types"] as? [String: Any],
-                  (types["adaptive"] as? [String: Any])?["supported"] as? Bool == true else { return nil }
-            return ClaudeModel(id: id, name: m["display_name"] as? String ?? id)
-        }
-    }
-
-    /// Questi modelli possono rifiutare una richiesta innocua: il servizio la passa da solo a un altro modello.
-    private static let fallbackPrefixes = ["claude-opus-5", "claude-sonnet-5-5", "claude-sonnet-5-6", "claude-fable-5-1", "claude-fable-5-2"]
-
-    static func stream(key: String, model: String, system: String, tools: [[String: Any]], messages: [[String: Any]],
-                       onEvent: @MainActor (ClaudeStream.Event) -> Void) async throws -> ClaudeStream {
-        guard var r = request("messages", key: key) else { throw ClaudeError(status: 0, message: "Indirizzo non valido.") }
-        var body: [String: Any] = [
-            "model": model, "max_tokens": 32_000, "stream": true,
-            "thinking": ["type": "adaptive"], "output_config": ["effort": "medium"],
-            "cache_control": ["type": "ephemeral"],
-            "system": system, "tools": tools, "messages": messages,
-        ]
-        if fallbackPrefixes.contains(where: { model.hasPrefix($0) }) {
-            body["fallbacks"] = "default"
-        }
-        // Serve anche a rileggere una storia in cui il cambio è già avvenuto
-        let handedOver = messages.contains { ($0["content"] as? [[String: Any]])?.contains { $0["type"] as? String == "fallback" } == true }
-        if body["fallbacks"] != nil || handedOver {
-            r.setValue("server-side-fallback-2026-07-01", forHTTPHeaderField: "anthropic-beta")
-        }
-        r.httpMethod = "POST"
-        r.timeoutInterval = 300
-        r.setValue("application/json", forHTTPHeaderField: "content-type")
-        r.httpBody = try JSONSerialization.data(withJSONObject: body, options: .sortedKeys)
-        let (bytes, response) = try await URLSession.shared.bytes(for: r)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if status != 200 {
-            var data = Data()
-            for try await b in bytes.prefix(20_000) { data.append(b) }
-            throw ClaudeError.from(status, data)
-        }
-        var s = ClaudeStream()
-        for try await line in bytes.lines {
-            if let e = try s.feed(line) { await onEvent(e) }
-            if s.finished { break }
-        }
-        try Task.checkCancellation()
-        guard s.finished else { throw ClaudeError(status: 0, message: "La risposta si è interrotta a metà.") }
-        return s
-    }
-}
 
 // MARK: - La conversazione
 
@@ -134,58 +12,163 @@ struct ChatItem: Identifiable {
     var again: (() -> Void)?                // rifà vedere ciò che lo strumento ha aperto
 }
 
+/// Chi risponde adesso.
+enum AIEngine: Equatable {
+    case provider(ProviderEndpoint)
+    case device
+}
+
 @MainActor
 final class Assistant: ObservableObject {
     @Published private(set) var items: [ChatItem] = []
     @Published private(set) var busy = false
     @Published private(set) var status = ""
-    @Published private(set) var hasKey = KeyStore.read() != nil
-    @Published private(set) var models: [ClaudeModel] = []
+    @Published private(set) var hasKey = false                      // il fornitore scelto è pronto
+    @Published private(set) var provider: AIProvider
+    @Published private(set) var ready: Set<AIProvider> = []         // fornitori già attivati
+    @Published private(set) var models: [AIModel] = []
     @Published var draft = ""
-    @Published var model = UserDefaults.standard.string(forKey: "modelloIA") ?? ClaudeAPI.defaultModel {
-        didSet { UserDefaults.standard.set(model, forKey: "modelloIA") }
+    @Published var model: String {
+        didSet {
+            defaults.set(model, forKey: Self.modelKey(provider))
+            // Il ragionamento di un modello non vale per un altro. Solo Anthropic sa rileggerlo
+            if model != oldValue, provider.format != .messages, !history.isEmpty { reset() }
+        }
     }
 
     weak var window: WindowState?
-    /// Solo aggiunte: riscrivere il passato invalida il ragionamento già firmato.
+    /// Nel formato del fornitore. Solo aggiunte: riscrivere il passato invalida il ragionamento già firmato.
     private var history: [[String: Any]] = []
     private var sources: [String] = []
     private var task: Task<Void, Never>?
     private var generation = 0                      // una conversazione azzerata non riceve più nulla
+    private var waiting: (pane: PaneKind, snapshot: String?)?       // chiesto prima di avere un fornitore
+    private let defaults = UserDefaults.standard
     private static let maxSteps = 24
 
-    // MARK: Chiave
+    init() {
+        let p = UserDefaults.standard.string(forKey: "fornitoreIA").flatMap { AIProvider(rawValue: $0) } ?? .anthropic
+        provider = p
+        model = UserDefaults.standard.string(forKey: Self.modelKey(p)) ?? p.defaultModel
+        refresh()
+    }
 
-    func saveKey(_ text: String) async -> String? {
+    // MARK: Chi risponde
+
+    /// "modelloIA" è il nome usato quando c'era solo Anthropic.
+    private static func modelKey(_ p: AIProvider) -> String { p == .anthropic ? "modelloIA" : "modelloIA." + p.rawValue }
+
+    /// Il fornitore scelto se è pronto, altrimenti il modello del dispositivo se c'è.
+    var engine: AIEngine? {
+        if hasKey, let e = endpoint(provider) { return .provider(e) }
+        return DeviceEngineer.problem == nil ? .device : nil
+    }
+
+    var isConnected: Bool { engine != nil }
+
+    /// Prima di parlare serve la vista di impostazione: nessuno risponde, o manca il modello.
+    var needsSetup: Bool { engine == nil || (hasKey && model.isEmpty) }
+
+    var engineName: String {
+        switch engine {
+        case .provider(let e): return e.provider == .custom ? e.host : e.provider.title
+        case .device: return DeviceEngineer.name
+        case nil: return "Nessuno"
+        }
+    }
+
+    /// L'indirizzo scritto dall'utente, vuoto per i fornitori che ne hanno uno fisso.
+    func address(_ p: AIProvider) -> String { defaults.string(forKey: "indirizzoIA." + p.rawValue) ?? "" }
+
+    private func endpoint(_ p: AIProvider) -> ProviderEndpoint? { try? ProviderEndpoint(p, address: address(p)) }
+
+    private func refresh() {
+        ready = Set(AIProvider.allCases.filter { p in
+            guard let e = endpoint(p) else { return false }
+            return !p.needsKey || KeyStore.read(e.account) != nil
+        })
+        hasKey = ready.contains(provider)
+    }
+
+    /// Passa a un fornitore già attivato. La storia di uno non vale per l'altro: si ricomincia.
+    func choose(_ p: AIProvider) {
+        guard p != provider else { return }
+        reset()
+        models = []
+        provider = p
+        defaults.set(p.rawValue, forKey: "fornitoreIA")
+        model = defaults.string(forKey: Self.modelKey(p)) ?? p.defaultModel
+        refresh()
+    }
+
+    /// Verifica, salva e sceglie. Va chiamata solo da un pulsante accanto al testo che dice chi riceve i dati: è il consenso.
+    /// Restituisce che cosa non va, nil se è andata bene.
+    func connect(_ p: AIProvider, key text: String, address: String = "") async -> String? {
         let key = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { return "Incolla la chiave." }
+        guard !key.isEmpty || !p.needsKey else { return "Incolla la chiave." }
+        guard key.allSatisfy({ $0.isASCII && !$0.isWhitespace }) else { return "La chiave contiene spazi o caratteri non validi: copiala di nuovo." }
+        let list: [AIModel], e: ProviderEndpoint
         do {
-            models = try await ClaudeAPI.models(key: key)
+            e = try ProviderEndpoint(p, address: address)
+            list = try await AIClient.models(e, key: key.isEmpty ? nil : key)
         } catch {
             return error.localizedDescription
         }
-        guard KeyStore.write(key) else { return "Il Portachiavi non ha accettato la chiave." }
-        hasKey = true
+        if let old = endpoint(p), old.account != e.account { KeyStore.delete(old.account) }
+        if key.isEmpty { KeyStore.delete(e.account) } else if !KeyStore.write(key, e.account) { return "Il Portachiavi non ha accettato la chiave." }
+        if p == provider { reset() }                // chiave o indirizzo nuovi: anche chi riceve può essere cambiato
+        if p.hasOwnAddress { defaults.set(e.base, forKey: "indirizzoIA." + p.rawValue) }
+        choose(p)
+        refresh()
+        models = list
         fixModel()
         return nil
     }
 
-    func removeKey() {
-        stop()
-        KeyStore.delete()
-        hasKey = false
-        models = []
+    func disconnect(_ p: AIProvider) {
+        if p == provider { reset() }
+        if let e = endpoint(p) { KeyStore.delete(e.account) }
+        defaults.removeObject(forKey: "indirizzoIA." + p.rawValue)
+        if p == provider { models = [] }
+        refresh()
     }
 
+    /// Una richiesta vera e piccola: il modello risponde e usa gli strumenti?
+    func test() async -> (ok: Bool, text: String) {
+        guard hasKey, let e = endpoint(provider) else { return (false, "Attiva prima un fornitore.") }
+        guard !model.isEmpty else { return (false, "Scegli un modello.") }
+        let tool = ToolDefinition(name: "prova_collegamento", description: "Conferma che gli strumenti funzionano.",
+                                  parameters: ["type": "object", "properties": ["numero": ["type": "integer", "description": "Il numero ricevuto"]],
+                                               "required": ["numero"], "additionalProperties": false])
+        do {
+            let t = try await AIClient.stream(e, key: KeyStore.read(e.account), model: model, system: "Sei una prova di collegamento.", tools: [tool],
+                                              history: [e.user("Chiama lo strumento prova_collegamento con numero 7. Non scrivere altro.")], timeout: 90) { _ in }
+            let used = t.calls.contains { $0.name == tool.name && ($0.input?["numero"] as? NSNumber)?.intValue == 7 }
+            return used ? (true, "Funziona: \(model) risponde e usa gli strumenti.")
+                : (false, "\(model) risponde ma non ha usato lo strumento di prova: l'ingegnere potrebbe non leggere i dati. Meglio un altro modello.")
+        } catch {
+            return (false, error.localizedDescription)
+        }
+    }
+
+    // Usate dalla vista attuale
+    func saveKey(_ text: String) async -> String? { await connect(provider, key: text, address: address(provider)) }
+    func removeKey() { disconnect(provider) }
+
     func loadModels() async {
-        guard models.isEmpty, let key = KeyStore.read(), let list = try? await ClaudeAPI.models(key: key) else { return }
+        refresh()                                   // un'altra finestra può aver cambiato le chiavi
+        let p = provider
+        guard hasKey, models.isEmpty, let e = endpoint(p),
+              let list = try? await AIClient.models(e, key: KeyStore.read(e.account)), p == provider else { return }
         models = list
         fixModel()
     }
 
+    /// Si tiene la scelta se esiste ancora. Senza un predefinito sceglie l'utente, a meno che ce ne sia uno solo.
     private func fixModel() {
         guard !models.isEmpty, !models.contains(where: { $0.id == model }) else { return }
-        model = models.first { $0.id == ClaudeAPI.defaultModel }?.id ?? models[0].id
+        let fallback = provider == .anthropic || models.count == 1 ? models[0].id : ""
+        model = models.first { $0.id == provider.defaultModel }?.id ?? fallback
     }
 
     // MARK: Domande
@@ -208,35 +191,129 @@ final class Assistant: ObservableObject {
         let question = text.trimmingCharacters(in: .whitespacesAndNewlines)
         window?.showAssistant = true
         guard !question.isEmpty else { return }
-        guard hasKey, !busy, let key = KeyStore.read() else {
-            draft = question                        // si manda quando la chiave c'è o la risposta è finita
+        guard let engine = usable() else {
+            draft = question                        // si manda quando c'è chi risponde o la risposta è finita
             return
         }
         draft = ""
-        items.append(ChatItem(role: .user, text: question))
+        start(question) { me in
+            switch engine {
+            case .provider(let e): await self.run(question, e, brief: nil, me)
+            case .device:
+                // Senza strumenti: i dati sono quelli del pannello su cui si lavora
+                let w = self.window
+                let kind = w?.book.sheet.root.panes.first { $0.id == w?.target }?.kind ?? .confronto
+                guard !Self.replayPanes.contains(kind) else {
+                    self.note("Qui il modello del dispositivo spiega un pannello alla volta: usa il pulsante Ingegnere del pannello.")
+                    return
+                }
+                await self.runDevice(question, await self.data(kind, nil), me)
+            }
+        }
+    }
+
+    /// Mostrano una gara a metà: i dati li dà chi conosce l'orologio, altrimenti si rivelerebbe il finale.
+    private static let replayPanes: [PaneKind] = [.classifica, .auto, .cerchio, .cronaca]
+
+    /// Il pulsante Ingegnere di un pannello. `snapshot`: i dati a quell'istante, per i pannelli del replay (PaneBrief.replay).
+    func explain(pane kind: PaneKind, snapshot: String? = nil) {
+        window?.showAssistant = true
+        guard !busy else { return }
+        guard let engine = usable() else {
+            waiting = (kind, snapshot)
+            return
+        }
+        waiting = nil
+        let question = "Spiegami il pannello “\(kind.title)”: che cosa mostra, la cosa più importante che si vede e che cosa guardare dopo."
+        start("Spiega: \(kind.title)") { me in
+            let d = await self.data(kind, snapshot)
+            guard me == self.generation else { return }
+            switch engine {
+            case .provider(let e): await self.run(question, e, brief: d, isolated: snapshot != nil, me)
+            case .device: await self.runDevice(question, d, me)
+            }
+        }
+    }
+
+    /// Dopo aver attivato un fornitore: manda ciò che era stato chiesto prima.
+    func resume() {
+        guard !busy, engine != nil else { return }
+        if let w = waiting { explain(pane: w.pane, snapshot: w.snapshot) } else if !draft.isEmpty { ask(draft) }
+    }
+
+    private func usable() -> AIEngine? {
+        guard !busy, let e = engine else { return nil }
+        guard case .provider = e, model.isEmpty else { return e }
+        let t = "Scegli prima un modello di \(provider.title)."
+        if items.last?.text != t { note(t) }
+        return nil
+    }
+
+    private func start(_ shown: String, _ work: @escaping @MainActor (Int) async -> Void) {
+        items.append(ChatItem(role: .user, text: shown))
         busy = true
-        status = "Penso…"
+        status = "Preparo i dati…"
         let me = generation
         task = Task {
-            await run(question, key: key)
+            await work(me)
             guard me == generation else { return }
             busy = false
             status = ""
         }
     }
 
-    private func run(_ question: String, key: String) async {
-        guard let window else { return }
-        let before = history, me = generation
+    private func data(_ kind: PaneKind, _ snapshot: String?) async -> ToolOutcome {
+        if let snapshot { return ToolOutcome(text: snapshot) }
+        guard let window else { return .fail("Finestra chiusa.") }
+        if Self.replayPanes.contains(kind) { return .fail("Avvia il replay: questo pannello si spiega con i dati dell'istante che stai guardando.") }
+        return await AssistantTools(window: window).brief(kind)
+    }
+
+    // MARK: Sul dispositivo
+
+    private func runDevice(_ question: String, _ d: ToolOutcome, _ me: Int) async {
+        guard me == generation else { return }
+        guard !d.failed else { return note(d.text) }
+        status = "Penso…"
+        var answer: Int?
+        do {
+            try await DeviceEngineer.answer(question, data: d.text) { text in
+                guard me == generation else { return }
+                if let answer { items[answer].text = text } else {
+                    items.append(ChatItem(role: .answer, text: text))
+                    answer = items.count - 1
+                }
+            }
+            guard me == generation else { return }
+            if let answer { items[answer].unsourced = NumberCheck.unsourced(items[answer].text, sources: [question, d.text]) }
+        } catch {
+            guard me == generation else { return }
+            explainFailure(error, question: nil)
+        }
+    }
+
+    // MARK: Con un fornitore
+
+    /// `brief`: dati già pronti. `isolated`: una domanda a sé, senza strumenti e senza storia, per non svelare il seguito di un replay.
+    private func run(_ question: String, _ e: ProviderEndpoint, brief: ToolOutcome?, isolated: Bool = false, _ me: Int) async {
+        guard let window, me == generation else { return }
+        if let brief, brief.failed { return note(brief.text) }
+        let before = history, key = KeyStore.read(e.account)
         let tools = AssistantTools(window: window)
-        let state = tools.state()
-        sources += [question, state]
-        history.append(["role": "user", "content": [["type": "text", "text": "<stato_app>\n\(state)\n</stato_app>\n\n\(question)"]]])
+        let state = isolated ? "Replay in corso: si conosce solo ciò che è successo fino a questo istante. Per questa domanda non hai strumenti: bastano i dati qui sotto." : tools.state()
+        if isolated { history = [] }
+        var text = "<stato_app>\n\(state)\n</stato_app>\n\n"
+        if let brief { text += "<dati_pannello>\n\(PaneBrief.fit(brief.text, characters: 24_000))\n</dati_pannello>\n\n" }
+        sources += [question, state, brief?.text ?? ""]
+        history.append(e.user(text + question))
+        defer { if isolated, me == generation { history = before } }
+        status = "Penso…"
+        var worked = false                          // ha usato almeno uno strumento: può finire anche senza parole
         do {
             for _ in 0..<Self.maxSteps {
                 var answer: Int?
-                let s = try await ClaudeAPI.stream(key: key, model: model, system: AssistantTools.instructions,
-                                                   tools: AssistantTools.specs.map { $0.json }, messages: history) { event in
+                let turn = try await AIClient.stream(e, key: key, model: model, system: AssistantTools.instructions,
+                                                     tools: isolated ? [] : AssistantTools.specs.map { $0.definition }, history: history) { event in
                     guard me == generation else { return }
                     switch event {
                     case .text(let t):
@@ -249,27 +326,33 @@ final class Assistant: ObservableObject {
                 }
                 guard me == generation else { return }
                 if let answer { items[answer].unsourced = NumberCheck.unsourced(items[answer].text, sources: sources + [AssistantTools.instructions]) }
-                switch s.stopReason {
-                case "tool_use":
-                    history.append(["role": "assistant", "content": s.content])
-                    var results: [[String: Any]] = []
-                    for c in s.calls {
+                switch turn.stop {
+                case .tools:
+                    worked = true
+                    history += turn.history
+                    var results: [ToolReply] = []
+                    for c in turn.calls {
                         results.append(await result(of: c, tools))
                         guard me == generation else { return }
                     }
-                    history.append(["role": "user", "content": results])
+                    history += e.replies(results)
                     try Task.checkCancellation()
                     status = "Penso…"
-                case "refusal":
+                case .refusal:
                     note("Il modello non ha voluto rispondere. Prova a riformulare.")
                     history = before
                     return
-                case "max_tokens":
+                case .length:
                     note("Risposta troppo lunga, interrotta. Chiedi una cosa più precisa.")
                     history = before
                     return
-                default:
-                    if !s.content.isEmpty { history.append(["role": "assistant", "content": s.content]) }
+                case .done:
+                    if answer == nil, !worked {
+                        note("Il modello non ha scritto nulla. Riprova o scegline un altro.")
+                        history = before
+                    } else {
+                        history += turn.history
+                    }
                     return
                 }
             }
@@ -277,22 +360,18 @@ final class Assistant: ObservableObject {
         } catch {
             guard me == generation else { return }
             history = before                        // una domanda a metà non resta nella conversazione
-            if error is CancellationError || (error as? URLError)?.code == .cancelled {
-                note("Interrotto.")
-            } else {
-                note(error.localizedDescription)
-                if draft.isEmpty { draft = question }
-            }
+            explainFailure(error, question: brief == nil ? question : nil)
         }
     }
 
-    private func result(of c: ClaudeCall, _ tools: AssistantTools) async -> [String: Any] {
-        var out: [String: Any] = ["type": "tool_result", "tool_use_id": c.id]
-        func fail(_ t: String) -> [String: Any] {
-            out["content"] = t
-            out["is_error"] = true
-            return out
-        }
+    private func explainFailure(_ error: Error, question: String?) {
+        if error is CancellationError || (error as? URLError)?.code == .cancelled { return note("Interrotto.") }
+        note(error.localizedDescription)
+        if let question, draft.isEmpty { draft = question }
+    }
+
+    private func result(of c: ClaudeCall, _ tools: AssistantTools) async -> ToolReply {
+        func fail(_ t: String) -> ToolReply { ToolReply(id: c.id, text: t, failed: true) }
         guard !Task.isCancelled else { return fail("Interrotto dall'utente.") }
         guard let spec = AssistantTools.specs.first(where: { $0.name == c.name }) else { return fail("Strumento sconosciuto.") }
         guard let input = c.input else {
@@ -307,8 +386,7 @@ final class Assistant: ObservableObject {
         if r.failed { return fail(r.text) }
         items.append(ChatItem(role: .tool, text: r.label, again: r.again))
         sources.append(r.text)
-        out["content"] = r.text
-        return out
+        return ToolReply(id: c.id, text: r.text)
     }
 
     private func note(_ t: String) { items.append(ChatItem(role: .note, text: t)) }

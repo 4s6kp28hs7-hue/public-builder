@@ -9,6 +9,7 @@ enum PaneKind: String, Codable, CaseIterable {
     case giri, andamento, distacchi
     case confronto, curve, energia, sintesi
     case qualifica, passo, aero, contesto
+    case classifica, auto, cerchio, cronaca         // replay e live
 }
 
 struct Pane: Codable, Equatable, Identifiable {

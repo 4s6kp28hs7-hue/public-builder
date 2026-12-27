@@ -1,0 +1,60 @@
+import Foundation
+
+// MARK: - Soglie delle analisi su gomme, passo, soste e previsioni
+// Tutte qui, con unità e motivo. "Scelta nostra" = non misurata, da rivedere su altre piste.
+
+enum AnalysisTuning {
+    // Giri puliti
+    static let slowLap = 1.07               // × mediana dello stint. Regola del 107%, la stessa di FastF1
+    static let sectorSum = 0.003            // s. Scarto massimo tra giro e somma dei settori (FastF1); i tempi sono al millesimo
+    static let roundingSlack = 0.0005       // s. Perché 3 ms esatti non diventino 3,0000001
+    static let yellowMax = 300.0            // s. Una gialla senza "CLEAR" si chiude da sola: un messaggio perso non cancella la gara
+    static let rainMargin = 60.0            // s. Il meteo ha una lettura al minuto
+
+    // Traffico
+    static let trafficGap = 1.5             // s da chi precede in pista. Scelta nostra, non misurata; l'interfaccia prova 1,0 e 2,0
+
+    // Degrado e confronto tra stint
+    static let degradationLaps = 6          // giri puliti. Sotto, la pendenza dipende da uno o due giri
+    static let commonAges = 5               // età in comune per confrontare due stint o due piloti
+    static let resamples = 400              // ricampionamenti: i bordi al 90% cambiano di pochi millesimi oltre questo numero
+    static let confidence = 0.90            // probabilità dell'intervallo
+    static let seed: UInt64 = 2026          // stesso stint, stesso intervallo a ogni apertura
+
+    // Carburante: le fonti non concordano (METRICHE), quindi si calcola con entrambe
+    static let fuelPerKg = 0.03             // s al giro per kg
+    static let fuelKgLow = 70.0             // kg al via, ipotesi 2026
+    static let fuelKgHigh = 100.0           // kg al via, ipotesi di TracingInsights
+
+    // Passo
+    static let paceLaps = 10                // giri puliti. Sotto, mediana e costanza valgono poco
+    static let longRunLaps = 5              // giri consecutivi
+    static let longRunBand = 0.03           // ± frazione della mediana: toglie i giri lanciati e quelli di raffreddamento
+
+    // Soste
+    static let pitReferenceLaps = 3         // giri puliti prima e dopo la sosta
+    static let pitReferenceReach = 6        // giri entro cui cercarli: più lontano cambiano gomma e carburante
+    static let pitRivals = 3                // auto rimaste in pista, minimo per una sosta con SC o VSC
+    static let penaltyWindow = 600.0        // s tra la sosta e il messaggio "PENALTY SERVED". Visti 189, 330 e 400 (Abu Dhabi 2026)
+
+    // Previsioni
+    static let simulations = 10_000         // errore di circa mezzo punto su una probabilità del 50%
+    static let recentRaces = 5              // gare o qualifiche recenti che fanno la forma
+    static let fewEvidence = 0.25           // quota di piloti senza dati oltre la quale la previsione vale poco
+}
+
+/// Effetto del carburante ipotizzato, in secondi guadagnati a ogni giro. Non è una misura.
+struct FuelRange: Equatable {
+    let low: Double
+    let high: Double
+    var mid: Double { (low + high) / 2 }
+
+    static let none = FuelRange(low: 0, high: 0)
+
+    /// `laps` è la distanza prevista di una gara intera. Vale anche per la sprint: meno chili, ma anche meno giri.
+    static func race(laps: Int) -> FuelRange {
+        guard laps > 0 else { return .none }
+        let k = AnalysisTuning.fuelPerKg / Double(laps)
+        return FuelRange(low: AnalysisTuning.fuelKgLow * k, high: AnalysisTuning.fuelKgHigh * k)
+    }
+}

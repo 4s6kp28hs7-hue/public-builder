@@ -148,6 +148,11 @@ actor DataStore {
     }
 
     private func remember(_ path: String, _ e: Entry) {
+        // Distacchi e posizioni pesano 3 MB l'uno: solo su disco, l'iPad ne ha 4 GB in tutto
+        guard e.data.count < 1_000_000 else {
+            memory[path] = nil
+            return
+        }
         if memory.count >= Self.maxMemory { memory.removeAll() }
         memory[path] = e
     }

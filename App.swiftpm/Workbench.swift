@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - Stato di una finestra: fogli, pannelli e barre
 
@@ -6,6 +7,8 @@ import SwiftUI
 final class WindowState: ObservableObject {
     let vm = ViewModel()
     let assistant = Assistant()
+    let replay = ReplayModel()
+    let desk = Desk()                               // menu, schede e finestre interne
 
     @Published var book: Workbook
     @Published var active: Int?                     // pannello su cui agiscono i comandi
@@ -16,7 +19,19 @@ final class WindowState: ObservableObject {
     @Published var showPalette = false
     @Published var renaming: Int?                   // foglio di cui si scrive il nome
     @Published var compact = false
+    @Published var sideWidth = WindowState.side
+    @Published var chatWidth = WindowState.chat
+    @Published var revealed: Set<Int> = []          // pannelli mostrati nonostante il blocco spoiler
     var dragging: Int?
+    var frames: [Int: CGRect] = [:]                 // dove sta ogni pannello sullo schermo
+    var snapshot: UIImage?                          // foto di un pannello del replay da condividere
+    private var sideWasOpen = false                 // da riaprire quando si chiude l'ingegnere
+
+    /// Larghezze di partenza, pensate per 1180 pt.
+    static let side: CGFloat = 232
+    static let chat: CGFloat = 330
+    static let sideRange: ClosedRange<CGFloat> = 160...420
+    static let chatRange: ClosedRange<CGFloat> = 260...620
 
     private static let key = "fogli"
 
@@ -34,6 +49,20 @@ final class WindowState: ObservableObject {
 
     /// Ogni finestra ha i suoi fogli: due finestre aperte non se li cancellano a vicenda.
     var onSave: ((Data) -> Void)?
+    var onWidths: ((CGFloat, CGFloat) -> Void)?
+
+    func saveWidths() { onWidths?(sideWidth, chatWidth) }
+
+    /// Dove ai pannelli resterebbero meno di 720 pt l'ingegnere prende il posto del navigatore, e poi lo restituisce.
+    func assistantChanged(_ on: Bool, width: CGFloat) {
+        if on {
+            sideWasOpen = showSidebar && width - sideWidth - chatWidth < 720
+            if sideWasOpen { showSidebar = false }
+        } else if sideWasOpen {
+            sideWasOpen = false
+            showSidebar = true
+        }
+    }
 
     static func read(_ d: Data) -> Workbook? { try? JSONDecoder().decode(Workbook.self, from: d) }
 
@@ -108,14 +137,16 @@ final class WindowState: ObservableObject {
 struct MainWindow: View {
     @StateObject private var window = WindowState()
     @SceneStorage("fogli") private var saved: Data?
+    @SceneStorage("larghezza.navigatore") private var savedSide = Double(WindowState.side)
+    @SceneStorage("larghezza.ingegnere") private var savedChat = Double(WindowState.chat)
 
     var body: some View {
         WorkbenchView(window: window, vm: window.vm)
-            .onAppear {
-                guard window.onSave == nil else { return }
-                if let b = saved.flatMap(WindowState.read) { window.book = b }
-                window.onSave = { saved = $0 }
-            }
+            .overlay { DeskPanels(window: window, desk: window.desk) }
+            .overlay { DeskLayer(desk: window.desk) }
+            .environment(\.desk, window.desk)
+            .onAppear { restore() }
+            .onReceive(window.replay.$phase) { if $0 == .idle, !window.revealed.isEmpty { window.revealed = [] } }
             .focusedSceneObject(window)
             .preferredColorScheme(.dark)
             .dynamicTypeSize(.xSmall)
@@ -129,60 +160,183 @@ struct MainWindow: View {
             .task { await Probe.run(window) }
             #endif
     }
+
+    private func restore() {
+        guard window.onSave == nil else { return }
+        if let b = saved.flatMap(WindowState.read) { window.book = b }
+        window.sideWidth = CGFloat(savedSide)
+        window.chatWidth = CGFloat(savedChat)
+        window.onSave = { saved = $0 }
+        window.onWidths = { side, chat in
+            savedSide = Double(side)
+            savedChat = Double(chat)
+        }
+    }
+}
+
+/// Finestre interne sopra i pannelli: sessioni, guida, immagine da condividere.
+private struct DeskPanels: View {
+    @ObservedObject var window: WindowState
+    @ObservedObject var desk: Desk
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            switch desk.panel {
+            case .howTo(let text): HowToWindow(desk: desk, start: text)
+            case .share(let pane): ShareWindow(window: window, vm: window.vm, pane: pane)
+            case nil: EmptyView()
+            }
+            if window.showSessions { SessionBrowser(vm: window.vm, show: $window.showSessions) }
+        }
+    }
 }
 
 private struct WorkbenchView: View {
     @ObservedObject var window: WindowState
     @ObservedObject var vm: ViewModel
 
-    static let side: CGFloat = 252
-    static let chat: CGFloat = 340
+    static let panes: CGFloat = 400                 // sotto, l'ingegnere si sovrappone
+
+    /// Quanto spazio prende ogni colonna in una finestra larga `width`.
+    private struct Columns {
+        let side: CGFloat
+        let chat: CGFloat
+        let sideMax: CGFloat
+        let chatMax: CGFloat
+        let compact: Bool
+        let floats: Bool
+
+        @MainActor
+        init(_ w: WindowState, _ width: CGFloat) {
+            let sr: ClosedRange<CGFloat> = WindowState.sideRange, cr: ClosedRange<CGFloat> = WindowState.chatRange
+            compact = width < 700
+            chat = min(max(w.chatWidth, cr.lowerBound), max(cr.lowerBound, min(cr.upperBound, width - WorkbenchView.panes)))
+            side = min(max(w.sideWidth, sr.lowerBound), max(sr.lowerBound, min(sr.upperBound, width - WorkbenchView.panes)))
+            let docked: CGFloat = w.showSidebar && !compact ? side : 0
+            floats = width - docked - chat < WorkbenchView.panes
+            sideMax = max(sr.lowerBound, min(sr.upperBound, width - WorkbenchView.panes - (w.showAssistant && !floats ? chat : 0)))
+            chatMax = max(cr.lowerBound, min(cr.upperBound, width - WorkbenchView.panes - docked))
+        }
+    }
 
     var body: some View {
         GeometryReader { g in
-            let compact = g.size.width < 700
-            let floats = g.size.width - (window.showSidebar ? Self.side : 0) - Self.chat < 400
+            let c = Columns(window, g.size.width)
             VStack(spacing: 0) {
                 TopBar(window: window, vm: vm)
                 HLine()
                 ToolRow(window: window, vm: vm, focus: vm.focus)
                 HLine()
-                HStack(spacing: 0) {
-                    if window.showSidebar && !compact {
-                        Navigator(window: window, vm: vm).frame(width: Self.side)
-                        VLine()
-                    }
-                    PaneArea(window: window, vm: vm)
-                    if window.showAssistant && !floats {
-                        VLine()
-                        AssistantView(window: window, assistant: window.assistant).frame(width: Self.chat)
-                    }
-                }
-                .overlay(alignment: .leading) {
-                    if window.showSidebar && compact {
-                        Navigator(window: window, vm: vm).frame(width: min(Self.side, g.size.width - 40)).shadow(radius: 16)
-                    }
-                }
-                .overlay(alignment: .trailing) {
-                    if window.showAssistant && floats {
-                        AssistantView(window: window, assistant: window.assistant)
-                            .frame(width: min(Self.chat, g.size.width)).shadow(radius: 16)
-                    }
-                }
+                middle(c, g.size.width)
+                ReplayBar(window: window, replay: window.replay).zIndex(1)     // la sua etichetta esce sopra la barra
                 HLine()
                 StatusLine(vm: vm, cursor: vm.cursor)
             }
-            .onChange(of: compact, initial: true) { _, c in
-                window.compact = c
+            .onChange(of: c.compact, initial: true) { _, compact in
+                window.compact = compact
                 window.showSidebar = g.size.width >= 900
             }
-            // Dove non ci stanno tutti e due, l'ingegnere prende il posto del navigatore
-            .onChange(of: window.showAssistant) { _, on in if on && floats { window.showSidebar = false } }
+            .onChange(of: window.showAssistant) { _, on in window.assistantChanged(on, width: g.size.width) }
         }
         .background(Theme.window)
         .overlay {
             if window.showPalette { CommandPalette(window: window, vm: vm) }
         }
+    }
+
+    private func middle(_ c: Columns, _ width: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            if window.showSidebar && !c.compact {
+                Navigator(window: window, vm: vm, width: c.side).frame(width: c.side)
+                sideEdge(c)
+            }
+            PaneArea(window: window, vm: vm)
+            if window.showAssistant && !c.floats {
+                chatEdge(c)
+                AssistantView(window: window, assistant: window.assistant).frame(width: c.chat)
+            }
+        }
+        .overlay(alignment: .leading) {
+            if window.showSidebar && c.compact {
+                let w: CGFloat = min(c.side, width - 40)
+                HStack(spacing: 0) {
+                    Navigator(window: window, vm: vm, width: w).frame(width: w)
+                    VLine()
+                }
+            }
+        }
+        .overlay(alignment: .trailing) {
+            if window.showAssistant && c.floats {
+                HStack(spacing: 0) {
+                    VLine()
+                    AssistantView(window: window, assistant: window.assistant).frame(width: min(c.chat, width))
+                }
+            }
+        }
+    }
+
+    private func sideEdge(_ c: Columns) -> some View {
+        EdgeHandle(id: "edge.navigator", label: "Larghezza del navigatore", width: c.side, range: WindowState.sideRange.lowerBound...c.sideMax,
+                   start: WindowState.side, grows: 1, change: { window.sideWidth = $0 }, done: { window.saveWidths() })
+    }
+
+    private func chatEdge(_ c: Columns) -> some View {
+        EdgeHandle(id: "edge.assistant", label: "Larghezza dell'ingegnere", width: c.chat, range: WindowState.chatRange.lowerBound...c.chatMax,
+                   start: WindowState.chat, grows: -1, change: { window.chatWidth = $0 }, done: { window.saveWidths() })
+    }
+}
+
+/// Bordo che si trascina; doppio clic: larghezza di partenza.
+private struct EdgeHandle: View {
+    let id: String
+    let label: String
+    let width: CGFloat
+    let range: ClosedRange<CGFloat>
+    let start: CGFloat
+    let grows: CGFloat                  // 1: cresce verso destra, -1: verso sinistra
+    let change: (CGFloat) -> Void
+    let done: () -> Void
+    @State private var hover = false
+    @State private var from: CGFloat?
+
+    var body: some View {
+        VLine()
+            .overlay {
+                Rectangle()
+                    .fill(hover || from != nil ? Color.accentColor : Color.clear)
+                    .frame(width: 2)
+                    .frame(width: 11)
+                    .contentShape(Rectangle())
+                    .onHover { hover = $0 }
+                    .onTapGesture(count: 2) { set(start) }
+                    .gesture(drag)
+            }
+            .zIndex(1)
+            .accessibilityElement()
+            .accessibilityLabel(label)
+            .accessibilityValue("\(Int(width)) punti")
+            .accessibilityAdjustableAction { d in set(width + (d == .increment ? 20 : -20)) }
+            .accessibilityIdentifier(id)
+    }
+
+    private var drag: some Gesture {
+        DragGesture(minimumDistance: 1, coordinateSpace: .global)
+            .onChanged { v in
+                let base: CGFloat = from ?? width
+                if from == nil { from = base }
+                change(clamp(base + v.translation.width * grows))
+            }
+            .onEnded { _ in
+                from = nil
+                done()
+            }
+    }
+
+    private func clamp(_ w: CGFloat) -> CGFloat { min(max(w, range.lowerBound), range.upperBound).rounded() }
+
+    private func set(_ w: CGFloat) {
+        change(clamp(w))
+        done()
     }
 }
 
@@ -194,26 +348,24 @@ private struct TopBar: View {
 
     var body: some View {
         HStack(spacing: 4) {
+            if window.compact { BrandMark().padding(.horizontal, 4) } else { BrandName().padding(.horizontal, 5) }
             Button { window.showSidebar.toggle() } label: { Image(systemName: "sidebar.leading") }
                 .buttonStyle(BarButtonStyle(on: window.showSidebar))
                 .accessibilityLabel("Navigatore")
                 .accessibilityIdentifier("bar.sidebar")
-            Button { window.showSessions = true } label: {
+            Button { window.showSessions.toggle() } label: {
                 HStack(spacing: 5) {
                     Text(vm.sessionTitle).fontWeight(.semibold).lineLimit(1)
-                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)
+                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.dim)
                 }
             }
             .buttonStyle(BarButtonStyle())
             .accessibilityIdentifier("bar.session")
-            .popover(isPresented: $window.showSessions) { SessionBrowser(vm: vm, show: $window.showSessions) }
             VLine().frame(height: 18)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 1) {
                     ForEach(window.book.sheets) { SheetTab(window: window, sheet: $0) }
-                    Button { window.newSheet() } label: { Image(systemName: "plus") }
-                        .buttonStyle(BarButtonStyle())
-                        .accessibilityLabel("Nuovo foglio")
+                    DeskIconMenu(icon: "plus", label: "Nuovo foglio", id: "bar.newsheet", items: { window.sheetItems() })
                 }
             }
             Button { window.showPalette = true } label: {
@@ -221,7 +373,7 @@ private struct TopBar: View {
                     Image(systemName: "magnifyingglass")
                     if !window.compact { Text("Cerca o chiedi  ⌘K") }
                 }
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.dim)
             }
             .buttonStyle(BarButtonStyle())
             .accessibilityIdentifier("bar.search")
@@ -267,17 +419,19 @@ private struct SheetTab: View {
             } else {
                 Button { window.select(sheet.id) } label: { Text(sheet.name).lineLimit(1) }
                     .buttonStyle(BarButtonStyle(on: on))
-                    .foregroundStyle(on ? Color.primary : Color.secondary)
+                    .foregroundStyle(on ? Theme.text : Theme.dim)
                     .overlay(alignment: .bottom) { if on { Rectangle().fill(Color.accentColor).frame(height: 2) } }
-                    .contextMenu {
-                        Button("Rinomina", systemImage: "pencil") { window.renaming = sheet.id }
-                        Button("Duplica", systemImage: "plus.square.on.square") { window.edit { $0.duplicate(sheet.id) } }
-                        Button("Chiudi il foglio", systemImage: "xmark", role: .destructive) { window.edit { $0.closeSheet(sheet.id) } }
-                            .disabled(window.book.sheets.count < 2)
-                    }
+                    .deskContext(menu)
                     .accessibilityIdentifier("sheet.\(sheet.name)")
             }
         }
+    }
+
+    private func menu() -> [DeskItem] {
+        [DeskItem("Rinomina", icon: "pencil") { window.renaming = sheet.id },
+         DeskItem("Duplica", icon: "plus.square.on.square") { window.edit { $0.duplicate(sheet.id) } },
+         .separator,
+         DeskItem("Chiudi il foglio", icon: "xmark", enabled: window.book.sheets.count > 1, destructive: true) { window.edit { $0.closeSheet(sheet.id) } }]
     }
 
     private func done() {
@@ -310,29 +464,24 @@ private struct ToolRow: View {
                 Button { window.zoom(by: 0.6) } label: { Image(systemName: "plus.magnifyingglass") }
                     .buttonStyle(BarButtonStyle()).accessibilityLabel("Ingrandisci")
                 VLine().frame(height: 14).padding(.horizontal, 4)
-                Menu {
-                    Picker("Evidenzia", selection: $focus.kind) {
-                        Text("Niente").tag(ZoneKind?.none)
-                        ForEach(ZoneKind.allCases) { Text($0.title).tag(Optional($0)) }
-                    }
-                } label: { MenuLabel(focus.kind?.title ?? "Evidenzia") }
+                DeskMenuButton("bar.zones", items: { zoneItems(focus) }) { MenuLabel(focus.kind?.title ?? "Evidenzia") }
                 if let r = focus.range {
                     Text(String(format: "%@ %.0f–%.0f m", focus.label ?? "", r.lowerBound, r.upperBound))
-                        .monospacedDigit().foregroundStyle(.secondary).lineLimit(1).padding(.leading, 8)
+                        .monospacedDigit().foregroundStyle(Theme.dim).lineLimit(1).padding(.leading, 8)
                 }
             }
             Spacer(minLength: 8)
             if vm.isLoading {
                 ProgressView().controlSize(.mini)
-                Text(vm.status).foregroundStyle(.secondary).lineLimit(1)
+                Text(vm.status).foregroundStyle(Theme.dim).lineLimit(1)
                 if !vm.selected.isEmpty { Button("Annulla") { vm.cancelComparison() }.buttonStyle(BarButtonStyle()) }
             } else if let w = vm.comparison?.weatherNote, !window.compact {
-                Text(w).foregroundStyle(.secondary).lineLimit(1)
+                Text(w).foregroundStyle(Theme.dim).lineLimit(1)
             }
         }
         .font(Theme.small)
         .padding(.horizontal, 6)
-        .frame(height: 24)
+        .frame(height: Theme.toolBar)
         .background(Theme.window)
     }
 }
@@ -348,7 +497,7 @@ private struct StatusLine: View {
             if let e = vm.errorText {
                 Label(e, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).lineLimit(1)
                 Button("Riprova") { vm.reload() }.buttonStyle(.plain).underline()
-                Button("Chiudi") { vm.errorText = nil }.buttonStyle(.plain).foregroundStyle(.secondary)
+                Button("Chiudi") { vm.errorText = nil }.buttonStyle(.plain).foregroundStyle(Theme.dim)
             } else if let cmp = vm.comparison, let d = cursor.value {
                 let i = cmp.index(at: d)
                 Text(String(format: "%.0f m", cmp.grid[i]))
@@ -360,7 +509,7 @@ private struct StatusLine: View {
                 }
             }
             Spacer(minLength: 0)
-            Text("OpenF1 · CC BY-NC-SA 4.0 · circuiti MultiViewer · app non ufficiale").foregroundStyle(.tertiary).lineLimit(1)
+            Text("OpenF1 · CC BY-NC-SA 4.0 · circuiti MultiViewer · app non ufficiale").foregroundStyle(Theme.faint).lineLimit(1)
                 .layoutPriority(-1)
         }
         .font(Theme.small.monospacedDigit())
@@ -369,130 +518,6 @@ private struct StatusLine: View {
         .frame(height: 20)
         .background(Theme.header)
         .accessibilityIdentifier("status")
-    }
-}
-
-private extension Driver {
-    var comparedID: String { "confronto-\(driver_number)" }
-}
-
-// MARK: - Navigatore: giri a confronto e piloti
-
-private struct Navigator: View {
-    @ObservedObject var window: WindowState
-    @ObservedObject var vm: ViewModel
-
-    var body: some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                title("Giri a confronto", vm.selected.isEmpty ? "" : "\(vm.selected.count) di \(Tune.maxTelemetryDrivers)")
-                if vm.selected.isEmpty {
-                    Text(vm.session == nil ? "Apri una sessione con ⌘O." : "Fai clic su un pilota qui sotto.")
-                        .foregroundStyle(.secondary).padding(8)
-                }
-                // Identificativi diversi nei due elenchi: con gli stessi SwiftUI fa sparire delle righe
-                ForEach(Array(vm.selected.enumerated()), id: \.element.comparedID) { i, d in ComparedRow(vm: vm, driver: d, index: i) }
-                title("Piloti", "giro migliore")
-                ForEach(Array(vm.drivers.enumerated()), id: \.element.id) { i, d in
-                    DriverRow(window: window, vm: vm, driver: d, place: i + 1)
-                }
-            }
-        }
-        .font(Theme.small.monospacedDigit())
-        .background(Theme.window)
-        .accessibilityIdentifier("navigator")
-    }
-
-    private func title(_ t: String, _ detail: String) -> some View {
-        HStack {
-            Text(t).fontWeight(.semibold)
-            Spacer()
-            Text(detail).foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, 8)
-        .frame(height: Theme.row)
-        .background(Theme.header)
-        .overlay(alignment: .bottom) { HLine() }
-    }
-}
-
-private struct ComparedRow: View {
-    @ObservedObject var vm: ViewModel
-    let driver: Driver
-    let index: Int
-
-    var body: some View {
-        let n = vm.chosenLap[driver.driver_number]
-        let time = n.flatMap { vm.lap($0, of: driver)?.lap_duration }
-        let ref = vm.selected.first.flatMap { r in vm.chosenLap[r.driver_number].flatMap { vm.lap($0, of: r)?.lap_duration } }
-        HStack(spacing: 5) {
-            DriverColorPicker(vm: vm, driver: driver).scaleEffect(0.5).frame(width: 16, height: 16)
-            Text(driver.label).fontWeight(.bold).foregroundStyle(vm.color(for: driver)).frame(width: 32, alignment: .leading)
-            Menu {
-                Picker("Giro", selection: Binding(get: { n ?? 0 }, set: { vm.chooseLap(driver, $0) })) {
-                    ForEach(vm.lapsBy[driver.driver_number] ?? []) { l in
-                        Text("\(l.lap_number)  ·  \(fmtLap(l.lap_duration ?? 0))\(vm.isDeleted(l, driver) ? "  cancellato" : "")").tag(l.lap_number)
-                    }
-                }
-            } label: { MenuLabel("G\(n ?? 0)") }
-            if let n, let c = vm.compound(lap: n, of: driver) {
-                Text(String(normCompound(c).prefix(1))).fontWeight(.bold).foregroundStyle(compoundColor(c))
-            }
-            Spacer(minLength: 2)
-            Text(time.map(fmtLap) ?? "–")
-            Text(index == 0 ? "rif." : time.flatMap { t in ref.map { fmtSigned(t - $0) } } ?? "–")
-                .foregroundStyle(.secondary).frame(width: 46, alignment: .trailing)
-            Button { vm.toggle(driver) } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)) }
-                .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Togli \(driver.label)")
-        }
-        .padding(.horizontal, 6)
-        .frame(height: Theme.row + 2)
-        .contextMenu {
-            if index > 0 { Button("Usa come riferimento", systemImage: "scope") { vm.makeReference(driver) } }
-            Button("Solo \(driver.label)", systemImage: "person") { vm.solo(driver) }
-            Button("Togli dal confronto", systemImage: "minus.circle") { vm.toggle(driver) }
-        }
-    }
-}
-
-private struct DriverRow: View {
-    let window: WindowState
-    @ObservedObject var vm: ViewModel
-    let driver: Driver
-    let place: Int
-
-    var body: some View {
-        let on = vm.selected.contains(driver)
-        let best = vm.fastest(driver)
-        let first = vm.drivers.first.flatMap { vm.bestTime($0) }
-        Button { vm.toggle(driver) } label: {
-            HStack(spacing: 6) {
-                Text("\(place)").foregroundStyle(.secondary).frame(width: 16, alignment: .trailing)
-                Rectangle().fill(on ? vm.color(for: driver) : Color(hex: driver.team_colour)).frame(width: 3, height: 12)
-                Text(driver.label).fontWeight(.semibold).frame(width: 34, alignment: .leading)
-                if let best, let c = vm.compound(lap: best.lap_number, of: driver) {
-                    Text(String(normCompound(c).prefix(1))).fontWeight(.bold).foregroundStyle(compoundColor(c))
-                }
-                Spacer(minLength: 2)
-                Text(best?.lap_duration.map(fmtLap) ?? "–")
-                Text(place == 1 ? "" : best?.lap_duration.flatMap { t in first.map { fmtSigned(t - $0) } } ?? "–")
-                    .foregroundStyle(.secondary).frame(width: 50, alignment: .trailing)
-            }
-            .padding(.horizontal, 6)
-            .frame(height: Theme.row)
-        }
-        .buttonStyle(RowButtonStyle(on: on, tint: vm.color(for: driver)))
-        .disabled(best == nil)
-        .contextMenu {
-            Button("Solo \(driver.label)", systemImage: "person") { vm.solo(driver) }
-            if on { Button("Usa come riferimento", systemImage: "scope") { vm.makeReference(driver) } }
-            Button("Chiedi del suo giro migliore", systemImage: "sparkles") {
-                window.assistant.ask("Che cosa si vede nel giro migliore di \(driver.full_name ?? driver.label), rispetto al più veloce della sessione?")
-            }
-        }
-        .accessibilityIdentifier("driver.\(driver.label)")
-        .accessibilityLabel("\(place), \(driver.full_name ?? driver.label), \(best?.lap_duration.map(fmtLap) ?? "nessun giro valido")")
-        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -532,6 +557,10 @@ struct AppCommands: Commands {
         CommandMenu("Pannello") {
             Button("Dividi a destra") { window?.split(nil, .row) }.keyboardShortcut("d")
             Button("Dividi in basso") { window?.split(nil, .column) }.keyboardShortcut("d", modifiers: [.command, .shift])
+            Button("Condividi il pannello come immagine…") {
+                guard let w = window, let p = w.target.flatMap({ w.pane($0) }) else { return }
+                w.share(p)
+            }
             Button("Ingrandisci o riduci il pannello") { window?.toggleMaximised(nil) }.keyboardShortcut(.return, modifiers: [.command, .shift])
             Button("Chiudi il pannello") { window?.close(nil) }.keyboardShortcut("w", modifiers: [.command, .control])
         }
@@ -541,6 +570,10 @@ struct AppCommands: Commands {
             Button("Giro intero") { window?.vm.focus.reset() }.keyboardShortcut("0")
             Divider()
             Button("Usa i giri più veloci") { window?.vm.useFastestLaps() }
+        }
+        CommandGroup(replacing: .help) {
+            // ⌘/ non risulta tra le scorciatoie di sistema; la prova di avvio del runner lo conferma o la fa togliere
+            Button("Come si usa") { window?.desk.panel = .howTo("") }.keyboardShortcut("/")
         }
     }
 }

@@ -22,6 +22,10 @@ extension PaneKind {
         case .passo: return "Passo e degrado"
         case .aero: return "Aerodinamica"
         case .contesto: return "Meteo e direzione gara"
+        case .classifica: return "Classifica dal vivo"
+        case .auto: return "Auto in pista"
+        case .cerchio: return "Mappa dei distacchi"
+        case .cronaca: return "Cronaca"
         }
     }
 
@@ -29,6 +33,7 @@ extension PaneKind {
         ("Giro", [.tracce, .mappa, .valori, .dispersione, .istogramma]),
         ("Analisi", [.confronto, .curve, .energia, .sintesi]),
         ("Giri", [.giri, .andamento, .distacchi]),
+        ("Replay", [.classifica, .auto, .cerchio, .cronaca]),
         ("Sessione", [.qualifica, .passo, .aero, .contesto]),
     ]
 
@@ -74,6 +79,7 @@ struct PaneArea: View {
                         .frame(width: p.rect.width, height: p.rect.height, alignment: .topLeading)
                         .clipped()                  // un contenuto più largo non copre i vicini
                         .contentShape(Rectangle())
+                        .onGeometryChange(for: CGRect.self, of: { proxy in proxy.frame(in: .global) }, action: { new in window.frames[p.id] = new })
                         .offset(x: p.rect.x, y: p.rect.y)
                 }
                 ForEach(placed.1) { DividerHandle(window: window, divider: $0) }
@@ -99,6 +105,10 @@ private struct DividerHandle: View {
             .frame(width: row ? 10 : r.width, height: row ? r.height : 10)
             .contentShape(Rectangle())
             .onHover { hover = $0 }
+            .onTapGesture(count: 2) {                       // doppio clic: a metà
+                window.book.resize(divider.id, to: 0.5)
+                window.save()
+            }
             .gesture(
                 DragGesture(minimumDistance: 1, coordinateSpace: .named("area"))
                     .onChanged { v in
@@ -124,16 +134,18 @@ private struct PaneView: View {
     let pane: Pane
     let size: CGSize
     @State private var drop: PaneEdge?
+    @State private var hover = PaneHover()
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            PaneHeader(window: window, pane: pane, width: size.width, hover: hover)
             HLine()
-            PaneContent(window: window, vm: vm, pane: pane, width: size.width)
-                .frame(width: size.width, height: max(size.height - Theme.row - 1, 0), alignment: .topLeading)
+            PaneContent(window: window, vm: vm, pane: pane, size: room)
+                .frame(width: room.width, height: room.height, alignment: .topLeading)
                 .clipped()
         }
         .background(Theme.panel)
+        .onHover { hover.on = $0 }
         .overlay { if let drop { DropHint(edge: drop) } }
         .overlay { if window.active == pane.id { Rectangle().strokeBorder(Color.accentColor.opacity(0.6)).allowsHitTesting(false) } }
         .simultaneousGesture(TapGesture().onEnded { if window.active != pane.id { window.active = pane.id } })
@@ -142,114 +154,7 @@ private struct PaneView: View {
         .accessibilityIdentifier("pane.\(pane.kind.rawValue)")
     }
 
-    private var header: some View {
-        HStack(spacing: 8) {
-            Menu {
-                ForEach(PaneKind.groups, id: \.0) { name, kinds in
-                    Section(name) {
-                        ForEach(kinds, id: \.self) { k in
-                            Button { set(k) } label: {
-                                if k == pane.kind { Label(k.title, systemImage: "checkmark") } else { Text(k.title) }
-                            }
-                        }
-                    }
-                }
-            } label: {
-                HStack(spacing: 3) {
-                    Text(pane.kind.title).fontWeight(.semibold).foregroundStyle(Color.primary)
-                    Image(systemName: "chevron.down").font(.system(size: 7, weight: .bold)).foregroundStyle(.secondary)
-                }
-                .lineLimit(1)
-                .fixedSize()
-                .contentShape(Rectangle())
-            }
-            options
-            // La parte vuota dell'intestazione è la maniglia per spostare il pannello
-            Color.clear
-                .contentShape(Rectangle())
-                .onDrag {
-                    window.dragging = pane.id
-                    return NSItemProvider(object: pane.kind.title as NSString)
-                }
-                .accessibilityHidden(true)
-            if size.width > 230 {
-                button("rectangle.split.2x1", "Dividi a destra") { window.split(pane.id, .row) }
-                button("rectangle.split.1x2", "Dividi in basso") { window.split(pane.id, .column) }
-            }
-            button(window.maximised == pane.id ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", "Ingrandisci") {
-                window.toggleMaximised(pane.id)
-            }
-            button("xmark", "Chiudi") { window.close(pane.id) }
-                .disabled(window.book.sheet.root.panes.count < 2)
-        }
-        .font(Theme.small)
-        .padding(.leading, 6)
-        .padding(.trailing, 2)
-        .frame(width: size.width, height: Theme.row, alignment: .leading)
-        .clipped()
-        .background(Theme.header)
-    }
-
-    private func button(_ icon: String, _ label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon).font(.system(size: 9)).foregroundStyle(.secondary).frame(width: 18, height: 18).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-        .help(label)
-    }
-
-    private func set(_ k: PaneKind) {
-        window.edit {
-            $0.update(pane.id) { p in
-                p.kind = k
-                p.prepare()
-            }
-        }
-    }
-
-    // MARK: Scelte proprie di ogni pannello
-
-    @ViewBuilder
-    private var options: some View {
-        switch pane.kind {
-        case .tracce:
-            Menu {
-                ForEach(PlotLane.all, id: \.id) { lane in
-                    Toggle(lane.title, isOn: Binding(get: { pane.channels.contains(lane.id) }, set: { on in
-                        window.edit {
-                            $0.update(pane.id) { p in
-                                p.channels.removeAll { $0 == lane.id }
-                                if on { p.channels.append(lane.id) }
-                            }
-                        }
-                    }))
-                }
-            } label: { MenuLabel("Canali") }
-            .menuActionDismissBehavior(.disabled)
-        case .dispersione:
-            channel("X", pane.x) { c in window.edit { $0.update(pane.id) { $0.x = c } } }
-            channel("Y", pane.y) { c in window.edit { $0.update(pane.id) { $0.y = c } } }
-        case .istogramma:
-            channel("", pane.channels.first ?? "") { c in window.edit { $0.update(pane.id) { $0.channels = [c] } } }
-        case .distacchi:
-            Menu {
-                Picker("Rispetto a", selection: Binding(get: { pane.x }, set: { v in window.edit { $0.update(pane.id) { $0.x = v } } })) {
-                    Text("Primo in pista").tag("")
-                    Text("Pilota di riferimento").tag("rif")
-                }
-            } label: { MenuLabel(pane.x == "rif" ? "dal riferimento" : "dal primo") }
-        default: EmptyView()
-        }
-    }
-
-    private func channel(_ name: String, _ value: String, _ pick: @escaping (String) -> Void) -> some View {
-        Menu {
-            Picker(name, selection: Binding(get: { value }, set: { pick($0) })) {
-                ForEach(Channel.allCases, id: \.self) { Text($0.title).tag($0.rawValue) }
-            }
-        } label: { MenuLabel((name.isEmpty ? "" : name + ": ") + (Channel(rawValue: value)?.title ?? "–")) }
-    }
+    private var room: CGSize { CGSize(width: size.width, height: max(size.height - Theme.paneBar - 1, 0)) }
 }
 
 private struct DropHint: View {
@@ -305,10 +210,20 @@ private struct PaneContent: View {
     @ObservedObject var window: WindowState
     @ObservedObject var vm: ViewModel
     let pane: Pane
-    let width: CGFloat
-    private var wide: Bool { width > 760 }
+    let size: CGSize
 
     var body: some View {
+        if pane.kind.revealsResults {
+            SpoilerWatch(replay: window.replay) { hidden in
+                if window.covers(pane, hidden) { SpoilerNote { window.revealed.insert(pane.id) } } else { data }
+            }
+        } else {
+            replay
+        }
+    }
+
+    @ViewBuilder
+    private var data: some View {
         if pane.kind.needsComparison {
             if let cmp = vm.comparison {
                 lap(cmp)
@@ -324,29 +239,29 @@ private struct PaneContent: View {
     private func lap(_ cmp: Comparison) -> some View {
         switch pane.kind {
         case .tracce:
-            let lanes = pane.channels.compactMap { PlotLane($0) }.filter { $0 != .delta || cmp.count > 1 }
-            TracePlot(vm: vm, cmp: cmp, lanes: lanes.isEmpty ? [.channel(.speed)] : lanes, focus: vm.focus,
+            TracePlot(vm: vm, cmp: cmp, lanes: PlotLane.shown(pane, cmp), focus: vm.focus,
                       onPress: { if window.active != pane.id { window.active = pane.id } })
-        case .mappa: TrackMap(cmp: cmp, cursor: vm.cursor, focus: vm.focus).background(Theme.plot)
-        case .valori: ScrollView([.vertical, .horizontal]) {
-                CursorTable(cmp: cmp, cursor: vm.cursor).frame(width: max(width, 270))
-            }
+        case .mappa:
+            TrackMap(cmp: cmp, cursor: vm.cursor, focus: vm.focus, mode: MapMode(rawValue: pane.x) ?? .dominance, driver: Int(pane.y) ?? 0,
+                     pickMode: { m in window.change(pane.id) { $0.x = m.rawValue } },
+                     pickDriver: { i in window.change(pane.id) { $0.y = "\(i)" } })
+                .background(Theme.plot)
         case .dispersione:
             ScatterPlot(cmp: cmp, x: Channel(rawValue: pane.x) ?? .speed, y: Channel(rawValue: pane.y) ?? .accel, cursor: vm.cursor, focus: vm.focus)
         case .istogramma:
             HistogramPlot(cmp: cmp, channel: Channel(rawValue: pane.channels.first ?? "") ?? .speed, focus: vm.focus)
-        case .confronto:
-            scroll { PairRow(wide: wide) { StatsCard(cmp: cmp) } right: { ZoneStatsCard(cmp: cmp, focus: vm.focus) } }
-        case .curve: ScrollView([.vertical, .horizontal]) {
-                CornersCard(cmp: cmp, cursor: vm.cursor, focus: vm.focus).padding(6)
-                    .frame(width: max(width, 250 + 36 * CGFloat(cmp.count)))
-            }
-        case .energia: scroll { EnergyCard(cmp: cmp, year: vm.year, cursor: vm.cursor, focus: vm.focus) }
-        case .sintesi:
-            scroll {
-                InsightsCard(cmp: cmp, cursor: vm.cursor, focus: vm.focus)
-                PairRow(wide: wide) { ClassCard(cmp: cmp, focus: vm.focus) } right: { ThrottleCard(cmp: cmp) }
-            }
+        default: ScrollView { table(cmp) }
+        }
+    }
+
+    @ViewBuilder
+    private func table(_ cmp: Comparison) -> some View {
+        switch pane.kind {
+        case .valori: CursorTable(cmp: cmp, cursor: vm.cursor, width: size.width)
+        case .confronto: StatsPane(cmp: cmp, focus: vm.focus, width: size.width)
+        case .curve: CornersPane(cmp: cmp, cursor: vm.cursor, focus: vm.focus, width: size.width)
+        case .energia: EnergyPane(cmp: cmp, year: vm.year, cursor: vm.cursor, focus: vm.focus, width: size.width)
+        case .sintesi: SummaryPane(cmp: cmp, cursor: vm.cursor, focus: vm.focus, width: size.width)
         default: EmptyView()
         }
     }
@@ -358,32 +273,41 @@ private struct PaneContent: View {
             if vm.selected.isEmpty { empty("Scegli un pilota nel navigatore.") } else { LapTable(vm: vm) }
         case .andamento: LapTimesPlot(vm: vm)
         case .distacchi:
-            if vm.gaps.isEmpty {
-                empty(vm.session == nil ? "Apri una sessione con ⌘O." : vm.isRace ? "Distacchi non ancora disponibili." : "Solo per gare e sprint: apri una gara con ⌘O.")
-            } else {
-                GapsPlot(vm: vm, fromReference: pane.x == "rif")
-            }
-        case .qualifica: scroll { retry(.qualifica); QualiSection(vm: vm, wide: wide) }.task(id: vm.epoch) { await vm.load(.qualifica) }
-        case .passo: scroll { retry(.passo); PaceSection(vm: vm, wide: wide) }.task(id: vm.epoch) { await vm.load(.passo) }
-        case .aero: scroll { retry(.aero); AeroSection(vm: vm, wide: wide) }.task(id: vm.epoch) { await vm.load(.aero) }
-        case .contesto: scroll { retry(.contesto); ContextSection(vm: vm, wide: wide) }.task(id: vm.epoch) { await vm.load(.contesto) }
+            if vm.gaps.isEmpty { empty(noGaps) } else { GapsPlot(vm: vm, fromReference: pane.x == "rif") }
+        case .qualifica: QualiPane(vm: vm, width: size.width).task(id: vm.epoch) { await vm.load(.qualifica) }
+        case .passo: PacePane(vm: vm, width: size.width).task(id: vm.epoch) { await vm.load(.passo) }
+        case .aero: AeroPane(vm: vm, size: size).task(id: vm.epoch) { await vm.load(.aero) }
+        case .contesto: ContextPane(vm: vm, size: size).task(id: vm.epoch) { await vm.load(.contesto) }
         default: EmptyView()
         }
     }
 
     @ViewBuilder
-    private func retry(_ p: DataPart) -> some View {
-        if vm.partErrors[p] != nil {
-            Button("Riprova") { Task { await vm.load(p) } }.buttonStyle(BarButtonStyle(on: true))
+    private var replay: some View {
+        switch pane.kind {
+        case .classifica: StandingsPane(window: window, replay: window.replay)
+        case .auto: RaceMapPane(window: window, replay: window.replay)
+        case .cerchio: CirclePane(window: window, replay: window.replay)
+        case .cronaca: ChroniclePane(window: window, replay: window.replay)
+        default: EmptyView()
         }
     }
 
-    private func scroll<V: View>(@ViewBuilder _ content: () -> V) -> some View {
-        ScrollView { VStack(spacing: 6) { content() }.padding(6) }
+    private var noGaps: String {
+        if vm.session == nil { return "Apri una sessione con ⌘O." }
+        return vm.isRace ? "Distacchi non ancora disponibili." : "Solo per gare e sprint: apri una gara con ⌘O."
     }
 
     private func empty(_ text: String) -> some View {
-        Text(text).font(Theme.body).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(12)
+        Text(text).font(Theme.body).foregroundStyle(Theme.dim).multilineTextAlignment(.center).padding(12)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+extension PlotLane {
+    /// Le corsie di un pannello; il distacco solo se c'è qualcuno con cui confrontarsi.
+    static func shown(_ pane: Pane, _ cmp: Comparison) -> [PlotLane] {
+        let out: [PlotLane] = pane.channels.compactMap { PlotLane($0) }.filter { $0 != .delta || cmp.count > 1 }
+        return out.isEmpty ? [.channel(.speed)] : out
     }
 }

@@ -47,13 +47,11 @@ struct CommandPalette: View {
             Color.black.opacity(0.35).ignoresSafeArea().onTapGesture { close() }
             VStack(spacing: 0) {
                 field(list)
-                Divider()
+                HLine()
                 rows(list)
             }
             .frame(maxWidth: 580)
-            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line))
-            .shadow(radius: 30)
+            .deskFrame()
             .padding(.horizontal, 20)
             .padding(.top, 60)
         }
@@ -74,7 +72,7 @@ struct CommandPalette: View {
 
     private func field(_ list: [PaletteItem]) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            Image(systemName: "magnifyingglass").foregroundStyle(Theme.dim)
             TextField("Comando, pilota, sessione (“monza 25 q”) o domanda", text: $text)
                 .textFieldStyle(.plain)
                 .autocorrectionDisabled()
@@ -96,15 +94,16 @@ struct CommandPalette: View {
                 .onSubmit { if list.indices.contains(index) { pick(list[index]) } }
                 .onChange(of: text) { _, _ in index = 0 }
         }
-        .font(.system(size: 15))
-        .padding(10)
+        .font(.system(size: 13))
+        .padding(.horizontal, 10)
+        .frame(height: 32)
     }
 
     private func rows(_ list: [PaletteItem]) -> some View {
         ScrollViewReader { reader in
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    if list.isEmpty { Text("Nessun risultato").foregroundStyle(.secondary).padding(20) }
+                    if list.isEmpty { Text("Nessun risultato").foregroundStyle(Theme.dim).padding(20) }
                     ForEach(Array(list.enumerated()), id: \.element.id) { i, item in
                         Button { pick(item) } label: { row(item, on: i == index) }
                             .buttonStyle(.plain)
@@ -112,7 +111,7 @@ struct CommandPalette: View {
                             .onHover { if $0 { index = i } }
                     }
                 }
-                .padding(8)
+                .padding(4)
             }
             .frame(maxHeight: 380)
             .onChange(of: index) { _, new in reader.scrollTo(new) }
@@ -121,15 +120,15 @@ struct CommandPalette: View {
 
     private func row(_ item: PaletteItem, on: Bool) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: item.icon).frame(width: 22).foregroundStyle(.secondary)
+            Image(systemName: item.icon).frame(width: 22).foregroundStyle(Theme.dim)
             Text(item.title).lineLimit(1)
             Spacer(minLength: 8)
-            Text(item.detail).font(Theme.small).foregroundStyle(.secondary)
+            Text(item.detail).font(Theme.small).foregroundStyle(Theme.dim)
         }
         .font(Theme.body)
         .padding(.horizontal, 8)
-        .frame(height: 24)
-        .background(on ? Color.accentColor.opacity(0.35) : .clear, in: RoundedRectangle(cornerRadius: 4))
+        .frame(height: 22)
+        .background(on ? Theme.pick : .clear, in: RoundedRectangle(cornerRadius: 4))
         .contentShape(Rectangle())
     }
 
@@ -153,6 +152,10 @@ struct CommandPalette: View {
             PaletteItem("Nuovo foglio", detail: "Comando · ⌘T", icon: "plus.rectangle") { window.newSheet() },
             PaletteItem("Navigatore", detail: "Comando · ⌥⌘S", icon: "sidebar.leading") { window.showSidebar.toggle() },
             PaletteItem("Ingegnere", detail: "Comando · ⌥⌘A", icon: "sparkles") { window.showAssistant.toggle() },
+            PaletteItem("Come si usa", detail: "Guida · ⌘/", icon: "questionmark.circle", also: "aiuto manuale help") { window.desk.panel = .howTo("") },
+            PaletteItem("Condividi il pannello come immagine", detail: "Comando", icon: "square.and.arrow.up", also: "png social foto") {
+                if let p = window.target.flatMap({ window.pane($0) }) { window.share(p) }
+            },
         ]
         for d in vm.drivers where vm.bestTime(d) != nil {
             let on = vm.selected.contains(d)
@@ -163,6 +166,12 @@ struct CommandPalette: View {
         }
         for k in PaneKind.allCases {
             out.append(PaletteItem("Pannello: \(k.title)", detail: "Aggiungi a destra", icon: "rectangle.split.2x1", id: "pane/\(k.rawValue)") { window.split(nil, .row, k) })
+        }
+        for l in WindowState.layouts {
+            out.append(PaletteItem("Disposizione: \(l.name)", detail: "Nuovo foglio", icon: "rectangle.split.3x1", id: "layout/\(l.name)") { window.addLayout(l.name, l.root) })
+        }
+        for t in Term.allCases {
+            out.append(PaletteItem("Che cos'è: \(t.info.name)", detail: "Guida", icon: "character.book.closed", id: "term/\(t.rawValue)") { window.desk.panel = .howTo(t.info.name) })
         }
         for y in catalog.years.reversed() {
             for m in catalog.meetings[y] ?? [] {

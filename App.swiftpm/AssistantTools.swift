@@ -14,9 +14,8 @@ struct ToolSpec {
         ["type": "object", "properties": properties, "required": required, "additionalProperties": false]
     }
 
-    var json: [String: Any] {
-        ["name": name, "description": description, "input_schema": schema, "eager_input_streaming": true]
-    }
+    /// La stessa per tutti i fornitori: ogni formato la traduce (Core/ModelTurn).
+    var definition: ToolDefinition { ToolDefinition(name: name, description: description, parameters: schema) }
 }
 
 struct ToolOutcome {
@@ -267,6 +266,10 @@ struct AssistantTools {
     private func diff(_ t: [Double], _ i: Int) -> String { i == 0 ? "" : " (\(fmtSigned(t[i] - t[0])))" }
 
     private func describe(_ c: Comparison) -> String {
+        (summary(c) + corners(c) + straights(c) + energy(c)).joined(separator: "\n")
+    }
+
+    private func summary(_ c: Comparison) -> [String] {
         var out = [String(format: "Giro di %.0f m, %d curve%@. Distacchi rispetto a %@, positivo = più lento.", c.length, c.cornerCount,
                           c.officialCorners ? " (numeri ufficiali)" : " (numeri non ufficiali)", c.traces[0].name)]
         for (i, t) in c.traces.enumerated() {
@@ -284,15 +287,28 @@ struct AssistantTools {
             if let g = s.compound { l += "; gomma \(g)" + (s.tyreAge.map { " di \($0) giri" } ?? "") }
             out.append(l)
         }
-        out.append("Curve (metri, tipo; per pilota velocità minima in km/h, tempo nella zona in s e tra parentesi differenza dal riferimento, stimati, errore ±0,1 s):")
+        if let w = c.weatherNote { out.append("Meteo: \(w)") }
+        return out
+    }
+
+    private func corners(_ c: Comparison) -> [String] {
+        var out = ["Curve (metri, tipo; per pilota velocità minima in km/h, tempo nella zona in s e tra parentesi differenza dal riferimento, stimati, errore ±0,1 s):"]
         for k in c.corners {
             let v = c.traces.indices.map { "\(c.traces[$0].name) \(Int(k.minSpeeds[$0])) \(f3(k.times[$0]))\(diff(k.times, $0))" }.joined(separator: ", ")
             out.append(String(format: "C%@ a %.0f m, %@: ", k.label, k.distance, k.kind.title.lowercased()) + v)
         }
-        for s in c.straights {
+        return out
+    }
+
+    private func straights(_ c: Comparison) -> [String] {
+        c.straights.map { s in
             let v = c.traces.indices.map { "\(c.traces[$0].name) punta \(Int(s.tops[$0])), \(f3(s.times[$0])) s\(diff(s.times, $0))" }.joined(separator: ", ")
-            out.append(String(format: "Rettilineo %.0f–%.0f m: ", s.startD, s.endD) + v)
+            return String(format: "Rettilineo %.0f–%.0f m: ", s.startD, s.endD) + v
         }
+    }
+
+    private func energy(_ c: Comparison) -> [String] {
+        var out: [String] = []
         for (i, list) in c.energy.enumerated() where i < c.count {
             for e in list {
                 out.append("\(c.traces[i].name): \(e.kind == .clipping ? "clipping probabile" : "lift and coast probabile")"
@@ -300,8 +316,78 @@ struct AssistantTools {
                            + (e.inCorner ? ", tocca una curva: indizio debole" : ""))
             }
         }
-        if let w = c.weatherNote { out.append("Meteo: \(w)") }
-        return out.joined(separator: "\n")
+        return out
+    }
+
+    // MARK: Un pannello, da spiegare
+    // Gli stessi numeri degli strumenti, già scelti e in ordine d'importanza. Non cambia ciò che l'utente ha aperto.
+
+    func brief(_ kind: PaneKind) async -> ToolOutcome {
+        await vm.settled()
+        guard vm.session != nil else { return .fail("Nessuna sessione aperta.") }
+        if kind.needsComparison { return lapBrief(kind) }
+        switch kind {
+        case .giri, .andamento:
+            let list = vm.selected.prefix(3).map { laps($0.label).text }
+            return list.isEmpty ? standings() : ToolOutcome(text: list.joined(separator: "\n"))
+        case .distacchi: return gapsBrief()
+        case .qualifica: return await qualifying()
+        case .passo: return await pace()
+        case .aero: return await speeds()
+        case .contesto:
+            let w = await weather(), c = await control("")
+            return w.failed && c.failed ? w : ToolOutcome(text: w.text + "\n" + c.text)
+        default: return standings()
+        }
+    }
+
+    private func lapBrief(_ kind: PaneKind) -> ToolOutcome {
+        guard let c = vm.comparison else { return .fail("Nessun giro a confronto: scegli almeno un pilota.") }
+        var out = summary(c)
+        if let r = vm.focus.range {
+            let s = section(r.lowerBound, r.upperBound)
+            if !s.failed { out.append(s.text) }
+        }
+        let clues = energy(c)
+        switch kind {
+        case .energia: out += (clues.isEmpty ? ["Nessun indizio di clipping o di lift and coast."] : clues) + straights(c)
+        default: out += corners(c) + straights(c) + clues
+        }
+        return ToolOutcome(text: out.joined(separator: "\n"))
+    }
+
+    private func gapsBrief() -> ToolOutcome {
+        let last = vm.gaps.values.flatMap { $0.map { $0.lap } }.max() ?? 0
+        guard last > 0 else { return .fail("Distacchi disponibili solo per gare e sprint.") }
+        var marks: [Int] = []
+        for n in [last, last / 2, last / 4, last * 3 / 4] where n > 0 && !marks.contains(n) { marks.append(n) }
+        return ToolOutcome(text: marks.map { gaps($0) }.filter { !$0.failed }.map { $0.text }.joined(separator: "\n"))
+    }
+
+    private func qualifying() async -> ToolOutcome {
+        await vm.load(.qualifica)
+        guard let q = vm.qualiResult, !q.rows.isEmpty else { return missing(.qualifica, "Nessun giro di qualifica.") }
+        var out: [String] = []
+        for seg in (0..<q.segments).reversed() {            // la fase che decide prima
+            let best = q.rows.compactMap { r in r.best(seg).map { (r.driver.label, $0) } }.sorted { $0.1.time < $1.1.time }
+            guard let first = best.first else { continue }
+            out.append("Fase \(seg + 1) di \(q.segments), giro migliore, distacco dal primo e settori in s:")
+            for (n, b) in best.enumerated() {
+                let s = [b.1.s1, b.1.s2, b.1.s3].map { $0.map(f3) ?? "–" }.joined(separator: " / ")
+                out.append("\(n + 1). \(b.0) \(fmtLap(b.1.time)), \(fmtSigned(b.1.time - first.1.time)) (\(s))")
+            }
+        }
+        return ToolOutcome(text: out.joined(separator: "\n"))
+    }
+
+    private func speeds() async -> ToolOutcome {
+        await vm.load(.aero)
+        guard let a = vm.aeroResult, !a.points.isEmpty else { return missing(.aero, "Nessun dato di velocità.") }
+        let lines = a.points.sorted { $0.time < $1.time }.map { p in
+            String(format: "%@ (%@): giro %@, punta nel giro %.0f km/h, punta della sessione %.0f km/h, media stimata %.1f km/h",
+                   p.driver.label, p.team, fmtLap(p.time), p.topLap, p.topSession, a.length / max(p.time, 1) * 3.6)
+        }
+        return ToolOutcome(text: "Velocità di punta e media sul giro: punta alta e media bassa fanno pensare a poco carico (ipotesi). \(a.note)\n" + lines.joined(separator: "\n"))
     }
 
     private func section(_ from: Double, _ to: Double) -> ToolOutcome {

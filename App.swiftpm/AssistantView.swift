@@ -5,19 +5,24 @@ import SwiftUI
 struct AssistantView: View {
     @ObservedObject var window: WindowState
     @ObservedObject var assistant: Assistant
+    @State private var showProviders = false
+
+    private var settings: Bool { showProviders || assistant.needsSetup }
 
     var body: some View {
         VStack(spacing: 0) {
             header
             HLine()
-            if assistant.hasKey {
+            if settings {
+                ProviderSettings(assistant: assistant, close: assistant.needsSetup ? nil : { showProviders = false })
+            } else {
                 conversation
                 HLine()
+                SpoilerWatch(replay: window.replay) { hidden in if hidden { warning } }
                 input
-            } else {
-                KeySetup(assistant: assistant)
             }
         }
+        .onChange(of: assistant.needsSetup) { _, on in if !on && !showProviders { assistant.resume() } }
         .background(Theme.panel)
         .task(id: assistant.hasKey) { await assistant.loadModels() }
         .accessibilityElement(children: .contain)
@@ -27,28 +32,45 @@ struct AssistantView: View {
     private var header: some View {
         HStack(spacing: 8) {
             Text("Ingegnere").fontWeight(.semibold)
-            if assistant.hasKey {
-                Menu {
-                    if assistant.models.isEmpty { Text(assistant.model) }
-                    Picker("Modello", selection: $assistant.model) {
-                        ForEach(assistant.models) { Text($0.name).tag($0.id) }
-                    }
-                    Divider()
-                    Button("Togli la chiave", systemImage: "key.slash", role: .destructive) { assistant.removeKey() }
-                } label: { MenuLabel(assistant.models.first { $0.id == assistant.model }?.name ?? assistant.model) }
+            if assistant.isConnected {
+                Button { showProviders.toggle() } label: {
+                    Text(engine).font(Theme.small).foregroundStyle(Theme.dim).lineLimit(1).truncationMode(.middle)
+                }
+                .buttonStyle(BarButtonStyle(on: settings))
+                .accessibilityLabel("Chi risponde: " + engine)
+                .accessibilityIdentifier("assistant.engine")
             }
             Spacer(minLength: 0)
             if !assistant.items.isEmpty {
                 Button { assistant.reset() } label: { Image(systemName: "square.and.pencil") }
-                    .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Nuova conversazione")
+                    .buttonStyle(IconButtonStyle()).accessibilityIdentifier("assistant.new").accessibilityLabel("Nuova conversazione")
             }
-            Button { window.showAssistant = false } label: { Image(systemName: "xmark").font(.system(size: 9)) }
-                .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Chiudi l'ingegnere")
+            Button { window.showAssistant = false } label: { Image(systemName: "xmark") }
+                .buttonStyle(IconButtonStyle()).accessibilityIdentifier("assistant.close").accessibilityLabel("Chiudi l'ingegnere")
         }
         .font(Theme.small)
         .padding(.horizontal, 8)
-        .frame(height: Theme.row)
+        .frame(height: Theme.paneBar)
         .background(Theme.header)
+    }
+
+    private var engine: String {
+        let model: String = assistant.hasKey ? assistant.models.first { $0.id == assistant.model }?.name ?? assistant.model : ""
+        return model.isEmpty ? assistant.engineName : assistant.engineName + " · " + model
+    }
+
+    /// Con il blocco spoiler attivo il resto dell'app è coperto, l'ingegnere no: legge la sessione intera.
+    private var warning: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "eye.trianglebadge.exclamationmark")
+            Text("Può rivelare il risultato: legge la sessione intera.").fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .font(Theme.small)
+        .foregroundStyle(.orange)
+        .padding(.horizontal, 8)
+        .padding(.top, 6)
+        .accessibilityIdentifier("assistant.spoiler")
     }
 
     private var conversation: some View {
@@ -59,7 +81,7 @@ struct AssistantView: View {
                 if assistant.busy {
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.mini)
-                        Text(assistant.status).foregroundStyle(.secondary)
+                        Text(assistant.status).foregroundStyle(Theme.dim)
                     }
                     .font(Theme.small)
                 }
@@ -72,7 +94,7 @@ struct AssistantView: View {
 
     private var suggestions: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Risponde con i numeri del motore e apre il grafico che li mostra.").foregroundStyle(.secondary).padding(.bottom, 4)
+            Text("Risponde con i numeri del motore e apre il grafico che li mostra.").foregroundStyle(Theme.dim).padding(.bottom, 4)
             ForEach(ideas, id: \.self) { q in
                 Button { assistant.ask(q) } label: {
                     Text(q).frame(maxWidth: .infinity, alignment: .leading).padding(6)
@@ -148,7 +170,7 @@ private struct ItemView: View {
                     Text(item.text).lineLimit(1)
                 }
                 .font(Theme.small)
-                .foregroundStyle(item.again == nil ? Color.secondary : Color.accentColor)
+                .foregroundStyle(item.again == nil ? Theme.dim : Color.accentColor)
             }
             .buttonStyle(.plain)
             .disabled(item.again == nil)
@@ -159,48 +181,5 @@ private struct ItemView: View {
 
     private var markdown: AttributedString {
         (try? AttributedString(markdown: item.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(item.text)
-    }
-}
-
-private struct KeySetup: View {
-    @ObservedObject var assistant: Assistant
-    @State private var key = ""
-    @State private var problem: String?
-    @State private var checking = false
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Per rispondere serve una chiave API di Claude.").font(Theme.body.weight(.semibold))
-                Text("Si crea su platform.claude.com, alla voce API Keys. Si paga a consumo e non è compresa nell'abbonamento a Claude.")
-                SecureField("sk-ant-…", text: $key)
-                    .textFieldStyle(.roundedBorder)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .onSubmit { save() }
-                if let problem { Text(problem).foregroundStyle(.orange) }
-                Button(checking ? "Verifico…" : "Verifica e attiva") { save() }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(checking || key.isEmpty)
-                Text("La chiave resta nel Portachiavi di questo iPad. A ogni domanda partono verso Anthropic il testo che scrivi, la sessione che stai guardando e i numeri che servono a rispondere. Nient'altro, e mai da solo.")
-                    .foregroundStyle(.secondary)
-            }
-            .font(Theme.body)
-            .padding(12)
-        }
-    }
-
-    private func save() {
-        guard !checking else { return }
-        checking = true
-        Task {
-            problem = await assistant.saveKey(key)
-            checking = false
-            if problem == nil {
-                key = ""
-                let waiting = assistant.draft
-                if !waiting.isEmpty { assistant.ask(waiting) }
-            }
-        }
     }
 }

@@ -1,20 +1,34 @@
 import SwiftUI
 
 // MARK: - Aspetto da postazione di lavoro
-// Grigi neutri, linee sottili, angoli vivi, testo piccolo: lo spazio è per i dati.
+// Quasi nero, linee sottili, angoli vivi, testo piccolo: lo spazio è per i dati.
+// Tre gradini: fondo dei grafici, pannelli, barre. I testi `dim` e `faint` stanno sopra 4,5:1 su tutti e tre.
 
 enum Theme {
-    static let plot = Color(white: 0.035)           // fondo dei grafici
-    static let panel = Color(white: 0.075)
-    static let window = Color(white: 0.11)
-    static let header = Color(white: 0.15)
-    static let line = Color.white.opacity(0.14)
-    static let grid = Color.white.opacity(0.07)
+    static let plot = Color.black                   // fondo dei grafici
+    static let panel = Color(white: 0.035)
+    static let window = Color(white: 0.055)
+    static let header = Color(white: 0.085)
+    static let menu = Color(white: 0.065)
+    static let line = Color.white.opacity(0.13)
+    static let grid = Color.white.opacity(0.075)
+    static let edge = Color.white.opacity(0.22)     // bordo di menu e finestrelle
+
+    static let text = Color(white: 0.92)
+    static let dim = Color(white: 0.64)
+    static let faint = Color(white: 0.54)
+    static let pick = Color(red: 0.09, green: 0.29, blue: 0.62)     // voce evidenziata, testo bianco sopra
+    static let best = Color(red: 0.80, green: 0.52, blue: 1)        // il migliore di una colonna, sempre anche in grassetto
+
+    static let brand = Color(red: 180 / 255, green: 1, blue: 43 / 255)              // #B4FF2B, solo per il marchio
+    static let brandBack = Color(red: 105 / 255, green: 113 / 255, blue: 123 / 255) // #69717B
 
     static let small = Font.system(size: 11)
     static let body = Font.system(size: 12)
     static let row: CGFloat = 20
     static let bar: CGFloat = 30
+    static let paneBar: CGFloat = 23
+    static let toolBar: CGFloat = 24
 }
 
 /// Pulsante di una barra: piatto, si accende al passaggio del puntatore.
@@ -29,13 +43,48 @@ struct BarButtonStyle: ButtonStyle {
         @State private var hover = false
         @Environment(\.isEnabled) private var enabled
 
+        private var light: Double {
+            if configuration.isPressed { return 0.22 }
+            if on { return 0.15 }
+            return hover && enabled ? 0.09 : 0
+        }
+
         var body: some View {
             configuration.label
                 .font(Theme.body)
                 .padding(.horizontal, 7)
                 .frame(minWidth: 24, minHeight: 22)
-                .background(.white.opacity(configuration.isPressed ? 0.24 : on ? 0.17 : hover && enabled ? 0.10 : 0),
-                            in: RoundedRectangle(cornerRadius: 4))
+                .background(Color.white.opacity(light), in: RoundedRectangle(cornerRadius: 4))
+                .opacity(enabled ? 1 : 0.35)
+                .contentShape(Rectangle())
+                .onHover { hover = $0 }
+        }
+    }
+}
+
+/// Icona quadrata nelle intestazioni dei pannelli.
+struct IconButtonStyle: ButtonStyle {
+    var on = false
+
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, on: on) }
+
+    private struct Face: View {
+        let configuration: Configuration
+        let on: Bool
+        @State private var hover = false
+        @Environment(\.isEnabled) private var enabled
+
+        private var light: Double {
+            if configuration.isPressed { return 0.22 }
+            return hover && enabled ? 0.11 : 0
+        }
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(hover || on ? Theme.text : Theme.dim)
+                .frame(width: 24, height: 22)
+                .background(Color.white.opacity(light), in: RoundedRectangle(cornerRadius: 3))
                 .opacity(enabled ? 1 : 0.35)
                 .contentShape(Rectangle())
                 .onHover { hover = $0 }
@@ -56,9 +105,14 @@ struct RowButtonStyle: ButtonStyle {
         let tint: Color
         @State private var hover = false
 
+        private var fill: Color {
+            if on { return tint.opacity(hover ? 0.36 : 0.28) }
+            return Color.white.opacity(configuration.isPressed ? 0.15 : hover ? 0.07 : 0)
+        }
+
         var body: some View {
             configuration.label
-                .background(on ? tint.opacity(0.32) : .white.opacity(configuration.isPressed ? 0.16 : hover ? 0.07 : 0))
+                .background(fill)
                 .contentShape(Rectangle())
                 .onHover { hover = $0 }
         }
@@ -76,7 +130,7 @@ struct MenuLabel: View {
             Image(systemName: "chevron.down").font(.system(size: 7, weight: .bold))
         }
         .font(Theme.small)
-        .foregroundStyle(Color(white: 0.68))        // non il colore dei menu, blu scuro su nero
+        .foregroundStyle(Theme.dim)
         .contentShape(Rectangle())
     }
 }
@@ -89,33 +143,40 @@ struct HLine: View {
     var body: some View { Rectangle().fill(Theme.line).frame(height: 1) }
 }
 
-/// Scheda che si apre a schermo intero.
-struct Expandable<Content: View>: View {
-    let title: String
-    let content: (Bool, (() -> Void)?) -> Content
-    @State private var open = false
-
-    init(title: String, @ViewBuilder content: @escaping (Bool, (() -> Void)?) -> Content) {
-        self.title = title
-        self.content = content
-    }
+/// Riga di comandi sottile in cima a un pannello.
+struct ThinBar<Content: View>: View {
+    let content: Content
+    init(@ViewBuilder content: () -> Content) { self.content = content() }
 
     var body: some View {
-        content(false, { open = true })
-            .fullScreenCover(isPresented: $open) {
-                NavigationStack {
-                    ScrollView { content(true, nil).padding(16) }
-                        .background(Theme.window)
-                        .navigationTitle(title)
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar {
-                            ToolbarItem(placement: .topBarTrailing) {
-                                Button("Chiudi") { open = false }
-                                    .keyboardShortcut(.cancelAction)
-                            }
-                        }
-                }
-                .preferredColorScheme(.dark)
-            }
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) { content }
+                .font(Theme.small)
+                .padding(.horizontal, 6)
+                .frame(height: Theme.toolBar)
+        }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .frame(height: Theme.toolBar)
+        .background(Theme.window)
+        .overlay(alignment: .bottom) { HLine() }
+    }
+}
+
+/// Avviso dentro un pannello: attesa, vuoto o errore.
+struct PaneNote: View {
+    enum Kind { case hint, wait, problem }
+    let text: String
+    var kind = Kind.hint
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if kind == .wait { ProgressView().controlSize(.mini) }
+            if kind == .problem { Image(systemName: "exclamationmark.triangle.fill") }
+            Text(text).fixedSize(horizontal: false, vertical: true)
+        }
+        .font(Theme.small)
+        .foregroundStyle(kind == .problem ? Color.orange : Theme.dim)
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
