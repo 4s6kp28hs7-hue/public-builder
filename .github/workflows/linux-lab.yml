@@ -15,7 +15,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { submodules: true }
-      - run: brew install llvm lld ninja libarchive meson coreutils || true
+      - run: |
+          python3 -m pip install --break-system-packages meson ninja || pip3 install meson ninja
+          brew install libarchive coreutils || true
       - name: Motore
         run: |
           X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
@@ -56,11 +58,14 @@ jobs:
         with: { name: simulatore, path: sim.png, retention-days: 7 }
   ipa:
     runs-on: macos-15-intel
-    timeout-minutes: 60
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with: { submodules: true }
-      - run: brew install llvm lld ninja libarchive meson || true
+      - run: |
+          python3 -m pip install --break-system-packages meson ninja
+          echo "$(python3 -c 'import sysconfig;print(sysconfig.get_path("scripts"))')" >> "$GITHUB_PATH"
+          which meson ninja
       - name: Xcode
         run: |
           X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)

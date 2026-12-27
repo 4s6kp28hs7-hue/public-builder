@@ -10,7 +10,11 @@
 # Try to find an aarch64 compiler
 clang = find_program('/usr/local/opt/llvm/bin/clang', '/opt/homebrew/opt/llvm/bin/clang', '/opt/local/bin/clang', 'clang', required: false)
 
-if clang.found()
+# Linux Lab: built once from vdso.S, vdso.c and vdso.lds with the command below, so a Mac needs no LLVM of Homebrew
+fs_lab = import('fs')
+if fs_lab.exists('prebuilt.so.elf')
+    vdso = custom_target('vdso-arm64', input: 'prebuilt.so.elf', output: 'libvdso.so.elf', command: ['cp', '@INPUT@', '@OUTPUT@'])
+elif clang.found()
     # Check if the compiler supports aarch64 target
     check_cc = find_program('./check-cc-arm64.sh', required: false)
     if check_cc.found()
