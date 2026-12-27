@@ -82,7 +82,12 @@ P
 # a door into Linux for Idle Pro (Remote SSH), open only to the apps of this iPad
 CONF=/etc/ssh/linuxlab_config
 PID=/run/linuxlab-sshd.pid
-door_close() { pkill -f "$CONF" 2>/dev/null; sleep 1; rm -f "$PID"; }
+door_close() { # by name: sshd rewrites its own command line. True only if nothing is left
+  pkill sshd 2>/dev/null; sleep 1
+  pgrep sshd >/dev/null && { pkill -9 sshd; sleep 1; }
+  rm -f "$PID"
+  ! pgrep sshd >/dev/null
+}
 door_open() { # prints the port. Another app may already hold one: sshd writes its pid only after it got the port
   for port in 2222 2244 2266 2288 22022; do
     rm -f "$PID"
@@ -137,7 +142,7 @@ case "$agent" in
     exec tmux -u attach -t lab ;;
   ssh)
     case "$2" in
-      off) door_close; rm -f /etc/ssh/linuxlab_on; echo "Closed" ;;
+      off) rm -f /etc/ssh/linuxlab_on; if door_close; then echo "Closed"; else echo "ssh is still open"; exit 1; fi ;;
       start) # when Linux Lab opens
         [ -e /etc/ssh/linuxlab_on ] || exit
         [ -s "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null && exit
