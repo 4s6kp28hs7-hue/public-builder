@@ -372,8 +372,7 @@ void SyncHostname(void) {
 }
 
 + (void)maybePresentStartupMessageOnViewController:(UIViewController *)vc {
-    if ([NSUserDefaults.standardUserDefaults integerForKey:kSkipStartupMessage] >= 1)
-        return;
+    return; // Linux Lab: apk is there from the start
     if (!FsIsManaged()) {
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Install iSH’s built-in APK?"
                                                                        message:@"iSH now includes the APK package manager, but it must be manually activated."

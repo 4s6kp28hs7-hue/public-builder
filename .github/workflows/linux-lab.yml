@@ -40,6 +40,12 @@ jobs:
           gtimeout 2400 ./build-arm64-release/ish -f ./alpine /bin/sh -c "PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin HOME=/root lab" || true
           ./build-arm64-release/ish -f ./alpine /bin/cat /tmp/report-claude.txt | tee r.txt
           { echo '```'; cat r.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Istruzioni aggiunte, uguali al processore vero
+        run: |
+          I="./build-arm64-release/ish -f ./alpine"
+          clang -O1 tests/lab_neon.c -o neon && ./neon > vero.txt; wc -l vero.txt
+          $I /bin/sh -c "export PATH=/usr/bin:/bin:/sbin; apk add gcc musl-dev >/dev/null; cat > /tmp/n.c; gcc -O1 /tmp/n.c -o /tmp/n && /tmp/n > /tmp/n.txt" < tests/lab_neon.c 2>&1 | grep -v NETDIAG || true
+          $I /bin/cat /tmp/n.txt > motore.txt; wc -l motore.txt; diff vero.txt motore.txt | head -40 && cmp vero.txt motore.txt && echo ISTRUZIONI UGUALI
       - name: Diagnosi di Claude Code
         continue-on-error: true
         run: |

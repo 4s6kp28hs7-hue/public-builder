@@ -14886,6 +14886,8 @@ make_twomis_native abs, abs, 1
 make_twomis_native neg, neg, 1
 make_twomis_native clz, clz, 0
 make_twomis_native cls, cls, 0
+make_twomis_native sqabs, sqabs, 1
+make_twomis_native sqneg, sqneg, 1
 
 /*
  * NOT/RBIT vector (bytes only: .8B/.16B)
@@ -16056,4 +16058,135 @@ make_widening_accum umlsl, umlsl
     ldr q1, [x14]
     fcvtxn2 v1.4s, v0.2d
     str q1, [x14]
+    gret
+
+
+/*
+ * Linux Lab: AdvSIMD shift by immediate, the forms that were missing (Claude Code / Bun use them)
+ *   SCVTF/UCVTF/FCVTZS/FCVTZU (vector, fixed-point), SQSHL/UQSHL/SQSHLU (vector, immediate)
+ * Code stream: [gadget addr][rd | rn<<8 | size<<16 | Q<<24 | op<<28 | amount<<32]
+ * Fixed-point: the integer is converted (one rounding), then scaled by a power of two, which is exact; and the other
+ * way round. The shifts use the register forms, which saturate in the same way.
+ */
+.gadget vec_shift_imm_more
+    ldr x8, [_pc]
+    add _pc, _pc, #8
+    and x9, x8, #0x1f
+    ubfx x10, x8, #8, #5
+    ubfx x12, x8, #16, #2       // size
+    ubfx x17, x8, #24, #1       // Q
+    ubfx x11, x8, #28, #3       // op
+    lsr x16, x8, #32            // fbits or left shift
+    add x13, _cpu, #CPU_fp
+    add x14, x13, x9, lsl #4
+    add x15, x13, x10, lsl #4
+    ldr q0, [x15]
+    cmp x11, #4
+    b.hs .Lvsim_shift
+    cmp x12, #3
+    b.eq .Lvsim_fix_d
+    // singles: v1 = 2^-fbits (to float) or 2^fbits (to integer)
+    mov w9, #127
+    cmp x11, #2
+    sub w10, w9, w16
+    add w9, w9, w16
+    csel w9, w9, w10, hs
+    lsl w9, w9, #23
+    dup v1.4s, w9
+    cmp x11, #1
+    b.eq 1f
+    b.hi 2f
+    scvtf v0.4s, v0.4s
+    b 3f
+1:  ucvtf v0.4s, v0.4s
+3:  fmul v0.4s, v0.4s, v1.4s
+    b .Lvsim_store
+2:  fmul v0.4s, v0.4s, v1.4s
+    cmp x11, #2
+    b.ne 4f
+    fcvtzs v0.4s, v0.4s
+    b .Lvsim_store
+4:  fcvtzu v0.4s, v0.4s
+    b .Lvsim_store
+.Lvsim_fix_d:
+    mov x9, #1023
+    cmp x11, #2
+    sub x10, x9, x16
+    add x9, x9, x16
+    csel x9, x9, x10, hs
+    lsl x9, x9, #52
+    dup v1.2d, x9
+    cmp x11, #1
+    b.eq 1f
+    b.hi 2f
+    scvtf v0.2d, v0.2d
+    b 3f
+1:  ucvtf v0.2d, v0.2d
+3:  fmul v0.2d, v0.2d, v1.2d
+    b .Lvsim_store
+2:  fmul v0.2d, v0.2d, v1.2d
+    cmp x11, #2
+    b.ne 4f
+    fcvtzs v0.2d, v0.2d
+    b .Lvsim_store
+4:  fcvtzu v0.2d, v0.2d
+    b .Lvsim_store
+.Lvsim_shift:
+    movi v2.2d, #0
+    cmp x12, #1
+    b.lo .Lvsim_sh_b
+    b.eq .Lvsim_sh_h
+    cmp x12, #2
+    b.eq .Lvsim_sh_s
+.Lvsim_sh_d:
+    dup v1.2d, x16
+    cmp x11, #5
+    b.eq 1f
+    b.hi 2f
+    sqshl v0.2d, v0.2d, v1.2d
+    b .Lvsim_store
+2:                              // SQSHLU: negative values become 0
+    cmgt v3.2d, v0.2d, #0
+    and v0.16b, v0.16b, v3.16b
+1:  uqshl v0.2d, v0.2d, v1.2d
+    b .Lvsim_store
+.Lvsim_sh_s:
+    dup v1.4s, w16
+    cmp x11, #5
+    b.eq 1f
+    b.hi 2f
+    sqshl v0.4s, v0.4s, v1.4s
+    b .Lvsim_store
+2:                              // SQSHLU: negative values become 0
+    smax v0.4s, v0.4s, v2.4s
+1:  uqshl v0.4s, v0.4s, v1.4s
+    b .Lvsim_store
+.Lvsim_sh_h:
+    dup v1.8h, w16
+    cmp x11, #5
+    b.eq 1f
+    b.hi 2f
+    sqshl v0.8h, v0.8h, v1.8h
+    b .Lvsim_store
+2:                              // SQSHLU: negative values become 0
+    smax v0.8h, v0.8h, v2.8h
+1:  uqshl v0.8h, v0.8h, v1.8h
+    b .Lvsim_store
+.Lvsim_sh_b:
+    dup v1.16b, w16
+    cmp x11, #5
+    b.eq 1f
+    b.hi 2f
+    sqshl v0.16b, v0.16b, v1.16b
+    b .Lvsim_store
+2:                              // SQSHLU: negative values become 0
+    smax v0.16b, v0.16b, v2.16b
+1:  uqshl v0.16b, v0.16b, v1.16b
+    b .Lvsim_store
+.Lvsim_store:
+    cbz x17, 1f
+    str q0, [x14]
+    gret
+1:  str d0, [x14]
+    str xzr, [x14, #8]
     gret

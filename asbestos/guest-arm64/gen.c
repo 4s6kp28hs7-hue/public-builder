@@ -416,6 +416,9 @@ extern void gadget_sminp_vec(void);        // SMINP Vd, Vn, Vm (signed min pairw
 extern void gadget_sqdmulh_vec(void);      // SQDMULH Vd, Vn, Vm (signed sat doubling mul high)
 extern void gadget_sqrdmulh_vec(void);     // SQRDMULH Vd, Vn, Vm (signed sat rounding doubling mul high)
 extern void gadget_abs_vec(void);          // ABS Vd, Vn (absolute value)
+extern void gadget_sqabs_vec(void);
+extern void gadget_sqneg_vec(void);
+extern void gadget_vec_shift_imm_more(void);  // fixed-point conversions and saturating shifts by immediate (vector)
 extern void gadget_neg_vec(void);          // NEG Vd, Vn (negate)
 extern void gadget_clz_vec(void);          // CLZ Vd, Vn (count leading zeros)
 extern void gadget_cls_vec(void);          // CLS Vd, Vn (count leading sign bits)
@@ -5546,11 +5549,38 @@ skip_three_different:
         return 1;
     }
 
+    // Linux Lab: AdvSIMD shift by immediate, vector: 0 Q U 011110 immh immb opcode 1 Rn Rd
+    // SCVTF/UCVTF 11100, FCVTZS/FCVTZU 11111, SQSHL/UQSHL 01110, SQSHLU 01100 (U=1)
+    if ((insn & 0x9f800400) == 0x0f000400 && ((insn >> 19) & 0xf) != 0) {
+        uint32_t opcode = (insn >> 11) & 0x1f;
+        uint32_t U = (insn >> 29) & 1;
+        uint32_t Q = (insn >> 30) & 1;
+        uint32_t immh = (insn >> 19) & 0xf;
+        uint32_t immhb = (insn >> 16) & 0x7f;
+        uint32_t size = immh >= 8 ? 3 : immh >= 4 ? 2 : immh >= 2 ? 1 : 0;
+        uint32_t esize = 8u << size;
+        int op = -1;
+        if (opcode == 0x1c && size >= 2) op = U ? 1 : 0;
+        else if (opcode == 0x1f && size >= 2) op = U ? 3 : 2;
+        else if (opcode == 0x0e) op = U ? 5 : 4;
+        else if (opcode == 0x0c && U) op = 6;
+        if (op >= 0 && (size != 3 || Q)) {
+            uint64_t amount = op < 4 ? 2 * esize - immhb : immhb - esize;
+            gen(state, (unsigned long) gadget_vec_shift_imm_more);
+            gen(state, (insn & 0x1f) | (((insn >> 5) & 0x1f) << 8) | (size << 16) | (Q << 24) |
+                       ((uint64_t) op << 28) | (amount << 32));
+            return 1;
+        }
+    }
+
     // ABS/NEG (vector) - AdvSIMD two-register misc
     // ABS: 0 Q 0 01110 size 10000 01011 10 Rn Rd  (U=0, opcode=0x0b)
     // NEG: 0 Q 1 01110 size 10000 01011 10 Rn Rd  (U=1, opcode=0x0b)
+    // SQABS/SQNEG: the same with opcode=00111
     if ((insn & 0xbf3ffc00) == 0x0e20b800 ||   // ABS
-        (insn & 0xbf3ffc00) == 0x2e20b800) {   // NEG
+        (insn & 0xbf3ffc00) == 0x2e20b800 ||   // NEG
+        (insn & 0xbf3ffc00) == 0x0e207800 ||   // SQABS
+        (insn & 0xbf3ffc00) == 0x2e207800) {   // SQNEG
         uint32_t Q = (insn >> 30) & 1;
         uint32_t U = (insn >> 29) & 1;
         uint32_t size = (insn >> 22) & 0x3;
@@ -5563,6 +5593,8 @@ skip_three_different:
         }
 
         void *gadget = (U == 0) ? gadget_abs_vec : gadget_neg_vec;
+        if ((insn & 0xf000) == 0x7000)
+            gadget = (U == 0) ? gadget_sqabs_vec : gadget_sqneg_vec;
         gen(state, (unsigned long) gadget);
         gen(state, rd | (rn << 8) | (size << 16) | (Q << 24));
         return 1;
