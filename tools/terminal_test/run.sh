@@ -4,7 +4,11 @@ set -uo pipefail
 cd "$(dirname "$0")/../.."; ROOT=$PWD
 mkdir -p /tmp/lab; rm -f /tmp/lab/*
 swiftc -o /tmp/ssh_test tools/ssh_test/main.swift idle-pro.swiftpm/{SSHClient,RemoteShell,RemoteTerminal}.swift 2>&1 | grep error:
-echo sshtest pronto; (HOMEBREW_NO_AUTO_UPDATE=1 brew install -q tmux htop; npm i -g @anthropic-ai/claude-code) >/dev/null 2>&1; which tmux htop claude
+echo sshtest pronto; # (su Intel Homebrew li compilerebbe: mezz'ora)
+A=$([ "$(uname -m)" = arm64 ] && echo osx-arm64 || echo osx-64)
+(mkdir -p /tmp/mm && cd /tmp/mm && curl -fsSL "https://micro.mamba.pm/api/micromamba/$A/latest" | tar xj bin/micromamba && ./bin/micromamba create -y -q -p /tmp/mm/env -c conda-forge tmux htop) 2>&1 | tail -5
+sudo mkdir -p /usr/local/bin; sudo ln -sf /tmp/mm/env/bin/tmux /tmp/mm/env/bin/htop /usr/local/bin/
+npm i -g @anthropic-ai/claude-code 2>&1 | tail -2; which tmux htop claude
 cd /tmp; mkdir -p ~/.ssh && chmod 700 ~/.ssh
 /tmp/ssh_test key >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys
 sudo systemsetup -setremotelogin on 2>/dev/null || sudo launchctl load -w /System/Library/LaunchDaemons/ssh.plist
