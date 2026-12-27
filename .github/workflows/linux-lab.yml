@@ -36,8 +36,10 @@ jobs:
           for f in fetch-polyfill.js wasm-polyfill.js; do $ISH /bin/sh -c "cat > /lib/$f" < app/RootfsPatch.bundle/files/lib/$f; done
           for f in app/RootfsPatch.bundle/files/bin/*; do n=$(basename $f); $ISH /bin/sh -c "cat > /usr/bin/$n; chmod 755 /usr/bin/$n" < $f; done
       - name: lab
+        env: { MSG: "${{ github.event.head_commit.message }}" }
         run: |
-          for a in claude codex gemini opencode copilot qwen; do
+          A="claude codex gemini opencode copilot qwen"; case "$MSG" in *veloce*) A="claude codex gemini copilot" ;; esac
+          for a in $A; do
             gtimeout 900 ./build-arm64-release/ish -f ./alpine /bin/sh -c "PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin HOME=/root lab $a" > lab.txt 2>&1 || true
             echo "##### rapporto $a"; ./build-arm64-release/ish -f ./alpine /bin/cat /tmp/report-$a.txt | tee r.txt
             { echo '```'; cat r.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
@@ -52,15 +54,30 @@ jobs:
         continue-on-error: true
         run: |
           I="./build-arm64-release/ish -f ./alpine"
-          E="export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin HOME=/root USE_BUILTIN_RIPGREP=0 DISABLE_AUTOUPDATER=1 TERM=xterm-256color BROWSER=/usr/bin/xdg-open"
+          E="export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin HOME=/root USE_BUILTIN_RIPGREP=0 DISABLE_AUTOUPDATER=1 TERM=xterm-256color BROWSER=/usr/bin/xdg-open NODE_COMPILE_CACHE=/root/.cache/node GEMINI_CLI_NO_RELAUNCH=true"
           pip3 install --break-system-packages pyte >/dev/null 2>&1 || true
           cat > schermo.py <<'P'
           import pyte
-          s=pyte.Screen(130,40); st=pyte.ByteStream(s); d=open('tui.txt','rb').read(); print(len(d),'byte')
+          class S(pyte.Screen):
+              def select_graphic_rendition(self,*a,**k): super().select_graphic_rendition(*a) if not k else None
+          s=S(130,40); st=pyte.ByteStream(s); d=open('tui.txt','rb').read(); print(len(d),'byte')
           st.feed(d); print('\n'.join(l.rstrip() for l in s.display if l.strip()))
           P
           echo "##### mcp"
-          gtimeout 200 $I /bin/sh -c "$E; cd /root; lab mcp" 2>&1 | grep -v NETDIAG || true
+          gtimeout 200 $I /bin/sh -c "$E; cd /root; lab mcp >/tmp/m 2>&1 </dev/null; echo exit \$?" 2>&1 | grep -v NETDIAG || true
+          $I /bin/cat /tmp/m; echo; $I /bin/sh -c "$E; cd /root; claude mcp list </dev/null >/tmp/m 2>&1; echo exit \$?; cat /tmp/m; grep -A8 mcpServers /root/.claude.json" 2>&1 | grep -v NETDIAG || true
+          echo "##### copilot, prove"
+          cat > d.c <<'C'
+          #include <dlfcn.h>
+          #include <stdio.h>
+          #include <stdlib.h>
+          __attribute__((visibility("default"))) int napi_prova(void) { return 7; }
+          int main(void) { void *h = dlopen(0, RTLD_NOW); printf("%p %p %p\n", h, dlsym(h, "napi_prova"), dlsym(RTLD_DEFAULT, "napi_prova")); }
+          C
+          $I /bin/sh -c "$E; cat > /tmp/d.c; gcc -rdynamic /tmp/d.c -o /tmp/d && /tmp/d" < d.c 2>&1 | grep -v NETDIAG || true
+          gtimeout 200 $I /bin/sh -c "$E; cd /root; P=/root/.cache/copilot/pkg/linuxmusl-arm64/*; ls -la \$P \$P/prebuilds/*; time node \$P/index.js --version" </dev/null 2>&1 | grep -v NETDIAG | cut -c1-300 | tail -70 || true
+          echo "##### gemini, tempi"
+          gtimeout 300 $I /bin/sh -c "$E; cd /root; time gemini --version; time gemini --version; time node -e 1; ls -la /usr/local/lib/node_modules/@google/gemini-cli/bundle | sort -k5 -n | tail -5" </dev/null 2>&1 | grep -v NETDIAG || true
           for c in codex gemini opencode copilot qwen "lab two claude claude" "lab two claude codex"; do
             echo "##### schermo $c"
             ( for x in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do sleep 5; ps -axo rss,comm | awk '/build-arm64-release\/ish/{s+=$1} END{printf "%d ", s/1024}' >> mem.txt; done ) &
@@ -85,12 +102,12 @@ jobs:
           printf on > "$D/.keep"; sleep 4; cat "$D/background.txt" || echo "NIENTE background.txt"
           printf 'https://example.com' > "$D/.open"; sleep 12; test -e "$D/.open" && echo "LINK NON RACCOLTO" || echo "LINK RACCOLTO"
           sleep 5; xcrun simctl launch "$U" "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")"; sleep 4; cat "$D/background.txt" || true
-          echo "tastiera vera"; xcrun simctl shutdown "$U"; defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool true
-          open -a Simulator --args -CurrentDeviceUDID "$U"; xcrun simctl bootstatus "$U" -b >/dev/null
-          defaults read com.apple.iphonesimulator | grep -i hardware || true
+          echo "tastiera vera"; xcrun simctl shutdown "$U"; xcrun simctl boot "$U"; xcrun simctl bootstatus "$U" -b >/dev/null
           xcrun simctl launch "$U" "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")"
+          sleep 20; printf 'seq 1 100; echo ULTIMA RIGA' > "$D/.autorun"; xcrun simctl terminate "$U" com.linuxlab.arm64
+          xcrun simctl launch "$U" com.linuxlab.arm64 -LabRealKeyboard YES
           sleep 25; xcrun simctl io "$U" screenshot sim2.png; sips -s format jpeg -s formatOptions 60 -Z 1100 sim2.png --out sim2.jpg >/dev/null; echo FOTO2; base64 -i sim2.jpg | fold -w 4000; echo FINEFOTO2
-          xcrun simctl spawn "$U" log show --last 2m --predicate 'process == "Linux Lab"' 2>/dev/null | tail -40 || true
+          xcrun simctl spawn "$U" log show --last 2m --predicate 'process == "Linux Lab"' 2>/dev/null | grep -v WebKit | tail -15 || true
       - uses: actions/upload-artifact@v4
         continue-on-error: true
         with: { name: simulatore, path: sim.png, retention-days: 7 }

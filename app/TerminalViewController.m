@@ -127,6 +127,8 @@ extern uint64_t lab_used, lab_free, lab_peak; // AppDelegate.m
     self.terminal = self.terminal;
     [self.termView becomeFirstResponder];
     [self lab_showMemory];
+    if ([NSUserDefaults.standardUserDefaults boolForKey:@"LabRealKeyboard"]) // tests in the simulator: only the bar, as with a real keyboard
+        self.termView.inputView = [[UIView alloc] initWithFrame:CGRectZero];
 
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
     [center addObserver:self

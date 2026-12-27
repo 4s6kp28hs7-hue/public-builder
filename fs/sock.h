@@ -72,13 +72,21 @@ struct msghdr64_ {
 
 struct cmsghdr_ {
     dword_t len;
+#ifdef GUEST_ARM64
+    dword_t pad; // the length is a size_t on 64-bit Linux, so the header is 16 bytes and every message is aligned to 8
+#endif
     int_t level;
     int_t type;
     uint8_t data[];
 };
 #define SCM_RIGHTS_ 1
 // copied and ported from musl
-#define CMSG_LEN_(cmsg) (((cmsg)->len + sizeof(dword_t) - 1) & ~(dword_t)(sizeof(dword_t) - 1))
+#ifdef GUEST_ARM64
+#define CMSG_ALIGN_ 8
+#else
+#define CMSG_ALIGN_ 4
+#endif
+#define CMSG_LEN_(cmsg) (((cmsg)->len + CMSG_ALIGN_ - 1) & ~(dword_t)(CMSG_ALIGN_ - 1))
 #define CMSG_NEXT_(cmsg) ((uint8_t *)(cmsg) + CMSG_LEN_(cmsg))
 #define CMSG_NXTHDR_(cmsg, mhdr_end) ((cmsg)->len < sizeof (struct cmsghdr_) || \
         CMSG_LEN_(cmsg) + sizeof(struct cmsghdr_) >= (size_t) (mhdr_end - (uint8_t *)(cmsg)) \
@@ -166,6 +174,7 @@ static inline int sock_type_to_real(int type, int protocol) {
 #define MSG_DONTWAIT_ 0x40
 #define MSG_EOR_    0x80
 #define MSG_WAITALL_ 0x100
+#define MSG_CMSG_CLOEXEC_ 0x40000000
 
 static inline int sock_flags_to_real(int fake) {
     int real = 0;

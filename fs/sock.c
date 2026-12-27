@@ -2139,16 +2139,26 @@ int_t sys_recvmsg(fd_t sock_fd, addr_t msghdr_addr, int_t flags) {
         uint8_t msg_control[sizeof(struct cmsghdr_) + scm->num_fds * sizeof(fd_t)];
         struct cmsghdr_ *cmsg = (void *) msg_control;
         cmsg->len = sizeof(msg_control);
+#ifdef GUEST_ARM64
+        cmsg->pad = 0;
+#endif
         cmsg->level = SOL_SOCKET_;
         cmsg->type = SCM_RIGHTS_;
-        fd_t *fds = (void *) cmsg->data;
-        for (unsigned i = 0; i < scm->num_fds; i++) {
-            fds[i] = f_install(scm->fds[i], 0);
-            STRACE(" receiving fd %d", fds[i]);
+        if (msg_fake.msg_control == 0 || guest_controllen < sizeof(msg_control)) {
+            // no room for the descriptors: Linux drops them and says so
+            scm_free(scm);
+            cmsg_flags |= MSG_CTRUNC_;
+        } else {
+            fd_t *fds = (void *) cmsg->data;
+            for (unsigned i = 0; i < scm->num_fds; i++) {
+                fds[i] = f_install(scm->fds[i], (flags & MSG_CMSG_CLOEXEC_) ? O_CLOEXEC_ : 0);
+                STRACE(" receiving fd %d", fds[i]);
+            }
+            free(scm);
+            if (user_write(msg_fake.msg_control, cmsg, cmsg->len))
+                return _EFAULT;
+            msg_fake.msg_controllen = CMSG_LEN_(cmsg) < guest_controllen ? CMSG_LEN_(cmsg) : guest_controllen;
         }
-        if (user_write(msg_fake.msg_control, cmsg, cmsg->len))
-            return _EFAULT;
-        msg_fake.msg_controllen = msg.msg_controllen;
     }
 
     // by now the iovecs and scm have been freed so we can return
