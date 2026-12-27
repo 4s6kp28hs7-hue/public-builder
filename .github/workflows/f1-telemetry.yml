@@ -41,6 +41,26 @@ jobs:
           $PB -c "Add :UIApplicationSupportsIndirectInputEvents bool true" "$PLIST" 2>/dev/null || $PB -c "Set :UIApplicationSupportsIndirectInputEvents true" "$PLIST"
           mkdir -p "$RUNNER_TEMP/ipa/Payload" && cp -R "$APP" "$RUNNER_TEMP/ipa/Payload/"
           cd "$RUNNER_TEMP/ipa" && zip -qr F1Telemetry.ipa Payload
+      # Sullo stesso Mac (un secondo spesso non si trova): prima si prova che l'app si apra, poi si pubblica, poi le foto.
+      - name: Compila per il simulatore
+        working-directory: App.swiftpm
+        run: |
+          set -o pipefail
+          SCHEME=$(xcodebuild -list | sed -n '/Schemes:/,$p' | sed -n '2p' | sed 's/^ *//')
+          xcodebuild -scheme "$SCHEME" -configuration Debug -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/sim" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build 2>&1 | tail -60 | grep -E "error:|BUILD"
+      - name: Prova di avvio
+        run: |
+          APP=$(find "$RUNNER_TEMP/sim/Build/Products" -name "*.app" -maxdepth 3 | head -1)
+          ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist")
+          D=$(xcrun simctl list devices available | grep -E "iPad mini" | head -1 | grep -oE "[0-9A-F-]{36}")
+          xcrun simctl boot "$D"; xcrun simctl bootstatus "$D" >/dev/null; xcrun simctl install "$D" "$APP"
+          PID=$(xcrun simctl launch "$D" "$ID" -prova base | grep -oE "[0-9]+$")
+          sleep 40
+          if kill -0 "$PID" 2>/dev/null; then echo "L'app resta aperta"; exit 0; fi
+          echo "L'APP SI CHIUDE DA SOLA"; sleep 15
+          python3 tools/crash.py ~/Library/Logs/DiagnosticReports/*.ips
+          exit 1
       # Una sola Release, sostituita ogni volta: la pulizia di Idle Pro tiene le 10 più recenti di tutti i progetti.
       # --latest=false: releases/latest resta di Idle Pro
       - name: Pubblica la Release
@@ -50,14 +70,6 @@ jobs:
           gh release delete f1-telemetry --cleanup-tag --yes 2>/dev/null || true
           gh release create f1-telemetry "$RUNNER_TEMP/ipa/F1Telemetry.ipa" --target "$GITHUB_SHA" --latest=false \
             --title "F1 Telemetry ${{ github.run_number }} (non è Idle Pro)" --notes "$(git log -1 --pretty=%s)"
-      # Dopo l'IPA, sullo stesso Mac (un secondo spesso non si trova): apre l'app su un iPad simulato e la fotografa.
-      - name: Compila per il simulatore
-        working-directory: App.swiftpm
-        run: |
-          set -o pipefail
-          SCHEME=$(xcodebuild -list | sed -n '/Schemes:/,$p' | sed -n '2p' | sed 's/^ *//')
-          xcodebuild -scheme "$SCHEME" -configuration Debug -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath "$RUNNER_TEMP/sim" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build 2>&1 | tail -60 | grep -E "error:|BUILD"
       - name: Fotografa
         run: |
           APP=$(find "$RUNNER_TEMP/sim/Build/Products" -name "*.app" -maxdepth 3 | head -1)
@@ -83,7 +95,7 @@ jobs:
           xcrun simctl list devices available | grep iPad
           BIG=$(xcrun simctl list devices available | grep -E "iPad Pro 13" | head -1 | grep -oE "[0-9A-F-]{36}")
           MINI=$(xcrun simctl list devices available | grep -E "iPad mini" | head -1 | grep -oE "[0-9A-F-]{36}")
-          for d in "$BIG" "$MINI"; do xcrun simctl boot "$d"; done
+          for d in "$BIG" "$MINI"; do xcrun simctl boot "$d" 2>/dev/null || true; done
           for d in "$BIG" "$MINI"; do xcrun simctl bootstatus "$d" >/dev/null; done
           xcrun simctl install "$BIG" "$RUNNER_TEMP/largo.app"; xcrun simctl install "$MINI" "$APP"
           shoot base 75 "$BIG" 1-giro
@@ -103,5 +115,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | head || true
+          python3 tools/crash.py ~/Library/Logs/DiagnosticReports/*.ips || true
           gh release upload f1-telemetry "$RUNNER_TEMP"/foto/*.png --clobber
