@@ -94,6 +94,41 @@ final class ChatStore: ObservableObject {
     }
     weak var git: GitStore?                          // the repository of the folder (issues and pull requests)
 
+    // the skills chosen for the next question (Skills.swift)
+    @Published var skills: [String] = []
+    func toggleSkill(_ name: String) {
+        if skills.contains(name) { skills.removeAll { $0 == name } } else { skills.append(name) }
+    }
+
+    // the box: "/debugging why does it stop?" chooses the skill and sends the rest; with nothing after it, it only chooses it
+    func sendTyped(_ text: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let head = String(t.prefix { !$0.isWhitespace })
+        if t.hasPrefix("/"), !QuickPrompt.all.contains(where: { $0.command.lowercased() == head.lowercased() }),
+           let s = SkillStore.shared.enabled.first(where: { "/" + $0.name == head.lowercased() }) {
+            if !skills.contains(s.name) { skills.append(s.name) }
+            let rest = t.dropFirst(head.count).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !rest.isEmpty { send(rest) }
+            return
+        }
+        send(QuickPrompt.expand(t))
+    }
+
+    // what was done in this chat, to do it again: the skill that writes skills
+    var canMakeSkill: Bool { mode == .agent && !current.busy && !current.messages.isEmpty && current.agent != .localAI }
+    func makeSkill() {
+        pickingFiles = false
+        skills = ["create-skill"]
+        send("Create a skill from what we did in this chat, so that next time it is done the same way.")
+    }
+
+    // the text of the chosen ones, before the question; the list is emptied
+    private func takeSkills(_ most: Int) -> (text: String, names: [String]) {
+        let list = skills.compactMap { SkillStore.shared.find($0) }
+        skills = []
+        return (list.map { SkillStore.attached($0, most: most / max(1, list.count)) }.joined(), list.map(\.name))
+    }
+
     func addFile(_ path: String) {
         guard ws?.isListed(path) ?? false, !files.contains(path) else { return }
         files.append(path)
@@ -175,6 +210,7 @@ final class ChatStore: ObservableObject {
         let text: String
         let files: [String]
         let extras: [ChatExtra]
+        let skills: [String]
         let active: String?              // the open file that went with it
     }
     private var asked: Asked?
@@ -187,6 +223,7 @@ final class ChatStore: ObservableObject {
         guard let a = asked, a.chat == current.id, !current.busy else { return }
         current.dropFailed()
         extras = a.extras + extras
+        skills = a.skills
         files = a.files + files.filter { !a.files.contains($0) }
         if let n = a.active, n != ws?.activeName { addFile(n) }
         send(a.text)
@@ -230,7 +267,7 @@ final class ChatStore: ObservableObject {
         }
         pictureAsk = nil
         if !current.busy, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            asked = Asked(chat: current.id, text: text, files: files, extras: extras, active: includeFile ? ws?.activeName : nil)
+            asked = Asked(chat: current.id, text: text, files: files, extras: extras, skills: skills, active: includeFile ? ws?.activeName : nil)
         }
         current.send(text, in: self, readPictures: readPictures ?? false)
         if !current.isNew { UserDefaults.standard.set(current.id.uuidString, forKey: "chat.current") }
@@ -291,7 +328,8 @@ final class ChatStore: ObservableObject {
 
     // the question with what the user is looking at, the names of what was added, and the files to read
     func question(_ text: String, most: Int = 60_000) -> (String, String?, [ChatFiles.Source]) {
-        var userText = text
+        let chosen = takeSkills(most == 60_000 ? 100_000 : most / 2)
+        var userText = chosen.text + text
         var ctx: String?
         target = nil
         editNote = nil
@@ -312,11 +350,12 @@ final class ChatStore: ObservableObject {
         if let py = py, let err = py.errorMessage, let f = py.errorFile {
             userText += "\n\n<last_error file=\"\(f)\" line=\"\(py.errorLine ?? 0)\">\(err)</last_error>"
         }
-        return (userText, ChatStore.names(ctx, added.names, more), sources(more) + added.files)
+        return (userText, ChatStore.names(ctx, chosen.names.map { "/" + $0 } + added.names, more), sources(more) + added.files)
     }
 
     // the same for the local AI, in a few words: its memory is short, it opens the file with a tool
     func localQuestion(_ text: String) -> (String, String?, [ChatFiles.Source]) {
+        let chosen = takeSkills(1800)
         var parts: [String] = []
         var ctx: String?
         target = nil
@@ -331,8 +370,8 @@ final class ChatStore: ObservableObject {
         if let py = py, let e = py.errorMessage {
             parts.append("Last error: \(py.errorFile ?? "?"), line \(py.errorLine ?? 0): " + e)
         }
-        return ((parts.isEmpty ? "" : "[Idle Pro: " + parts.joined(separator: ". ") + "]\n\n") + text,
-                ChatStore.names(ctx, added.names, more), sources(more) + added.files)
+        return (chosen.text + (parts.isEmpty ? "" : "[Idle Pro: " + parts.joined(separator: ". ") + "]\n\n") + text,
+                ChatStore.names(ctx, chosen.names.map { "/" + $0 } + added.names, more), sources(more) + added.files)
     }
 
     private func selectedText() -> String? {
@@ -376,7 +415,8 @@ final class ChatStore: ObservableObject {
         } else {
             s += "\n\nYou are in Ask mode: you can read files, but not change them. Show code in the chat."
         }
-        return s
+        let skills = SkillStore.shared.promptText
+        return skills.isEmpty ? s : s + "\n\n" + skills
     }
 
     // the text of the code block at the cursor of the editor
@@ -847,7 +887,7 @@ struct ChatView: View {
 
     private var boxHint: String {
         let n = chat.agent.name
-        return store.mode == .agent && chat.localModel == nil ? "Ask \(n) to change your code… (/ for quick prompts)" : "Ask \(n)… (/ for quick prompts)"
+        return store.mode == .agent && chat.localModel == nil ? "Ask \(n) to change your code… (/ for prompts and skills)" : "Ask \(n)… (/ for prompts and skills)"
     }
 
     // a new chat: which AI, and a few ideas
@@ -1002,6 +1042,7 @@ struct ChatView: View {
             if store.pickingFiles { ChatAttachPicker(store: store, ws: ws) }
             ChipFlow {
                 if let n = ws.activeName { currentFileChip(n) }
+                ForEach(store.skills, id: \.self) { n in skillChip(n) }
                 ForEach(ChatExtra.chips(store.extras)) { c in extraChip(c) }
                 ForEach(shownFiles, id: \.self) { p in fileChip(p) }
                 ActionButton(icon: .add, help: "Add context: files, screenshots, chats, issues…", size: 20, iconSize: 14,
@@ -1017,7 +1058,12 @@ struct ChatView: View {
             if let a = store.askingPictures { picturesQuestion(a) }
             QuickPromptList(text: chat.draft) { p in
                 chat.draft = ""
-                store.send(p.prompt)
+                if let s = p.skill {
+                    if !store.skills.contains(s) { store.skills.append(s) }
+                    inputFocused = true
+                } else {
+                    store.send(p.prompt)
+                }
             }
             TextField("", text: $chat.draft, prompt: Text(boxHint)
                 .foregroundStyle(Color(hex: 0x989898)), axis: .vertical)
@@ -1140,6 +1186,20 @@ struct ChatView: View {
         .help(note)
     }
 
+    private func skillChip(_ n: String) -> some View {
+        HStack(spacing: 4) {
+            Codicon(.wand, size: 12, color: VS.accent)
+            Text(n).font(.system(size: 11)).foregroundStyle(VS.fg).lineLimit(1)
+            Text("Skill").font(.system(size: 10)).foregroundStyle(VS.descFg)
+            Button { store.toggleSkill(n) } label: { Codicon(.close, size: 11, color: VS.descFg).contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .agentControl("chat.removeSkill:" + n, "Remove the skill " + n) { store.toggleSkill(n) }
+        }
+        .padding(.horizontal, 6).frame(height: 20)
+        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
+        .help(SkillStore.shared.find(n)?.description ?? n)
+    }
+
     private func extraChip(_ c: ChatExtra.Chip) -> some View {
         let unseen = c.paths.filter { !ChatFiles.canSee($0, chat.agent, eyes: chat.seesPictures) }.count
         let note = unseen == 0 ? "" : (c.paths.count == 1 ? "by name" : "\(unseen) by name")
@@ -1192,7 +1252,7 @@ struct ChatView: View {
         let t = chat.draft
         guard !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !chat.busy else { return }
         chat.draft = ""
-        store.send(QuickPrompt.expand(t))
+        store.sendTyped(t)
     }
 }
 

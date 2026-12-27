@@ -2250,6 +2250,9 @@ extension AgentTools {
         switch name {
         case "delete_file":
             return "delete the file \(path)"
+        case "save_skill":
+            let d = (input["description"] as? String ?? "").prefix(300)
+            return "save the skill \(Skill.slug(named)), which every AI will follow in the next chats — " + d
         case "folder":
             return action == "delete" ? "delete the folder \(path) and everything in it" : nil
         case "git":

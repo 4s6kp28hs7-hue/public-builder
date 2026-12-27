@@ -9,13 +9,14 @@ import UniformTypeIdentifiers
 // in place at the next launch, before they exist. What was there is saved first: Undo Last Restore.
 
 enum BackupPart: String, CaseIterable, Codable {
-    case settings, shortcuts, extensions
+    case settings, shortcuts, extensions, skills
 
     var title: String {
         switch self {
         case .settings: return "Settings, themes, icons and profiles"
         case .shortcuts: return "Keyboard shortcuts"
         case .extensions: return "Extensions"
+        case .skills: return "Skills of the AI"
         }
     }
 
@@ -28,6 +29,7 @@ enum BackupPart: String, CaseIterable, Codable {
                                       "acct.profiles", "acct.active", "testing.inlineCoverage", "testing.continuousRun"]
             return exact.contains(k) || ["set.", "wb.", "devtools.", "stats.", "focus."].contains { k.hasPrefix($0) }
         case .shortcuts: return k == "keybindings.v1"
+        case .skills: return false               // files (the ones turned off are with the settings)
         case .extensions: return ["ext.installed.v1", "ext.disabled.v1", "ext.autoReload", "ext.makers.v1"].contains(k) || k.hasPrefix("ext.cfg.")
         }
     }
@@ -42,9 +44,10 @@ struct BackupFile: Codable {
     var icons: [String: Data] = [:]              // the pictures chosen for the files
     var photos: [String: Data] = [:]             // the photos of the profiles
     var extensionFiles: [String: String] = [:]   // extensions/<name>.js of the folder → its code
+    var skills: [String: Data]? = nil            // <folder>/<file> of Settings/Skills (not in the backups before build 160)
     var chosen: [BackupPart]? = nil              // only in the copy that waits for the launch
 
-    func has(_ p: BackupPart) -> Bool { values[p.rawValue] != nil || (p == .extensions && !extensionFiles.isEmpty) }
+    func has(_ p: BackupPart) -> Bool { values[p.rawValue] != nil || (p == .extensions && !extensionFiles.isEmpty) || (p == .skills && skills?.isEmpty == false) }
 }
 
 enum Backup {
@@ -66,7 +69,7 @@ enum Backup {
     // MARK: Making it
 
     // what is saved now; left: the extensions left out because a key is written in their code
-    static func make(_ ws: Workspace?) -> (file: BackupFile, left: [String]) {
+    static func make(_ ws: Workspace?, whole: Bool = false) -> (file: BackupFile, left: [String]) {
         var b = BackupFile(build: AppInfo.build, created: Date())
         let all = UserDefaults.standard.dictionaryRepresentation()
         for p in BackupPart.allCases {
@@ -84,6 +87,20 @@ enum Backup {
                 if Clips.looksSecret(code) { left.append(Workspace.displayName(n)) } else { b.extensionFiles[Workspace.displayName(n)] = code }
             }
         }
+        // whole: the copy for Undo Last Restore, which stays on the iPad
+        var skills: [String: Data] = [:]
+        var room = 40_000_000
+        let dirs = (try? FileManager.default.contentsOfDirectory(at: SkillStore.folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+        for d in dirs {
+            var mine: [String: Data] = [:]
+            for f in SkillStore.files(d) { if let x = try? Data(contentsOf: d.appendingPathComponent(f)) { mine[d.lastPathComponent + "/" + f] = x } }
+            let size = mine.values.reduce(0) { $0 + $1.count }
+            let key = mine.values.contains { String(data: $0, encoding: .utf8).map(Clips.looksSecret) ?? false }
+            if !whole && (key || size > room) { left.append(d.lastPathComponent); continue }
+            room -= size
+            skills.merge(mine) { a, _ in a }
+        }
+        b.skills = skills
         return (b, left)
     }
 
@@ -118,7 +135,7 @@ enum Backup {
         let vc = UIActivityViewController(activityItems: [url], applicationActivities: nil)
         vc.completionWithItemsHandler = { _, done, _, _ in
             guard done else { return }
-            let out = made.left.isEmpty ? "" : " Left out, because a key is written in the code: \(made.left.joined(separator: ", "))."
+            let out = made.left.isEmpty ? "" : " Left out, because of a key written in them, or too big: \(made.left.joined(separator: ", "))."
             AppNotifications.shared.post("Backup saved." + out)
         }
         if let pop = vc.popoverPresentationController {
@@ -157,6 +174,7 @@ enum Backup {
         let checks = BackupPart.allCases.filter { b.has($0) }.map { p -> QuestionCheck in
             var detail = ""
             if p == .extensions, !b.extensionFiles.isEmpty { detail = "Your files: " + b.extensionFiles.keys.sorted().joined(separator: ", ") }
+            if p == .skills { detail = Set((b.skills ?? [:]).keys.compactMap { $0.split(separator: "/").first.map(String.init) }).sorted().joined(separator: ", ") }
             return QuestionCheck(id: p.rawValue, title: p.title, detail: detail)
         }
         let when = b.created.formatted(date: .long, time: .shortened)
@@ -179,7 +197,7 @@ enum Backup {
     @MainActor private static func restore(_ b: BackupFile) {
         let ws = ExtensionHost.shared.ws
         ws?.flush(sync: true)
-        let now = make(ws).file
+        let now = make(ws, whole: true).file
         guard let old = try? JSONEncoder().encode(now), (try? old.write(to: before, options: .atomic)) != nil,
               let d = try? JSONEncoder().encode(b), (try? d.write(to: pending, options: .atomic)) != nil else {
             AppNotifications.shared.post("Couldn't restore the backup: nothing was changed.")
@@ -203,7 +221,7 @@ enum Backup {
     }
 
     @MainActor static func undo() {
-        AppQuestion(title: "Undo the last restore?", message: "Your settings, shortcuts and extensions go back to how they were before it. Idle Pro closes at the end: open it again.",
+        AppQuestion(title: "Undo the last restore?", message: "Your settings, shortcuts, extensions and skills go back to how they were before it. Idle Pro closes at the end: open it again.",
                     button: "Undo and Close", sensitive: true) { _ in
             guard var b = (try? Data(contentsOf: before)).flatMap({ try? JSONDecoder().decode(BackupFile.self, from: $0) }) else { return }
             b.chosen = BackupPart.allCases
@@ -243,6 +261,15 @@ enum Backup {
             u.set(Date(), forKey: "files.settings.date")
         }
         if b.chosen?.contains(.shortcuts) == true { u.set(Date(), forKey: "files.keys.date") }
+        if b.chosen?.contains(.skills) == true {
+            // file by file: a skill made after the backup stays
+            for (p, d) in b.skills ?? [:] {
+                guard let safe = Archive.safePath(p), safe.contains("/") else { continue }
+                let to = SkillStore.folder.appendingPathComponent(safe)
+                try? FileManager.default.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? d.write(to: to, options: .atomic)
+            }
+        }
         justRestored = true
     }
 

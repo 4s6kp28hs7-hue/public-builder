@@ -608,6 +608,10 @@ extension ContentView {
             case .keybindingsJSON:
                 JSONFileTab(fileName: "keybindings.json", load: { Keybindings.shared.json() },
                             save: { Keybindings.shared.apply(json: $0) })
+            case .skill(let id):
+                JSONFileTab(fileName: "SKILL.md of " + (id.split(separator: "/").last.map(String.init) ?? id), icon: .wand, iconColor: VS.accent,
+                            load: { SkillStore.shared.source(id) }, save: { SkillStore.shared.save(id, $0) })
+                    .id(id)
             case .browser:
                 BrowserView(store: BrowserStore.shared, onAddToChat: { text in
                     chat.attach("Browser page", text)

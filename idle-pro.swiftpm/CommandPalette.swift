@@ -710,6 +710,13 @@ struct PaletteHost: ViewModifier {
                 view.askAI(p.prompt)
             })
         }
+        for s in SkillStore.shared.enabled {
+            out.append(PaletteItem(id: "skill/" + s.name, title: "Ask AI with a Skill: " + s.name, shortcut: nil) {
+                if !view.chat.skills.contains(s.name) { view.chat.skills.append(s.name) }
+                view.chat.screen = .chat
+                view.openChat()
+            })
+        }
         out.append(PaletteItem(id: "localAI", title: "Local AI: Open Chat", shortcut: nil) {
             view.chat.choose(.localAI)
             view.openChat()

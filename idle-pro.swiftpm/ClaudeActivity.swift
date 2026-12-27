@@ -196,6 +196,8 @@ final class ClaudeActivity: ObservableObject {
         case "delete_file": return "Deleting " + f
         case "run_file": return "Running " + f
         case "run_python": return "Running Python"
+        case "use_skill": return "Reading a skill"
+        case "save_skill": return "Saving a skill"
         case "browser_open": return "Opening a page"
         case "browser_read": return "Reading the page"
         case "browser_screenshot": return "Looking at the page"

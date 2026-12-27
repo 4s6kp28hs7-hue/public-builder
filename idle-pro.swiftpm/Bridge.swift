@@ -165,6 +165,8 @@ final class BridgeClient: ObservableObject {
     In the chats inside the app chat.attach (+) opens the attachments: chat.attachItem:files / filesApp (only the user can choose
     there) / screenshot / chats / issue / pull / problems / terminal, chat.attachBack, chat.attachSearch (also every file of the folder),
     chat.attachFile:<path> (tap again: removed), chat.removeFile:<path>, chat.removeAttachment:<name>; also "Add File to Chat" in the menu of a file.
+    chat.attachItem:skills lists the skills (chat.attachSkill:<name>), "/" in chat.input too (quickPrompt:/<name>); Settings › AI › Skills:
+    settings.skill:<name> turns one on or off, /edit, /delete, settings.skill.new; import and trust are for the user.
     On the code of an answer chat.apply shows what it would change in the file (codeEdit.changes), then codeEdit.accept / acceptRun / discard;
     While someone types, a local model can suggest code in gray: editor.inlineSuggestion accepts it (Tab), press_key escape sends it away;
     settings.inlineSuggest turns it off, settings.inlineModel chooses the model.
@@ -261,17 +263,25 @@ final class BridgeClient: ObservableObject {
         task = t
         t.resume()
         receive(t, gen)
-        let folder = tools?.ws?.folderTitle ?? ""
-        // the tools and how to use them: the bridge gives them to Claude (new tools need no new bridge)
-        send(["type": "hello", "folder": folder, "app": "Idle Pro",
-              "tools": AgentTools.mcpTools(), "instructions": BridgeClient.instructions + "\nVersion of the app in use: " + AppInfo.forAI
-                  + " (it can be updated while a chat is open: get_state always gives the current one)."])
+        greet()
         // a ping every 25 seconds keeps the connection open (the bridge answers "pong" by itself)
         let timer = Timer(timeInterval: 25, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.ping(gen) }
         }
         RunLoop.main.add(timer, forMode: .common)
         pingTimer = timer
+    }
+
+    // the skills changed: the next chats of the AI app get the new list
+    func sayHello() { if status == .connected { greet() } }
+
+    private func greet() {
+        let folder = tools?.ws?.folderTitle ?? ""
+        // the tools and how to use them: the bridge gives them to Claude (new tools need no new bridge)
+        send(["type": "hello", "folder": folder, "app": "Idle Pro",
+              "tools": AgentTools.mcpTools(), "instructions": BridgeClient.instructions + "\n" + SkillStore.shared.promptText
+                  + "Version of the app in use: " + AppInfo.forAI
+                  + " (it can be updated while a chat is open: get_state always gives the current one)."])
     }
 
     func disconnect() {

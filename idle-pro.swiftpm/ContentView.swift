@@ -530,6 +530,7 @@ enum PanelTab: String, CaseIterable {
 // Editors that aren't files (they open as tabs, like the Settings editor of VS Code)
 enum SpecialTab: RawRepresentable, Identifiable, Hashable {
     case settings, cheatSheet, keybindings, settingsJSON, keybindingsJSON, browser
+    case skill(String)            // the SKILL.md of a skill ("skill:<id>")
     case ext(String)              // a view of an extension in the editor area ("ext:<view id>")
 
     init?(rawValue: String) {
@@ -541,6 +542,7 @@ enum SpecialTab: RawRepresentable, Identifiable, Hashable {
         case "keybindingsJSON": self = .keybindingsJSON
         case "browser": self = .browser
         default:
+            if rawValue.hasPrefix("skill:"), rawValue.count > 6 { self = .skill(String(rawValue.dropFirst(6))); return }
             guard rawValue.hasPrefix("ext:"), rawValue.count > 4 else { return nil }
             self = .ext(String(rawValue.dropFirst(4)))
         }
@@ -553,6 +555,7 @@ enum SpecialTab: RawRepresentable, Identifiable, Hashable {
         case .settingsJSON: return "settingsJSON"
         case .keybindingsJSON: return "keybindingsJSON"
         case .browser: return "browser"
+        case .skill(let id): return "skill:" + id
         case .ext(let id): return "ext:" + id
         }
     }
@@ -565,6 +568,7 @@ enum SpecialTab: RawRepresentable, Identifiable, Hashable {
         case .settingsJSON: return "settings.json"
         case .keybindingsJSON: return "keybindings.json"
         case .browser: return "Browser"
+        case .skill(let id): return (id.split(separator: "/").last.map(String.init) ?? id) + " (skill)"
         case .ext(let id): return ExtensionHost.shared.views.first { $0.id == id }?.title ?? id
         }
     }
@@ -575,6 +579,7 @@ enum SpecialTab: RawRepresentable, Identifiable, Hashable {
         case .keybindings: return .keyboard
         case .settingsJSON, .keybindingsJSON: return .json
         case .browser: return .globe
+        case .skill: return .wand
         case .ext: return .extensions
         }
     }

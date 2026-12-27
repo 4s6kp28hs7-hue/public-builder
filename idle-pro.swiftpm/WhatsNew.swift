@@ -11,6 +11,11 @@ struct WhatsNew: Identifiable {
     var id: Int { build }
 
     static let all: [WhatsNew] = [
+        WhatsNew(build: 160, title: "Skills", lines: [
+            "Teach the AI how to do a task your way: Settings › AI › Skills.",
+            "The AI chooses the right skill by itself, or you choose it with / or + in the chat.",
+            "Five are ready: code review, debugging, explanations for students, tests, and one that creates skills.",
+            "Import a skill from a folder, a SKILL.md or a zip: you see what is in it first."]),
         WhatsNew(build: 159, title: "Nothing in the way", lines: [
             "When the AI starts to work, Settings and the other windows left open close by themselves.",
             "Going back to the classic color also changes the icon on the Home Screen.",

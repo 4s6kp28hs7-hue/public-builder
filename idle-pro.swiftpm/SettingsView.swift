@@ -5,7 +5,7 @@ enum AppInfo {
     static let version = "2.0.0 Pro"
     // The version of GitHub: the IPA gets it from the build workflow (Info.plist "IdleBuild"); a Swift
     // Playgrounds zip shows the build it will become and the commit it starts from
-    static let playgroundsBuild = "build-159 · 99e53dd (non-store)"
+    static let playgroundsBuild = "build-160 · 86c70a6 (non-store)"
     static var build: String { (Bundle.main.object(forInfoDictionaryKey: "IdleBuild") as? String) ?? playgroundsBuild }
     // what the connected AI reads (get_state, the instructions of the connector and of the chats)
     static var forAI: String { "Idle Pro \(version), \(build)" }
@@ -838,6 +838,9 @@ struct SettingsOverlay: View {
             SettingItem(id: "ai.key." + a.rawValue, title: "", keywords: a.name + " api key model chat", wide: true) {
                 AnyView(ChatKeyRow(agent: a)) }
          }),
+         SettingGroup(title: "Skills", items: [
+            SettingItem(id: "ai.skills", title: "", keywords: "skills skill.md instructions import zip prompts", wide: true) {
+                AnyView(SkillsSection(onOpen: onOpen)) }]),
          SettingGroup(title: "Code suggestions", items: [
             toggle("inlineSuggest", "Suggest code while you type", "When you stop for a moment at the end of a line, a local model writes the rest of the line or of the block in gray. Tab or a tap accepts it; Esc, or typing something else, sends it away. It works offline and nothing leaves the iPad.\nHow quick and how good it is depends on the model and on the processor: on an iPad with an M chip it is much faster, on an older one it can take a second or more. While it is on, a model stays in memory and uses more battery.", $settings.inlineSuggest, keywords: "completion autocomplete copilot ghost text inline suggestions local model ai tab"),
             inlineModelItem]),

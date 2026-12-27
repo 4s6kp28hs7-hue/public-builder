@@ -203,7 +203,9 @@ enum Guide {
                       text: "`+` in the box attaches files, pictures, the terminal, the problems or a screenshot. Next to it, the open file can be attached or left out.",
                       scene: GuideScene(back: [.code, .chat], target: .chatAttach, after: [.menuUp(612, 200, 6)])),
             GuideStep(title: "Ask or Agent",
-                      text: "In Ask it answers and explains. In Agent it also changes the files and runs the code. A local model proposes the changes: Apply… shows them before they are made.")
+                      text: "In Ask it answers and explains. In Agent it also changes the files and runs the code. A local model proposes the changes: Apply… shows them before they are made."),
+            GuideStep(title: "Skills",
+                      text: "A skill teaches the AI how to do a task your way. It chooses one by itself, or you write `/` in the box. In Settings › AI you can write one, import one or turn them off; `+` › Skills also makes one from the chat.")
         ])
 
     private static let aiApp = GuidePage(

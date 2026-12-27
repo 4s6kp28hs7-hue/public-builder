@@ -360,6 +360,7 @@ final class ExtensionHost: ObservableObject {
     // another folder, or extensions/*.js added or removed: only the extensions of the folder start again
     private var localKey = ""
     func folderChanged() {
+        SkillStore.shared.refresh()          // .claude/skills of the folder
         filesChanged()
         guard ws != nil, LaunchOptions.current.extensions else { return }
         let key = currentLocalKey()
@@ -550,6 +551,7 @@ final class ExtensionHost: ObservableObject {
         UserDefaults.standard.set(Array(set), forKey: trustedKey)
         trustPrompt = nil
         for m in local where !disabled.contains(m.id) { activate(m) }
+        SkillStore.shared.refresh()
     }
 
     func untrustFolder() {
@@ -557,6 +559,7 @@ final class ExtensionHost: ObservableObject {
         set.remove(trustKey)
         UserDefaults.standard.set(Array(set), forKey: trustedKey)
         for m in local { deactivate(m.id) }
+        SkillStore.shared.refresh()
         notify("The extensions of this folder stopped: they'll ask again before running.")
     }
 

@@ -235,6 +235,8 @@ extension SettingsJSON {
 
 struct JSONFileTab: View {
     let fileName: String
+    var icon: CI = .json
+    var iconColor = Color(hex: 0xCBCB41)
     let load: () -> String
     let save: (String) -> String?            // nil = OK, otherwise the problem
     @State private var text = ""
@@ -245,7 +247,7 @@ struct JSONFileTab: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Codicon(.json, size: 16, color: Color(hex: 0xCBCB41))
+                Codicon(icon, size: 16, color: iconColor)
                 Text(fileName + (text != saved ? " ●" : "")).font(.system(size: 13)).foregroundStyle(VS.fg)
                 Spacer(minLength: 8)
                 if let m = message {

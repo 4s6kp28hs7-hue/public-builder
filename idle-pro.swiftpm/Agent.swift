@@ -84,7 +84,7 @@ final class AgentTools {
         case "browser_screenshot": return "Took a screenshot of the browser"
         case "browser_run_js": return "Ran JavaScript in the browser page"
         case "browser_devtools": return "Used the DevTools on the browser page"
-        default: return moreTitle(name, input) ?? restTitle(name, input) ?? uiTitle(name, input) ?? name
+        default: return moreTitle(name, input) ?? restTitle(name, input) ?? uiTitle(name, input) ?? skillTitle(name, input) ?? name
         }
     }
 
@@ -106,7 +106,7 @@ final class AgentTools {
         }
     }
 
-    static var allSpecs: [Spec] { specs + moreSpecs + restSpecs + uiSpecs }
+    static var allSpecs: [Spec] { specs + moreSpecs + restSpecs + uiSpecs + skillSpecs }
 
     // the kind of a picture in base64 (screenshots of the app are JPEG, figures PNG)
     static func mime(_ b64: String) -> String { b64.hasPrefix("/9j/") ? "image/jpeg" : "image/png" }
@@ -433,6 +433,7 @@ final class AgentTools {
 
         default:
             if let r = await performUI(name, input) { return r }
+            if let r = await performSkills(name, input) { return r }
             if let r = await performMore(name, input, ws: ws) { return r }
             return AgentResult(text: "Unknown tool \(name).", isError: true)
         }

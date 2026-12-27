@@ -11,6 +11,7 @@ struct QuickPrompt: Identifiable, Equatable {
     let command: String
     let title: String
     let prompt: String
+    var skill: String? = nil             // not a question: a skill for the next one (Skills.swift)
     var id: String { command }
 
     static let builtIn: [QuickPrompt] = [
@@ -46,10 +47,12 @@ struct QuickPrompt: Identifiable, Equatable {
 
     static var all: [QuickPrompt] { custom + builtIn.filter { b in !custom.contains { $0.command == b.command } } }
 
-    static func matching(_ text: String) -> [QuickPrompt] {
+    @MainActor static func matching(_ text: String) -> [QuickPrompt] {
         guard text.hasPrefix("/"), !text.contains("\n") else { return [] }
         let q = text.lowercased()
-        return all.filter { $0.command.lowercased().hasPrefix(q) }
+        let mine = all
+        let skills = SkillStore.shared.enabled.map { QuickPrompt(command: "/" + $0.name, title: $0.description, prompt: "", skill: $0.name) }
+        return (mine + skills.filter { s in !mine.contains { $0.command == s.command } }).filter { $0.command.lowercased().hasPrefix(q) }
     }
 
     // "/explain why the loop stops" → the prompt + the words after the command
@@ -71,25 +74,32 @@ struct QuickPromptList: View {
     var body: some View {
         let list = QuickPrompt.matching(text)
         if !list.isEmpty {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(list) { p in
-                    // the id says the list it belongs to: the chat and the local AI both show it
-                    Button { onPick(p) } label: {
-                        HStack(spacing: 8) {
-                            Text(p.command).font(.system(size: 12, weight: .semibold, design: .monospaced)).foregroundStyle(VS.accent)
-                            Text(p.title).font(.system(size: 12)).foregroundStyle(VS.fg).lineLimit(1)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 8).frame(height: 26)
-                        .contentShape(Rectangle())
+            // a long list scrolls
+            ScrollView { rows(list) }
+                .frame(height: min(CGFloat(list.count) * 26, 260))
+                .padding(.vertical, 4)
+                .background(VS.widget, in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(VS.widgetBorder, lineWidth: 1))
+        }
+    }
+
+    private func rows(_ list: [QuickPrompt]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(list) { p in
+                // the id says the list it belongs to: the chat and the local AI both show it
+                Button { onPick(p) } label: {
+                    HStack(spacing: 8) {
+                        if p.skill != nil { Codicon(.wand, size: 12, color: VS.accent) }
+                        Text(p.command).font(.system(size: 12, weight: .semibold, design: .monospaced)).foregroundStyle(VS.accent).lineLimit(1).layoutPriority(1)
+                        Text(p.title).font(.system(size: 12)).foregroundStyle(VS.fg).lineLimit(1)
+                        Spacer(minLength: 0)
                     }
-                    .buttonStyle(.plain)
-                    .agentControl("quickPrompt:" + p.command, "Quick prompt \(p.command): \(p.title)") { onPick(p) }
+                    .padding(.horizontal, 8).frame(height: 26)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .agentControl("quickPrompt:" + p.command, (p.skill == nil ? "Quick prompt " : "Skill ") + "\(p.command): \(p.title)") { onPick(p) }
             }
-            .padding(.vertical, 4)
-            .background(VS.widget, in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(VS.widgetBorder, lineWidth: 1))
         }
     }
 }

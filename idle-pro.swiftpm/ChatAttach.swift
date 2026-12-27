@@ -366,7 +366,7 @@ extension GitHubAPI {
 
 struct ChatAttachPicker: View {
     enum Page: Equatable {
-        case start, files, shots, chats
+        case start, files, shots, chats, skills
         case repos(pulls: Bool)
         case topics(owner: String, repo: String, pulls: Bool)
     }
@@ -450,6 +450,7 @@ struct ChatAttachPicker: View {
         case .files: return "Search files to add"
         case .shots: return "What to capture"
         case .chats: return "Search chats"
+        case .skills: return "Search skills"
         case .repos: return "Choose a repository"
         case .topics(let o, let r, let pulls): return (pulls ? "Search pull requests of " : "Search issues of ") + o + "/" + r
         }
@@ -459,6 +460,7 @@ struct ChatAttachPicker: View {
         if !words.isEmpty { return "No matching results" }
         switch page {
         case .chats: return "There are no other chats"
+        case .skills: return "There are no skills: Settings › AI › Skills"
         case .topics(_, _, let pulls): return pulls ? "There are no pull requests" : "There are no issues"
         default: return "Nothing here"
         }
@@ -502,6 +504,16 @@ struct ChatAttachPicker: View {
                     store.pickingFiles = false
                 }
             }
+        case .skills:
+            var out = SkillStore.shared.enabled.filter { q.isEmpty || ($0.name + " " + $0.description).lowercased().contains(q) }.map { s in
+                Row(id: "chat.attachSkill:" + s.name, title: s.name, detail: s.description, icon: .wand, on: store.skills.contains(s.name)) { store.toggleSkill(s.name) }
+            }
+            if q.isEmpty {
+                let can = store.canMakeSkill
+                out.append(Row(id: "chat.attachSkill.create", title: "Create a Skill from This Chat", note: can ? "" : "in Agent mode, after a question",
+                               icon: .add, enabled: can) { store.makeSkill() })
+            }
+            return out
         case .repos(let pulls):
             return repos.filter { q.isEmpty || $0.fullName.lowercased().contains(q) }.map { r in
                 Row(id: "chat.attachRepo:" + r.fullName, title: r.name, detail: r.owner, icon: .repo) { openTopics(r.owner, r.name, pulls) }
@@ -520,6 +532,7 @@ struct ChatAttachPicker: View {
          Row(id: "chat.attachItem:filesApp", title: "Files & Folders…", note: "from the Files app", icon: .folderOpened) { store.choosingInFiles = true },
          Row(id: "chat.attachItem:screenshot", title: "Screenshot…", icon: .deviceCamera) { go(.shots) },
          Row(id: "chat.attachItem:chats", title: "Sessions…", icon: .commentDiscussion) { go(.chats) },
+         Row(id: "chat.attachItem:skills", title: "Skills…", icon: .wand) { go(.skills) },
          Row(id: "chat.attachItem:issue", title: "Issue…", icon: .issues) { openGitHub(false) },
          Row(id: "chat.attachItem:pull", title: "Pull Request…", icon: .gitPullRequest) { openGitHub(true) },
          Row(id: "chat.attachItem:problems", title: "Problems", icon: .warning) { store.addProblems() },
@@ -597,7 +610,7 @@ struct ChatAttachPicker: View {
         HStack(spacing: 6) {
             rowIcon(r).frame(width: 16, height: 16)
             Text(r.title).font(.system(size: 12)).foregroundStyle(VS.fg).lineLimit(1)
-            Text(r.detail).font(.system(size: 11)).foregroundStyle(VS.descFg).lineLimit(1).truncationMode(.head)
+            Text(r.detail).font(.system(size: 11)).foregroundStyle(VS.descFg).lineLimit(1).truncationMode(page == .skills ? .tail : .head)
             Spacer(minLength: 0)
             if !r.note.isEmpty { Text(r.note).font(.system(size: 11)).foregroundStyle(VS.descFg).lineLimit(1) }
             if r.on { Codicon(.check, size: 13, color: VS.accent) }
