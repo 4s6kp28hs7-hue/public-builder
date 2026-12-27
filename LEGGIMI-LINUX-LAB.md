@@ -8,3 +8,7 @@ Modifiche (27 dicembre 2026): nome, icona e identificativo; file di Linux nella 
 cartella condivisa `/mnt/ipad`; memoria sempre a schermo; comando `lab`; pacchetti di Alpine 3.21;
 `xdg-open` apre i link nel browser dell'iPad; istruzioni ARM aggiunte al motore (SQABS, SQNEG, SCVTF/UCVTF/FCVTZS/FCVTZU a virgola fissa,
 SQSHL/UQSHL/SQSHLU immediate) che servono a Claude Code, controllate con `tests/lab_neon.c` contro un processore vero.
+
+Versione 0.2 (27 dicembre 2026): `lab` installa Claude Code, Codex, Gemini CLI, OpenCode, Copilot CLI e Qwen Code; `lab two` ne apre due affiancati (tmux);
+`lab mcp` collega a Claude Code il server MCP `mcp-ipad`; `background` e `ipad-notify`; la barra dei tasti non copre più le ultime righe.
+Motore: passaggio di descrittori tra processi (SCM_RIGHTS) corretto per i programmi a 64 bit; confronti scalari FCMEQ/FCMGE/FCMGT/FACGE/FACGT.
