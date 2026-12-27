@@ -50,12 +50,7 @@ jobs:
           gh release delete f1-telemetry --cleanup-tag --yes 2>/dev/null || true
           gh release create f1-telemetry "$RUNNER_TEMP/ipa/F1Telemetry.ipa" --target "$GITHUB_SHA" --latest=false \
             --title "F1 Telemetry ${{ github.run_number }} (non è Idle Pro)" --notes "$(git log -1 --pretty=%s)"
-  # Apre l'app su un iPad simulato e aggiunge le schermate alla Release: è l'unico modo di vederla senza un Mac.
-  prova:
-    runs-on: macos-26
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
+      # Dopo l'IPA, sullo stesso Mac (un secondo spesso non si trova): apre l'app su un iPad simulato e la fotografa.
       - name: Compila per il simulatore
         working-directory: App.swiftpm
         run: |
@@ -87,19 +82,10 @@ jobs:
           shoot qualifica 20 "$BIG" YES 6-qualifica
           shoot base 60 "$MINI" NO 7-mini-verticale
           ls -la "$RUNNER_TEMP/foto"
-      - name: Errori dell'app
+      - name: Schermate nella Release
         if: always()
-        run: ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | head || true
-      - uses: actions/upload-artifact@v4
-        with:
-          name: schermate
-          path: ${{ runner.temp }}/foto
-  schermate:
-    needs: [build, prova]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with: { name: schermate, path: foto }
-      - env:
+        env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload f1-telemetry foto/*.png --clobber --repo "$GITHUB_REPOSITORY"
+        run: |
+          ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | head || true
+          gh release upload f1-telemetry "$RUNNER_TEMP"/foto/*.png --clobber
