@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   prova:            # il motore sul Mac, con lo stesso script "lab" dell'iPad, poi l'app nel simulatore
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
