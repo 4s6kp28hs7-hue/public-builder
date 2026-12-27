@@ -15,12 +15,14 @@ mkdir -p /tmp/labfolder; echo 'print("ciao")' > /tmp/labfolder/a.py
 sleep 2; nc -z 127.0.0.1 22 && echo "sshd c'è"
 /tmp/ssh_test terminal 2>&1
 cd "$ROOT/idle-pro.swiftpm"
-# llama.cpp non ha una versione per il simulatore: quella per iPad con l'etichetta cambiata, solo per questa prova
+# llama.cpp non ha una versione per il simulatore, e per questa prova non serve: una vuota con gli stessi nomi
 URL=$(sed -n 's/.*url: "\(https:[^"]*xcframework.zip\)".*/\1/p' Package.swift)
 mkdir -p /tmp/ll && (cd /tmp/ll && curl -fsSL -o l.zip "$URL" && unzip -q l.zip
   F=$(find . -path "*ios-arm64/llama.framework" | head -1); mkdir sim; cp -R "$F" sim/
-  vtool -set-build-version 7 16.4 26.0 -replace -output sim/llama.framework/llama "$F/llama"; codesign -fs - sim/llama.framework
-  xcodebuild -create-xcframework -framework "$F" -framework sim/llama.framework -output llama.xcframework | tail -1)
+  nm -gU "$F/llama" | awk '{print $3}' | sed 's/^_//' | grep -E '^(llama|ggml|gguf|mtmd|clip)[a-z0-9_]*$' | sort -u | sed 's/.*/void &(void){__builtin_trap();}/' > stub.c; wc -l stub.c
+  xcrun -sdk iphonesimulator clang -w -fno-builtin -dynamiclib -target "$(uname -m)-apple-ios16.4-simulator" -install_name @rpath/llama.framework/llama -o sim/llama.framework/llama stub.c
+  /usr/libexec/PlistBuddy -c "Set :CFBundleSupportedPlatforms:0 iPhoneSimulator" sim/llama.framework/Info.plist; codesign -fs - sim/llama.framework
+  xcodebuild -create-xcframework -framework sim/llama.framework -output llama.xcframework | tail -1)
 rm -rf ../llamasim; mkdir ../llamasim; cp -R /tmp/ll/llama.xcframework ../llamasim/
 cat > ../llamasim/Package.swift <<'P'
 // swift-tools-version: 5.9

@@ -33,8 +33,7 @@ jobs:
           ls build/Build/Products/*/*.app | head -40
   # il terminale SSH nel simulatore dell'iPad, contro l'sshd di questo Mac: vim, htop, tmux, Claude Code (schermate in terminal-test-out)
   terminal:
-    strategy: { fail-fast: false, matrix: { mac: [macos-15, macos-26, macos-14] } }      # il primo libero
-    runs-on: ${{ matrix.mac }}
+    runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -43,7 +42,7 @@ jobs:
           set +e
           push() { mkdir -p /tmp/lab; rm -rf /tmp/o; mkdir /tmp/o; cp /tmp/log.txt /tmp/lab/*.png /tmp/lab/*.txt /tmp/o/ 2>/dev/null; (cd /tmp/o && git init -q && git add -A
             git -c user.name=ci -c user.email=ci@localhost commit -qm out
-            git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD:refs/heads/terminal-test-out-${{ matrix.mac }}); }
+            git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD:refs/heads/terminal-test-out); }
           (while sleep 90; do push; done) & P=$!
           tools/terminal_test/run.sh 2>&1 | while IFS= read -r l; do echo "$(date +%H:%M:%S) $l"; done | tee /tmp/log.txt
           kill $P 2>/dev/null; push; true
