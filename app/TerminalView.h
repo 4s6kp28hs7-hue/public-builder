@@ -25,6 +25,7 @@ enum OverrideAppearance {
 @property (nonatomic) UIKeyboardAppearance keyboardAppearance;
 
 @property (weak) IBOutlet UIInputView *inputAccessoryView;
+@property (weak) UIInputView *inputView;
 @property (weak) IBOutlet UIButton *controlKey;
 
 @property (nonatomic) Terminal *terminal;

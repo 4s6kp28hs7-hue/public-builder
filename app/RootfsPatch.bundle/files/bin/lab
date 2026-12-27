@@ -75,10 +75,10 @@ case "$agent" in
     command -v tmux >/dev/null || apk add tmux >/dev/null || exit 1
     [ "$S" = /tmp ] || cd "$S"
     tmux kill-session -t lab 2>/dev/null
-    tmux new-session -d -s lab "$a" \; set -g mouse on \; set -g status-right '' \; split-window -h "$b" \; select-pane -L
+    tmux -u new-session -d -s lab "$a" \; set -g mouse on \; set -g status-right '' \; split-window -h "$b" \; select-pane -L
     echo "Two agents: tap a side to use it. Ctrl-B then an arrow does the same."
     sleep 1
-    exec tmux attach -t lab ;;
+    exec tmux -u attach -t lab ;;
   mcp)
     command -v claude >/dev/null || { echo "First run:  lab"; exit 1; }
     claude mcp remove --scope user ipad >/dev/null 2>&1
@@ -93,6 +93,17 @@ say "$(uname -srm), Alpine $(cat /etc/alpine-release)"
 say ""
 basics
 step "Install $agent" 1800 "npm install -g $pkg@latest"
+if [ "$agent" = copilot ]; then
+  # its own Node cannot load its native part here, the one of Alpine can: unpack it, then start it with that
+  copilot --version > /dev/null 2>&1 < /dev/null
+  W=$(command -v copilot)
+  rm -f "$W"
+  cat > "$W" <<'W'
+#!/bin/sh
+exec node "$(ls -td /root/.cache/copilot/pkg/linuxmusl-arm64/*/index.js | head -n 1)" "$@"
+W
+  chmod 755 "$W"
+fi
 step "$agent --version" 180 "$agent --version"
 step "$agent --version, again" 180 "$agent --version"
 case "$agent" in

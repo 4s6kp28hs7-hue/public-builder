@@ -38,7 +38,7 @@ jobs:
       - name: lab
         env: { MSG: "${{ github.event.head_commit.message }}" }
         run: |
-          A="claude codex gemini opencode copilot qwen"; case "$MSG" in *veloce*) A="claude codex gemini copilot" ;; esac
+          A="claude codex gemini opencode copilot qwen"; case "$MSG" in *veloce*) A="copilot opencode" ;; esac
           for a in $A; do
             gtimeout 900 ./build-arm64-release/ish -f ./alpine /bin/sh -c "PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin HOME=/root lab $a" > lab.txt 2>&1 || true
             echo "##### rapporto $a"; ./build-arm64-release/ish -f ./alpine /bin/cat /tmp/report-$a.txt | tee r.txt
@@ -51,10 +51,11 @@ jobs:
           $I /bin/sh -c "export PATH=/usr/bin:/bin:/sbin; apk add gcc musl-dev >/dev/null; cat > /tmp/n.c; gcc -O1 /tmp/n.c -o /tmp/n && /tmp/n > /tmp/n.txt" < tests/lab_neon.c 2>&1 | grep -v NETDIAG || true
           $I /bin/cat /tmp/n.txt > motore.txt; wc -l motore.txt; diff vero.txt motore.txt | head -40 && cmp vero.txt motore.txt && echo ISTRUZIONI UGUALI
       - name: Agenti a schermo, due insieme, MCP
+        env: { MSG: "${{ github.event.head_commit.message }}" }
         continue-on-error: true
         run: |
           I="./build-arm64-release/ish -f ./alpine"
-          E="export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin HOME=/root USE_BUILTIN_RIPGREP=0 DISABLE_AUTOUPDATER=1 TERM=xterm-256color BROWSER=/usr/bin/xdg-open NODE_COMPILE_CACHE=/root/.cache/node GEMINI_CLI_NO_RELAUNCH=true"
+          E="export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin HOME=/root USE_BUILTIN_RIPGREP=0 DISABLE_AUTOUPDATER=1 TERM=xterm-256color BROWSER=/usr/bin/xdg-open NODE_COMPILE_CACHE=/root/.cache/node GEMINI_CLI_NO_RELAUNCH=true LANG=C.UTF-8"
           pip3 install --break-system-packages pyte >/dev/null 2>&1 || true
           cat > schermo.py <<'P'
           import pyte
@@ -66,19 +67,8 @@ jobs:
           echo "##### mcp"
           gtimeout 200 $I /bin/sh -c "$E; cd /root; lab mcp >/tmp/m 2>&1 </dev/null; echo exit \$?" 2>&1 | grep -v NETDIAG || true
           $I /bin/cat /tmp/m; echo; $I /bin/sh -c "$E; cd /root; claude mcp list </dev/null >/tmp/m 2>&1; echo exit \$?; cat /tmp/m; grep -A8 mcpServers /root/.claude.json" 2>&1 | grep -v NETDIAG || true
-          echo "##### copilot, prove"
-          cat > d.c <<'C'
-          #include <dlfcn.h>
-          #include <stdio.h>
-          #include <stdlib.h>
-          __attribute__((visibility("default"))) int napi_prova(void) { return 7; }
-          int main(void) { void *h = dlopen(0, RTLD_NOW); printf("%p %p %p\n", h, dlsym(h, "napi_prova"), dlsym(RTLD_DEFAULT, "napi_prova")); }
-          C
-          $I /bin/sh -c "$E; cat > /tmp/d.c; gcc -rdynamic /tmp/d.c -o /tmp/d && /tmp/d" < d.c 2>&1 | grep -v NETDIAG || true
-          gtimeout 200 $I /bin/sh -c "$E; cd /root; P=/root/.cache/copilot/pkg/linuxmusl-arm64/*; ls -la \$P \$P/prebuilds/*; time node \$P/index.js --version" </dev/null 2>&1 | grep -v NETDIAG | cut -c1-300 | tail -70 || true
-          echo "##### gemini, tempi"
-          gtimeout 300 $I /bin/sh -c "$E; cd /root; time gemini --version; time gemini --version; time node -e 1; ls -la /usr/local/lib/node_modules/@google/gemini-cli/bundle | sort -k5 -n | tail -5" </dev/null 2>&1 | grep -v NETDIAG || true
-          for c in codex gemini opencode copilot qwen "lab two claude claude" "lab two claude codex"; do
+          L="opencode,copilot"; case "$MSG" in *veloce*) ;; *) L="codex,gemini,$L,qwen,lab two claude claude,lab two claude codex" ;; esac
+          IFS=,; for c in $L; do unset IFS
             echo "##### schermo $c"
             ( for x in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do sleep 5; ps -axo rss,comm | awk '/build-arm64-release\/ish/{s+=$1} END{printf "%d ", s/1024}' >> mem.txt; done ) &
             : > mem.txt
