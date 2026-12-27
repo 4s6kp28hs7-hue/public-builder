@@ -8,6 +8,20 @@ enum PlotLane: Hashable {
     case delta
     case channel(Channel)
 
+    /// Come si scrive nei fogli salvati.
+    init?(_ id: String) {
+        if id == "delta" {
+            self = .delta
+        } else if let c = Channel(rawValue: id) {
+            self = .channel(c)
+        } else {
+            return nil
+        }
+    }
+
+    static let all: [(id: String, title: String)] = [("speed", Channel.speed.title), ("delta", "Distacco")]
+        + Channel.allCases.dropFirst().map { ($0.rawValue, $0.title) }
+
     var weight: CGFloat {
         switch self {
         case .delta: return 1.7
@@ -59,10 +73,10 @@ struct PlotModel {
 }
 
 struct PlotGeometry {
-    static let left: CGFloat = 44
-    static let right: CGFloat = 10
-    static let bottom: CGFloat = 34
-    static let header: CGFloat = 17
+    static let left: CGFloat = 38
+    static let right: CGFloat = 6
+    static let bottom: CGFloat = 28
+    static let header: CGFloat = 14
 
     let size: CGSize
     let range: ClosedRange<Double>
@@ -115,7 +129,7 @@ struct TracePlot: View {
                 input(geo)
             }
         }
-        .background(Theme.panel)
+        .background(Theme.plot)
         .clipped()
         .accessibilityElement()
         .accessibilityIdentifier("telemetry.plot")
@@ -218,13 +232,13 @@ struct PlotPainter {
     }
 
     private func frame(_ ctx: GraphicsContext, _ lane: PlotModel.Lane, _ r: CGRect) {
-        ctx.draw(Text(lane.title).font(.caption2.weight(.semibold)).foregroundStyle(.secondary),
+        ctx.draw(Text(lane.title).font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary),
                  at: CGPoint(x: 8, y: r.minY - PlotGeometry.header / 2), anchor: .leading)
         for v in ticks(lane, r) {
             let y = geo.y(v, lane.domain, r)
-            let zero = lane.kind == .delta && abs(v) < 1e-9
+            let zero = (lane.kind == .delta || lane.kind == .channel(.accel)) && abs(v) < 1e-9
             line(ctx, CGPoint(x: r.minX, y: y), CGPoint(x: r.maxX, y: y), zero ? .white.opacity(0.3) : Theme.grid)
-            ctx.draw(Text(label(v, lane)).font(.system(size: 10)).monospacedDigit().foregroundStyle(.secondary),
+            ctx.draw(Text(label(v, lane)).font(.system(size: 9)).monospacedDigit().foregroundStyle(.secondary),
                      at: CGPoint(x: r.minX - 5, y: y), anchor: .trailing)
         }
         line(ctx, CGPoint(x: 0, y: r.maxY + 5), CGPoint(x: geo.size.width, y: r.maxY + 5), Theme.line)
@@ -246,6 +260,7 @@ struct PlotPainter {
             let fine = abs(v * 10 - (v * 10).rounded()) > 1e-6
             return String(format: fine ? "%+.2f" : "%+.1f", v)
         case .channel(.rpm): return String(format: "%.0fk", v / 1000)
+        case .channel(.accel): return String(format: "%+.0f", v)
         default: return String(format: "%.0f", v)
         }
     }
@@ -269,7 +284,7 @@ struct PlotPainter {
                 p.addLine(to: CGPoint(x: x, y: geo.y(v[k], lane.domain, r)))
             }
             inside.stroke(p, with: .color(model.cmp.traces[i].color),
-                          style: StrokeStyle(lineWidth: 1.6, lineJoin: .round, dash: model.dashed[i] ? [5, 3] : []))
+                          style: StrokeStyle(lineWidth: 1.2, lineJoin: .round, dash: model.dashed[i] ? [5, 3] : []))
         }
     }
 
@@ -296,7 +311,7 @@ struct PlotPainter {
             line(ctx, CGPoint(x: x, y: 0), CGPoint(x: x, y: bottom), Theme.grid)
             if x - last >= 20 {
                 ctx.draw(Text(c.label).font(.system(size: 10, weight: .semibold)).foregroundStyle(c.kind.color),
-                         at: CGPoint(x: x, y: bottom + 8))
+                         at: CGPoint(x: x, y: bottom + 6))
                 last = x
             }
         }
@@ -306,8 +321,8 @@ struct PlotPainter {
         }
         for d in PlotMath.ticks(model.range.lowerBound, model.range.upperBound, count: max(2, Int(geo.width / 90))) {
             let text = geo.span < 2000 ? String(format: "%.0f m", d) : String(format: "%.1f km", d / 1000)
-            ctx.draw(Text(text).font(.system(size: 10)).monospacedDigit().foregroundStyle(.secondary),
-                     at: CGPoint(x: geo.x(d), y: bottom + 24))
+            ctx.draw(Text(text).font(.system(size: 9)).monospacedDigit().foregroundStyle(.secondary),
+                     at: CGPoint(x: geo.x(d), y: bottom + 19))
         }
     }
 }
@@ -343,20 +358,20 @@ struct PlotCursor: View {
         var right = r.maxX
         // Dove le scritte non stanno accanto al titolo, il colore basta a dire di chi è il valore
         let short = r.width < 230 + CGFloat(lane.series.count) * 70
-        if short { ctx.fill(Path(CGRect(x: r.minX + 60, y: r.minY - PlotGeometry.header, width: r.width - 60, height: PlotGeometry.header - 2)), with: .color(Theme.panel)) }
+        if short { ctx.fill(Path(CGRect(x: r.minX + 60, y: r.minY - PlotGeometry.header, width: r.width - 60, height: PlotGeometry.header - 2)), with: .color(Theme.plot)) }
         for k in lane.series.indices.reversed() {
             if lane.kind == .delta && k == 0 { continue }
             let trace = model.cmp.traces[k]
             let v = lane.series[k][i]
             let text: String
             if case .channel(let ch) = lane.kind { text = ch.format(v) } else { text = fmtSigned(v) }
-            let t = ctx.resolve(Text(short ? text : "\(trace.name) \(text)").font(.caption2.weight(.semibold)).monospacedDigit()
+            let t = ctx.resolve(Text(short ? text : "\(trace.name) \(text)").font(.system(size: 10, weight: .semibold)).monospacedDigit()
                 .foregroundStyle(trace.color))
             ctx.draw(t, at: CGPoint(x: right, y: r.minY - PlotGeometry.header / 2), anchor: .trailing)
             right -= t.measure(in: CGSize(width: 300, height: 30)).width + 10
 
             let y = geo.y(v, lane.domain, r)
-            ctx.fill(Path(ellipseIn: CGRect(x: x - 3.5, y: y - 3.5, width: 7, height: 7)), with: .color(trace.color))
+            ctx.fill(Path(ellipseIn: CGRect(x: x - 2.5, y: y - 2.5, width: 5, height: 5)), with: .color(trace.color))
         }
     }
 }

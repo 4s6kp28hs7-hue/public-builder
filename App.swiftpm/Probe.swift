@@ -1,6 +1,5 @@
 #if targetEnvironment(simulator)
 import SwiftUI
-import UIKit
 
 // MARK: - Prova nel simulatore
 // Il lavoro "prova" di GitHub apre l'app con -prova <scena> e fotografa. Non esiste nella build per iPad.
@@ -10,29 +9,42 @@ enum Probe {
     static func run(_ window: WindowState) async {
         guard let scene = UserDefaults.standard.string(forKey: "prova") else { return }
         let vm = window.vm
-        if UserDefaults.standard.bool(forKey: "orizzontale") {
-            for s in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
-                s.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { print("Rotazione: \($0)") }
-            }
-        }
         // Aspetta il primo confronto, al massimo due minuti
         for _ in 0..<240 where vm.comparison == nil { try? await Task.sleep(nanoseconds: 500_000_000) }
         guard let cmp = vm.comparison else { return }
         vm.cursor.value = cmp.length * 0.42
+        window.edit { $0 = .standard }
+        func sheet(_ name: String) { if let s = window.book.sheets.first(where: { $0.name == name }) { window.select(s.id) } }
         switch scene {
         case "cinque":
             for d in vm.drivers.filter({ !vm.selected.contains($0) }).prefix(3) { vm.toggle(d) }
-            window.panelTab = .energia
         case "zoom":
             vm.focus.set(1500...2700, label: "Tratto", length: cmp.length)
             vm.cursor.value = 2100
-            window.panelTab = .curve
-        case "cerca":
-            window.showPalette = true
-        case "sessioni":
-            window.showSessions = true
-        case "qualifica": vm.section = .qualifica
-        case "passo": vm.section = .passo
+        case "cerca": window.showPalette = true
+        case "sessioni": window.showSessions = true
+        case "guida", "energia", "qualifica": sheet(scene.capitalized)
+        case "gara":
+            sheet("Gara")
+            let catalog = Catalog.shared
+            if let y = vm.meeting?.year { await catalog.load(y) }
+            if let m = vm.meeting, let s = catalog.sessions[m.meeting_key]?.last(where: { $0.session_name == "Race" }) { vm.open(s, m) }
+        case "ingegnere":
+            // Gli strumenti veri, con una risposta scritta a mano: nel simulatore non c'è una chiave
+            window.showAssistant = true
+            let tools = AssistantTools(window: window)
+            let names = vm.selected.map { $0.label }
+            let c = await tools.run("confronta", ["piloti": names])
+            let t = await tools.run("tratto", ["da": 2000, "a": 2500])
+            let m = await tools.run("mostra", ["pannello": "tracce", "da": 1900, "a": 2700])
+            print("STRUMENTI\n\(c.text)\n\(t.text)\n\(m.text)")
+            window.assistant.rehearse([
+                ChatItem(role: .user, text: "Dove guadagna \(names.first ?? "") nel secondo settore?"),
+                ChatItem(role: .tool, text: c.label, again: c.again), ChatItem(role: .tool, text: t.label, again: t.again),
+                ChatItem(role: .answer, text: "**Prova dell'aspetto, non è una risposta vera.**\n" + t.text, unsourced: ["0,2 s"]),
+                ChatItem(role: .tool, text: m.label, again: m.again),
+            ])
+        case "chiave": window.showAssistant = true
         default: break
         }
     }

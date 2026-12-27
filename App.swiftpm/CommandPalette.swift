@@ -31,11 +31,14 @@ struct CommandPalette: View {
 
     private var results: [PaletteItem] {
         let q = TextSearch.words(text)
-        if q.isEmpty { return Array(items.prefix(12)) }
+        if q.isEmpty { return Array(items.prefix(14)) }
         let scored = items.enumerated().compactMap { i, item -> (Int, Int, PaletteItem)? in
             TextSearch.score(q, in: item.words).map { ($0, i, item) }
         }
-        return scored.sorted { $0.0 == $1.0 ? $0.1 < $1.1 : $0.0 > $1.0 }.prefix(40).map { $0.2 }
+        let found = scored.sorted { $0.0 == $1.0 ? $0.1 < $1.1 : $0.0 > $1.0 }.prefix(40).map { $0.2 }
+        let question = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let window = window
+        return found + [PaletteItem("Chiedi: \(question)", detail: "Ingegnere", icon: "sparkles", id: "ask") { window.assistant.ask(question) }]
     }
 
     var body: some View {
@@ -48,8 +51,8 @@ struct CommandPalette: View {
                 rows(list)
             }
             .frame(maxWidth: 580)
-            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.line))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line))
             .shadow(radius: 30)
             .padding(.horizontal, 20)
             .padding(.top, 60)
@@ -72,7 +75,7 @@ struct CommandPalette: View {
     private func field(_ list: [PaletteItem]) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Comando, pilota o sessione: “monza 25 q”", text: $text)
+            TextField("Comando, pilota, sessione (“monza 25 q”) o domanda", text: $text)
                 .textFieldStyle(.plain)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
@@ -93,14 +96,14 @@ struct CommandPalette: View {
                 .onSubmit { if list.indices.contains(index) { pick(list[index]) } }
                 .onChange(of: text) { _, _ in index = 0 }
         }
-        .font(.title3)
-        .padding(14)
+        .font(.system(size: 15))
+        .padding(10)
     }
 
     private func rows(_ list: [PaletteItem]) -> some View {
         ScrollViewReader { reader in
             ScrollView {
-                LazyVStack(spacing: 2) {
+                LazyVStack(spacing: 0) {
                     if list.isEmpty { Text("Nessun risultato").foregroundStyle(.secondary).padding(20) }
                     ForEach(Array(list.enumerated()), id: \.element.id) { i, item in
                         Button { pick(item) } label: { row(item, on: i == index) }
@@ -121,11 +124,12 @@ struct CommandPalette: View {
             Image(systemName: item.icon).frame(width: 22).foregroundStyle(.secondary)
             Text(item.title).lineLimit(1)
             Spacer(minLength: 8)
-            Text(item.detail).font(.caption).foregroundStyle(.secondary)
+            Text(item.detail).font(Theme.small).foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(on ? Color.accentColor.opacity(0.35) : .clear, in: RoundedRectangle(cornerRadius: 8))
+        .font(Theme.body)
+        .padding(.horizontal, 8)
+        .frame(height: 24)
+        .background(on ? Color.accentColor.opacity(0.35) : .clear, in: RoundedRectangle(cornerRadius: 4))
         .contentShape(Rectangle())
     }
 
@@ -139,23 +143,26 @@ struct CommandPalette: View {
     private func build() -> [PaletteItem] {
         let window = window
         let vm = vm
-        var out: [PaletteItem] = AppSection.allCases.enumerated().map { i, s in
-            PaletteItem(s.title, detail: "Sezione · ⌘\(i + 1)", icon: s.icon) { vm.section = s }
+        var out: [PaletteItem] = window.book.sheets.enumerated().map { i, s in
+            PaletteItem(s.name, detail: i < 9 ? "Foglio · ⌘\(i + 1)" : "Foglio", icon: "rectangle.split.3x1", id: "sheet/\(s.id)") { window.select(s.id) }
         }
         out += [
             PaletteItem("Apri sessione", detail: "Comando · ⌘O", icon: "calendar") { window.showSessions = true },
             PaletteItem("Usa i giri più veloci", detail: "Comando", icon: "bolt") { vm.useFastestLaps() },
             PaletteItem("Giro intero", detail: "Comando · ⌘0", icon: "arrow.left.and.right") { vm.focus.reset() },
-            PaletteItem("Mostra o nascondi l'ispettore", detail: "Comando · ⌥⌘I", icon: "sidebar.trailing") { window.toggleInspector() },
-            PaletteItem("Mostra o nascondi il pannello in basso", detail: "Comando · ⌘J", icon: "rectangle.bottomthird.inset.filled") { window.showPanel.toggle() },
+            PaletteItem("Nuovo foglio", detail: "Comando · ⌘T", icon: "plus.rectangle") { window.newSheet() },
+            PaletteItem("Navigatore", detail: "Comando · ⌃⌘S", icon: "sidebar.leading") { window.showSidebar.toggle() },
+            PaletteItem("Ingegnere", detail: "Comando · ⌥⌘A", icon: "sparkles") { window.showAssistant.toggle() },
         ]
         for d in vm.drivers where vm.bestTime(d) != nil {
             let on = vm.selected.contains(d)
             out.append(PaletteItem("\(d.full_name ?? d.label)", detail: on ? "Togli dal confronto" : "Aggiungi al confronto", icon: "person",
                                    also: "\(d.label) \(d.driver_number) \(d.team_name ?? "")", id: "driver/\(d.driver_number)") {
-                vm.section = .telemetria
                 vm.toggle(d)
             })
+        }
+        for k in PaneKind.allCases {
+            out.append(PaletteItem("Pannello: \(k.title)", detail: "Aggiungi a destra", icon: "rectangle.split.2x1", id: "pane/\(k.rawValue)") { window.split(nil, .row, k) })
         }
         for y in catalog.years.reversed() {
             for m in catalog.meetings[y] ?? [] {

@@ -63,24 +63,40 @@ jobs:
           APP=$(find "$RUNNER_TEMP/sim/Build/Products" -name "*.app" -maxdepth 3 | head -1)
           ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist")
           mkdir -p "$RUNNER_TEMP/foto"
-          shoot() { # scena, attesa, dispositivo, orizzontale
+          # L'iPad Pro in orizzontale: simctl non ruota, quindi una copia dell'app che ammette solo quel verso
+          cp -R "$APP" "$RUNNER_TEMP/largo.app"
+          PB=/usr/libexec/PlistBuddy; WP="$RUNNER_TEMP/largo.app/Info.plist"
+          for k in "UISupportedInterfaceOrientations~ipad" UISupportedInterfaceOrientations; do
+            $PB -c "Delete :$k" "$WP" 2>/dev/null || true
+            $PB -c "Add :$k array" "$WP"; $PB -c "Add :$k:0 string UIInterfaceOrientationLandscapeRight" "$WP"
+          done
+          $PB -c "Add :UIRequiresFullScreen bool true" "$WP" 2>/dev/null || $PB -c "Set :UIRequiresFullScreen true" "$WP"
+          codesign -f -s - "$RUNNER_TEMP/largo.app" || true
+          shoot() { # scena, attesa, dispositivo, nome
             xcrun simctl terminate "$3" "$ID" 2>/dev/null || true
-            xcrun simctl launch "$3" "$ID" -prova "$1" -orizzontale "$4"
+            xcrun simctl launch "$3" "$ID" -prova "$1"
             sleep "$2"
-            xcrun simctl io "$3" screenshot "$RUNNER_TEMP/foto/$5.png"
+            xcrun simctl io "$3" screenshot "$RUNNER_TEMP/foto/$4.png"
+            H=$(sips -g pixelHeight "$RUNNER_TEMP/foto/$4.png" | tail -1 | grep -oE "[0-9]+$"); W=$(sips -g pixelWidth "$RUNNER_TEMP/foto/$4.png" | tail -1 | grep -oE "[0-9]+$")
+            if [ "$3" = "$BIG" ] && [ "$H" -gt "$W" ]; then sips -r 270 "$RUNNER_TEMP/foto/$4.png" >/dev/null; fi
           }
           xcrun simctl list devices available | grep iPad
           BIG=$(xcrun simctl list devices available | grep -E "iPad Pro 13" | head -1 | grep -oE "[0-9A-F-]{36}")
           MINI=$(xcrun simctl list devices available | grep -E "iPad mini" | head -1 | grep -oE "[0-9A-F-]{36}")
           for d in "$BIG" "$MINI"; do xcrun simctl boot "$d"; done
-          for d in "$BIG" "$MINI"; do xcrun simctl bootstatus "$d" >/dev/null; xcrun simctl install "$d" "$APP"; done
-          shoot base 75 "$BIG" YES 1-telemetria
-          shoot zoom 20 "$BIG" YES 2-zoom
-          shoot cinque 45 "$BIG" YES 3-cinque-piloti
-          shoot cerca 25 "$BIG" YES 4-cerca
-          shoot sessioni 20 "$BIG" YES 5-sessioni
-          shoot qualifica 20 "$BIG" YES 6-qualifica
-          shoot base 60 "$MINI" NO 7-mini-verticale
+          for d in "$BIG" "$MINI"; do xcrun simctl bootstatus "$d" >/dev/null; done
+          xcrun simctl install "$BIG" "$RUNNER_TEMP/largo.app"; xcrun simctl install "$MINI" "$APP"
+          shoot base 75 "$BIG" 1-giro
+          shoot guida 15 "$BIG" 2-guida
+          shoot cinque 45 "$BIG" 3-cinque-piloti
+          shoot energia 15 "$BIG" 4-energia
+          shoot gara 60 "$BIG" 5-gara
+          shoot qualifica 20 "$BIG" 6-qualifica
+          shoot ingegnere 25 "$BIG" 7-ingegnere
+          shoot sessioni 15 "$BIG" 8-sessioni
+          shoot cerca 20 "$BIG" 9-cerca
+          shoot base 60 "$MINI" 10-mini-verticale
+          shoot chiave 15 "$MINI" 11-mini-chiave
           ls -la "$RUNNER_TEMP/foto"
       - name: Schermate nella Release
         if: always()

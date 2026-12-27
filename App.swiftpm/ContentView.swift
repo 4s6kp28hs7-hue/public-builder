@@ -15,36 +15,21 @@ enum Tune {
     static let minGap = 0.1               // s: sotto, una differenza in un tratto è nell'errore dei dati (docs/DATI.md)
 }
 
-// MARK: - Liquid Glass helpers
+// MARK: - Fondi e pulsanti
 
 extension View {
-    /// Fondo pieno per dati e grafici: il vetro resta solo su barre e comandi (docs/INTERFACCIA.md).
-    func panel(cornerRadius: CGFloat = 12) -> some View {
-        self.background(Theme.panel, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+    /// Riquadro di dati: fondo pieno, bordo sottile, angoli vivi.
+    func panel() -> some View {
+        self.background(Theme.panel).overlay(Rectangle().strokeBorder(Theme.line))
     }
     
-    @ViewBuilder
-    func glassCapsule(tint: Color? = nil) -> some View {
-        if #available(iOS 26.0, *) {
-            self.glassEffect(.regular.tint(tint?.opacity(0.45)).interactive(), in: .capsule)
-        } else {
-            self.background((tint ?? .clear).opacity(0.35), in: Capsule())
-                .background(.ultraThinMaterial, in: Capsule())
-        }
+    func flat(tint: Color? = nil) -> some View {
+        self.background((tint ?? .white).opacity(tint == nil ? 0.07 : 0.35), in: RoundedRectangle(cornerRadius: 4))
     }
     
-    @ViewBuilder
-    func glassButton(prominent: Bool = false) -> some View {
-        if #available(iOS 26.0, *) {
-            if prominent { self.buttonStyle(.glassProminent) } else { self.buttonStyle(.glass) }
-        } else {
-            if prominent { self.buttonStyle(.borderedProminent) } else { self.buttonStyle(.bordered) }
-        }
-    }
-    
-    /// Card standard: padding, larghezza piena e altezza che si adatta alla card accanto (layout simmetrico).
+    /// Riquadro standard: larghezza piena e altezza che si adatta a quello accanto.
     func card() -> some View {
-        self.padding(16)
+        self.padding(8)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .panel()
     }
@@ -295,8 +280,8 @@ struct Trace {
     let y: [Double]
 }
 
-enum Channel: CaseIterable, Hashable {
-    case speed, throttle, brake, gear, rpm
+enum Channel: String, CaseIterable, Hashable {
+    case speed, throttle, brake, gear, rpm, accel
     
     var title: String {
         switch self {
@@ -305,6 +290,7 @@ enum Channel: CaseIterable, Hashable {
         case .brake: return "Freno"
         case .gear: return "Marcia"
         case .rpm: return "Giri motore"
+        case .accel: return "Acc. longitudinale (stimata)"
         }
     }
     
@@ -314,6 +300,7 @@ enum Channel: CaseIterable, Hashable {
         case .throttle, .brake: return "%"
         case .gear: return ""
         case .rpm: return "rpm"
+        case .accel: return "g"
         }
     }
     
@@ -326,6 +313,7 @@ enum Channel: CaseIterable, Hashable {
         case .brake: return t.brake
         case .gear: return t.gear
         case .rpm: return t.rpm
+        case .accel: return ChannelMath.acceleration(speed: t.speed, time: t.time)
         }
     }
     
@@ -343,6 +331,9 @@ enum Channel: CaseIterable, Hashable {
             let hi = traces.compactMap { $0.rpm.max() }.max() ?? 0
             let lo = traces.compactMap { $0.rpm.min() }.min() ?? 0
             return max(0, lo - 500)...(hi + 500)
+        case .accel:
+            let v = traces.flatMap { values($0) }
+            return ((v.min() ?? -5) - 0.3)...((v.max() ?? 2) + 0.3)
         }
     }
     
@@ -353,6 +344,7 @@ enum Channel: CaseIterable, Hashable {
         case .brake: return v > 0 ? "FRENO" : "—"
         case .gear: return "\(Int(v))ª"
         case .rpm: return "\(Int(v))"
+        case .accel: return String(format: "%+.1f g", v)
         }
     }
 }
@@ -1450,9 +1442,9 @@ struct ExpandButton: View {
         if let action {
             Button(action: action) {
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
-                    .font(.footnote.weight(.semibold))
-                    .padding(8)
-                    .glassCapsule()
+                    .font(.caption2.weight(.semibold))
+                    .padding(5)
+                    .flat()
             }
             .buttonStyle(.plain)
         }
@@ -1474,7 +1466,7 @@ struct InfoButton: View {
         .popover(isPresented: $show) {
             Text(text)
                 .font(.subheadline)
-                .padding(16)
+                .padding(8)
                 .frame(maxWidth: 340, alignment: .leading)
                 .presentationCompactAdaptation(.popover)
         }
@@ -1499,7 +1491,7 @@ struct CardHeader<Trailing: View>: View {
     
     var body: some View {
         HStack(spacing: 8) {
-            Text(title).font(.headline)
+            Text(title).font(.subheadline.weight(.semibold))
             if !unit.isEmpty { Text(unit).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
             if let info { InfoButton(text: info) }
             Spacer(minLength: 4)
@@ -1525,7 +1517,7 @@ struct HintCard: View {
         Label(text, systemImage: "info.circle")
             .font(.subheadline)
             .foregroundStyle(.secondary)
-            .padding(16)
+            .padding(8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .panel()
     }
@@ -1538,7 +1530,7 @@ struct LoadingCard: View {
             ProgressView()
             Text(text)
         }
-        .padding(16)
+        .padding(8)
         .frame(maxWidth: .infinity)
         .panel()
     }
@@ -1549,7 +1541,7 @@ struct ErrorCard: View {
     var body: some View {
         Label(text, systemImage: "exclamationmark.triangle.fill")
             .foregroundStyle(.orange)
-            .padding(14)
+            .padding(8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .panel()
     }
@@ -1561,7 +1553,8 @@ struct SectionTitle: View {
     
     var body: some View {
         Label(text, systemImage: icon)
-            .font(.title3.weight(.bold))
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 4)
     }
@@ -1581,12 +1574,12 @@ struct PairRow<L: View, R: View>: View {
     
     var body: some View {
         if wide {
-            HStack(alignment: .top, spacing: 16) {
+            HStack(alignment: .top, spacing: 6) {
                 left
                 right
             }
         } else {
-            VStack(spacing: 16) {
+            VStack(spacing: 6) {
                 left
                 right
             }
@@ -1649,31 +1642,51 @@ struct MapLayout {
     let center: CGPoint
     
     init(cmp: Comparison, size: CGSize) {
-        var xs: [Double] = []
-        var ys: [Double] = []
-        for t in cmp.traces {
-            xs += t.x
-            ys += t.y
+        let pad: CGFloat = min(size.width, size.height) < 260 ? 18 : 26
+        let room = CGSize(width: max(size.width - 2 * pad, 1), height: max(size.height - 2 * pad, 1))
+        let ref = cmp.traces[0]
+        // Si ruota solo se la pista diventa almeno un quarto più grande
+        var turn = 0.0
+        var fit = Self.box(cmp.traces, 0)
+        for step in 1..<12 {
+            let a = Double(step) * .pi / 12
+            let b = Self.box([ref], a)
+            let bigger = Self.scale(b, room) / Self.scale(fit, room)
+            if bigger > (turn == 0 ? 1.25 : 1) { (turn, fit) = (a, b) }
         }
-        let minX = xs.min() ?? 0, maxX = xs.max() ?? 1
-        let minY = ys.min() ?? 0, maxY = ys.max() ?? 1
-        let pad: CGFloat = 28
-        let w = CGFloat(max(maxX - minX, 1))
-        let h = CGFloat(max(maxY - minY, 1))
-        let scale = min((size.width - 2 * pad) / w, (size.height - 2 * pad) / h)
-        let ox = (size.width - w * scale) / 2
-        let oy = (size.height - h * scale) / 2
+        fit = Self.box(cmp.traces, turn)
+        let scale = Self.scale(fit, room)
+        let ox = (size.width - fit.width * scale) / 2
+        let oy = (size.height - fit.height * scale) / 2
+        let (sn, cs) = (sin(turn), cos(turn))
         let f: (Double, Double) -> CGPoint = { x, y in
-            CGPoint(x: ox + CGFloat(x - minX) * scale,
-                    y: oy + CGFloat(maxY - y) * scale)
+            CGPoint(x: ox + (CGFloat(x * cs - y * sn) - fit.minX) * scale,
+                    y: oy + (fit.maxY - CGFloat(x * sn + y * cs)) * scale)
         }
         conv = f
-        let ref = cmp.traces[0]
         let p = zip(ref.x, ref.y).map { f($0, $1) }
         pts = p
         let cx = p.map { $0.x }.reduce(0, +) / CGFloat(max(p.count, 1))
         let cy = p.map { $0.y }.reduce(0, +) / CGFloat(max(p.count, 1))
         center = CGPoint(x: cx, y: cy)
+    }
+    
+    private static func box(_ traces: [Trace], _ turn: Double) -> CGRect {
+        let (sn, cs) = (sin(turn), cos(turn))
+        var x0 = Double.infinity, x1 = -Double.infinity, y0 = Double.infinity, y1 = -Double.infinity
+        for t in traces {
+            for (x, y) in zip(t.x, t.y) {
+                let u = x * cs - y * sn, v = x * sn + y * cs
+                x0 = min(x0, u); x1 = max(x1, u)
+                y0 = min(y0, v); y1 = max(y1, v)
+            }
+        }
+        guard x0.isFinite, y0.isFinite else { return CGRect(x: 0, y: 0, width: 1, height: 1) }
+        return CGRect(x: x0, y: y0, width: max(x1 - x0, 1), height: max(y1 - y0, 1))
+    }
+    
+    private static func scale(_ b: CGRect, _ room: CGSize) -> CGFloat {
+        min(room.width / b.width, room.height / b.height)
     }
     
     func nearest(_ p: CGPoint, in cmp: Comparison) -> Double {
@@ -1697,8 +1710,8 @@ struct MapLayout {
         let len = max((dx * dx + dy * dy).squareRoot(), 0.001)
         dx /= len
         dy /= len
-        let n1 = CGPoint(x: p.x - dy * 17, y: p.y + dx * 17)
-        let n2 = CGPoint(x: p.x + dy * 17, y: p.y - dx * 17)
+        let n1 = CGPoint(x: p.x - dy * 13, y: p.y + dx * 13)
+        let n2 = CGPoint(x: p.x + dy * 13, y: p.y - dx * 13)
         let d1 = (n1.x - center.x) * (n1.x - center.x) + (n1.y - center.y) * (n1.y - center.y)
         let d2 = (n2.x - center.x) * (n2.x - center.x) + (n2.y - center.y) * (n2.y - center.y)
         return d1 >= d2 ? n1 : n2
@@ -1721,9 +1734,9 @@ struct MapCursorLayer: View {
                 let tr = cmp.traces[idx]
                 let j = idx == 0 ? i : cmp.index(at: interp(tr.time, cmp.grid, at: tRef))
                 let p = idx == 0 ? layout.pts[i] : layout.conv(tr.x[j], tr.y[j])
-                ctx.fill(Path(ellipseIn: CGRect(x: p.x - 10, y: p.y - 10, width: 20, height: 20)),
+                ctx.fill(Path(ellipseIn: CGRect(x: p.x - 6, y: p.y - 6, width: 12, height: 12)),
                          with: .color(.white))
-                ctx.fill(Path(ellipseIn: CGRect(x: p.x - 7, y: p.y - 7, width: 14, height: 14)),
+                ctx.fill(Path(ellipseIn: CGRect(x: p.x - 4.5, y: p.y - 4.5, width: 9, height: 9)),
                          with: .color(tr.color))
             }
         }
@@ -1735,8 +1748,6 @@ struct TrackMap: View {
     let cmp: Comparison
     let cursor: CursorModel
     @ObservedObject var focus: FocusModel
-    var expanded = false
-    var onExpand: (() -> Void)? = nil
     @State private var mode: MapMode = .dominance
     @State private var drv = 0
     
@@ -1772,7 +1783,7 @@ struct TrackMap: View {
         var base = Path()
         base.addLines(pts)
         ctx.stroke(base, with: .color(.white.opacity(0.12)),
-                   style: StrokeStyle(lineWidth: 13, lineCap: .round, lineJoin: .round))
+                   style: StrokeStyle(lineWidth: 7, lineCap: .round, lineJoin: .round))
         
         // Tratto in zoom: alone bianco
         if let r = focus.range {
@@ -1782,7 +1793,7 @@ struct TrackMap: View {
                 var halo = Path()
                 halo.addLines(Array(pts[a...b]))
                 ctx.stroke(halo, with: .color(.white.opacity(0.35)),
-                           style: StrokeStyle(lineWidth: 18, lineCap: .round, lineJoin: .round))
+                           style: StrokeStyle(lineWidth: 11, lineCap: .round, lineJoin: .round))
             }
         }
         
@@ -1792,7 +1803,7 @@ struct TrackMap: View {
                 var zp = Path()
                 zp.addLines(Array(pts[z.lowerBound...z.upperBound]))
                 ctx.stroke(zp, with: .color(kind.color.opacity(0.6)),
-                           style: StrokeStyle(lineWidth: 17, lineCap: .round, lineJoin: .round))
+                           style: StrokeStyle(lineWidth: 10, lineCap: .round, lineJoin: .round))
             }
         }
         
@@ -1801,26 +1812,26 @@ struct TrackMap: View {
             p.move(to: pts[k])
             p.addLine(to: pts[k + 1])
             ctx.stroke(p, with: .color(color(at: k)),
-                       style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                       style: StrokeStyle(lineWidth: 3, lineCap: .round))
         }
         
         for d in cmp.sectorMarks {
             let q = pts[cmp.index(at: d)]
-            ctx.fill(Path(ellipseIn: CGRect(x: q.x - 5, y: q.y - 5, width: 10, height: 10)),
+            ctx.fill(Path(ellipseIn: CGRect(x: q.x - 3, y: q.y - 3, width: 6, height: 6)),
                      with: .color(.white))
         }
         
         let s = pts[0]
-        ctx.fill(Path(roundedRect: CGRect(x: s.x - 3, y: s.y - 10, width: 6, height: 20), cornerRadius: 2),
+        ctx.fill(Path(roundedRect: CGRect(x: s.x - 1.5, y: s.y - 6, width: 3, height: 12), cornerRadius: 1),
                  with: .color(.white))
         
-        // Numeri delle curve
+        // Numeri delle curve: quelli che si coprirebbero non si scrivono
+        var placed: [CGPoint] = []
         for c in cmp.corners where c.index < pts.count {
             let lp = layout.labelPoint(c.index)
-            ctx.fill(Path(ellipseIn: CGRect(x: lp.x - 8, y: lp.y - 8, width: 16, height: 16)),
-                     with: .color(c.kind.color.opacity(0.9)))
-            ctx.draw(Text(c.label).font(.system(size: 8, weight: .bold)).foregroundColor(.black),
-                     at: lp)
+            guard !placed.contains(where: { hypot($0.x - lp.x, $0.y - lp.y) < 12 }) else { continue }
+            placed.append(lp)
+            ctx.draw(Text(c.label).font(.system(size: 9, weight: .semibold)).foregroundStyle(c.kind.color), at: lp)
         }
     }
     
@@ -1828,16 +1839,11 @@ struct TrackMap: View {
         Group {
             switch effective {
             case .dominance:
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Più veloce nel tratto").foregroundStyle(.secondary)
-                    HStack(spacing: 10) {
-                        ForEach(0..<cmp.count, id: \.self) { i in
-                            HStack(spacing: 4) {
-                                Circle().fill(cmp.traces[i].color).frame(width: 8, height: 8)
-                                Text(cmp.traces[i].name).foregroundStyle(cmp.traces[i].color).fixedSize()
-                            }
-                        }
+                HStack(spacing: 6) {
+                    ForEach(0..<cmp.count, id: \.self) { i in
+                        Text(cmp.traces[i].name).fontWeight(.semibold).foregroundStyle(cmp.traces[i].color)
                     }
+                    Text("più veloce").foregroundStyle(.secondary)
                 }
             case .speed:
                 HStack {
@@ -1846,7 +1852,7 @@ struct TrackMap: View {
                                             Color(hue: 0.3, saturation: 0.85, brightness: 1),
                                             Color(hue: 0.0, saturation: 0.85, brightness: 1)],
                                    startPoint: .leading, endPoint: .trailing)
-                    .frame(height: 8).clipShape(Capsule())
+                    .frame(width: 60, height: 5)
                     Text("veloce").foregroundStyle(.secondary)
                 }
             case .gear:
@@ -1854,7 +1860,7 @@ struct TrackMap: View {
                     ForEach(1..<9) { g in
                         Text("\(g)")
                             .font(.caption2.bold())
-                            .frame(width: 22, height: 22)
+                            .frame(width: 14, height: 14)
                             .background(Color(hue: Double(g - 1) / 7 * 0.85, saturation: 0.8, brightness: 1),
                                         in: Circle())
                             .foregroundStyle(.black)
@@ -1864,26 +1870,27 @@ struct TrackMap: View {
                 MixLegend()
             }
         }
-        .font(.caption)
+        .font(Theme.small)
     }
     
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            CardHeader(title: "Pista", unit: "\(cmp.cornerCount) curve",
-                       info: "Tocca o passa sopra la pista: i pallini mostrano dove si trova ogni pilota nello stesso istante. I numeri sono le curve, colorati per tipo (arancione lente, gialle medie, rosa veloci). La modalità Gas mostra dove il pilota è a fondo, parzializza, solleva o frena. L'alone bianco indica il tratto in zoom.",
-                       onExpand: onExpand)
-            Picker("Colore", selection: $mode) {
-                ForEach(modes) { Text($0.title).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            
-            if cmp.count > 1 && effective != .dominance {
-                Picker("Pilota", selection: $drv) {
-                    ForEach(0..<cmp.count, id: \.self) { Text(cmp.traces[$0].name).tag($0) }
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Menu {
+                    Picker("Colore", selection: $mode) { ForEach(modes) { Text($0.title).tag($0) } }
+                } label: { MenuLabel(effective.title) }
+                if cmp.count > 1 && effective != .dominance {
+                    Menu {
+                        Picker("Pilota", selection: $drv) {
+                            ForEach(0..<cmp.count, id: \.self) { Text(cmp.traces[$0].name).tag($0) }
+                        }
+                    } label: { MenuLabel(refTrace.name) }
                 }
-                .pickerStyle(.segmented)
+                legend.lineLimit(1)
+                Spacer(minLength: 0)
             }
-            
+            .padding(.horizontal, 6)
+            .frame(height: 22)
             if cmp.hasLocation {
                 GeometryReader { geo in
                     let layout = MapLayout(cmp: cmp, size: geo.size)
@@ -1901,15 +1908,13 @@ struct TrackMap: View {
                             }
                     }
                 }
-                .aspectRatio(expanded ? 1.4 : 1.05, contentMode: .fit)
-                legend
             } else {
                 Text("Dati di posizione non disponibili per questa sessione.")
-                    .font(.footnote)
+                    .font(Theme.small)
                     .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .card()
     }
 }
 
@@ -2329,7 +2334,7 @@ struct QualiControls: View {
                             .padding(.horizontal, 10)
                             .padding(.vertical, 7)
                             .frame(maxWidth: .infinity)
-                            .glassCapsule(tint: r.color)
+                            .flat(tint: r.color)
                         }
                         .buttonStyle(.plain)
                     }
@@ -2347,7 +2352,7 @@ struct QualiControls: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
                 }
-                .glassButton(prominent: true)
+                .buttonStyle(.borderedProminent)
                 .disabled(rows.count > Tune.maxTelemetryDrivers)
                 if rows.count > Tune.maxTelemetryDrivers {
                     Text("La telemetria accetta al massimo \(Tune.maxTelemetryDrivers) piloti.")
@@ -2355,7 +2360,7 @@ struct QualiControls: View {
                 }
             }
         }
-        .padding(16)
+        .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .panel()
     }
@@ -2679,7 +2684,7 @@ struct QualiSection: View {
     }
     
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 6) {
             if vm.session == nil {
                 HintCard(text: "Scegli anno, Gran Premio e una sessione di qualifica dal titolo in alto.")
             } else {
@@ -2721,9 +2726,9 @@ struct QualiSection: View {
                             }
                         }
                     }
-                } else if vm.sectionLoading {
+                } else if vm.loadingParts.contains(.qualifica) {
                     LoadingCard(text: "Analizzo i giri della sessione…")
-                } else if let e = vm.sectionError {
+                } else if let e = vm.partErrors[.qualifica] {
                     ErrorCard(text: e)
                 }
             }
@@ -3046,20 +3051,20 @@ struct PaceSection: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 8)
                         .frame(maxWidth: .infinity)
-                        .glassCapsule(tint: on ? d.color : nil)
+                        .flat(tint: on ? d.color : nil)
                         .opacity(on ? 1 : 0.7)
                     }
                     .buttonStyle(.plain)
                 }
             }
         }
-        .padding(16)
+        .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .panel()
     }
     
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 6) {
             if vm.session == nil {
                 HintCard(text: "Scegli una gara, una sprint o una sessione di prove libere dal titolo in alto.")
             } else if let p = vm.paceResult {
@@ -3107,9 +3112,9 @@ struct PaceSection: View {
                         }
                     }
                 }
-            } else if vm.sectionLoading {
+            } else if vm.loadingParts.contains(.passo) {
                 LoadingCard(text: "Analizzo il passo di tutti i piloti…")
-            } else if let e = vm.sectionError {
+            } else if let e = vm.partErrors[.passo] {
                 ErrorCard(text: e)
             }
         }
@@ -3320,7 +3325,7 @@ struct AeroTableCard: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 4)
                     }
-                    .glassButton(prominent: true)
+                    .buttonStyle(.borderedProminent)
                 }
                 .padding(12)
                 .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -3376,7 +3381,7 @@ struct AeroSection: View {
     @State private var selected: Int?
     
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 6) {
             if vm.session == nil {
                 HintCard(text: "Scegli una sessione dal titolo in alto. La Downforce Map ha più senso in qualifica o in prove libere con giri veloci.")
             } else if let r = vm.aeroResult {
@@ -3398,9 +3403,9 @@ struct AeroSection: View {
                         }
                     }
                 }
-            } else if vm.sectionLoading {
+            } else if vm.loadingParts.contains(.aero) {
                 LoadingCard(text: "Calcolo velocità media e di punta…")
-            } else if let e = vm.sectionError {
+            } else if let e = vm.partErrors[.aero] {
                 ErrorCard(text: e)
             }
         }
@@ -3635,7 +3640,7 @@ struct ContextSection: View {
     let wide: Bool
     
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 6) {
             if vm.session == nil {
                 HintCard(text: "Scegli anno, Gran Premio e sessione dal titolo in alto per vedere meteo e contesto.")
             } else if let ctx = vm.contextData, let s = vm.session {
@@ -3652,9 +3657,9 @@ struct ContextSection: View {
                 Expandable(title: "Meteo") { e, x in
                     WeatherCard(weather: ctx.weather, expanded: e, onExpand: x)
                 }
-            } else if vm.sectionLoading {
+            } else if vm.loadingParts.contains(.contesto) {
                 LoadingCard(text: "Carico meteo e contesto…")
-            } else if let e = vm.sectionError {
+            } else if let e = vm.partErrors[.contesto] {
                 ErrorCard(text: e)
             }
         }

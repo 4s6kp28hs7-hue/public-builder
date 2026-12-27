@@ -42,27 +42,9 @@ final class FocusModel: ObservableObject {
     }
 }
 
-enum AppSection: String, CaseIterable, Identifiable {
-    case telemetria, qualifica, passo, aero, contesto
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .telemetria: return "Telemetria"
-        case .qualifica: return "Qualifica"
-        case .passo: return "Passo gara"
-        case .aero: return "Aerodinamica"
-        case .contesto: return "Contesto"
-        }
-    }
-    var icon: String {
-        switch self {
-        case .telemetria: return "waveform.path.ecg"
-        case .qualifica: return "stopwatch"
-        case .passo: return "chart.line.uptrend.xyaxis"
-        case .aero: return "wind"
-        case .contesto: return "cloud.sun"
-        }
-    }
+/// Analisi che si caricano solo quando un pannello o l'assistente le chiede.
+enum DataPart: Hashable {
+    case qualifica, passo, aero, contesto
 }
 
 // MARK: - La sessione aperta e la selezione comune a tutte le viste
@@ -72,7 +54,9 @@ final class ViewModel: ObservableObject {
     let cursor = CursorModel()
     let focus = FocusModel()
 
-    @Published var section: AppSection = .telemetria
+    /// Chiamata quando un'analisi vuole far vedere la telemetria.
+    var onTelemetry: () -> Void = {}
+
     @Published private(set) var meeting: Meeting?
     @Published private(set) var session: Session?
 
@@ -80,6 +64,9 @@ final class ViewModel: ObservableObject {
     @Published private(set) var lapsBy: [Int: [Lap]] = [:]          // solo giri con un tempo
     @Published private(set) var stints: [Stint] = []
     @Published private(set) var deleted: Set<LapRef> = []
+    @Published private(set) var gaps: [Int: [GapPoint]] = [:]       // solo gare: distacchi dal primo
+    @Published private(set) var phases: [NeutralPhase] = []         // SC, VSC e bandiere rosse
+    @Published private(set) var epoch = 0                           // cambia a ogni apertura o ricarica
 
     /// Piloti a confronto: il primo è il riferimento.
     @Published private(set) var selected: [Driver] = []
@@ -95,8 +82,8 @@ final class ViewModel: ObservableObject {
     @Published var paceResult: PaceAnalysis?
     @Published var aeroResult: AeroResult?
     @Published var contextData: ContextData?
-    @Published var sectionLoading = false
-    @Published var sectionError: String?
+    @Published private(set) var loadingParts: Set<DataPart> = []
+    @Published private(set) var partErrors: [DataPart: String] = [:]
 
     private struct LapData {
         let raw: RawTrace
@@ -107,12 +94,12 @@ final class ViewModel: ObservableObject {
     private var loadTask: Task<Void, Never>?
     private var compareTask: Task<Void, Never>?
     private var run = 0                             // solo l'ultimo caricamento può spegnere l'attesa
-    private var sectionRun = 0
+    private var partTasks: [DataPart: Task<Void, Never>] = [:]
     private var autoPicked = false
 
     var year: Int { meeting?.year ?? 0 }
 
-    var sectionTaskKey: String { "\(section.rawValue)-\(session?.session_key ?? 0)" }
+    var isRace: Bool { session?.session_type == "Race" }
 
     var sessionTitle: String {
         guard let meeting, let session else { return "Scegli una sessione" }
@@ -173,10 +160,7 @@ final class ViewModel: ObservableObject {
         clearAll()
         self.session = session
         self.meeting = meeting
-        loadTask = Task {
-            await loadSession()
-            if !Task.isCancelled { await loadCurrentSection() }
-        }
+        loadTask = Task { await loadSession() }
     }
 
     /// Smette di aspettare e torna al confronto che si vede.
@@ -196,9 +180,12 @@ final class ViewModel: ObservableObject {
 
     private func clearAll() {
         run += 1
+        epoch += 1
         isLoading = false
         status = ""
         drivers = []
+        gaps = [:]
+        phases = []
         lapsBy = [:]
         stints = []
         deleted = []
@@ -216,9 +203,10 @@ final class ViewModel: ObservableObject {
         paceResult = nil
         aeroResult = nil
         contextData = nil
-        sectionError = nil
-        sectionLoading = false
-        sectionRun += 1
+        partTasks.values.forEach { $0.cancel() }
+        partTasks = [:]
+        loadingParts = []
+        partErrors = [:]
     }
 
     private func isCancel(_ error: Error) -> Bool {
@@ -252,6 +240,7 @@ final class ViewModel: ObservableObject {
 
             deleted = Analyzer.deleted(rc ?? [], laps)
             stints = st
+            if isRace { setGaps(laps, rc ?? []) }
             let timed = laps.filter { $0.lap_duration != nil && $0.date_start != nil && $0.driver_number != nil }
             lapsBy = Dictionary(grouping: timed) { $0.driver_number ?? 0 }
                 .mapValues { $0.sorted { $0.lap_number < $1.lap_number } }
@@ -270,9 +259,17 @@ final class ViewModel: ObservableObject {
         if selected.isEmpty { pickFirstTwo() } else { refresh() }
     }
 
-    /// La prima volta la Telemetria mostra subito qualcosa: i due giri migliori.
+    private func setGaps(_ laps: [Lap], _ rc: [RaceControl]) {
+        gaps = RaceGaps.compute(laps.compactMap { l in
+            l.driver_number.map { RaceLap(driver: $0, lap: l.lap_number, start: l.date_start?.timeIntervalSince1970, duration: l.lap_duration) }
+        })
+        let messages = rc.sorted { $0.date < $1.date }.compactMap { m in m.message.map { (lap: m.lap_number ?? 1, text: $0) } }
+        phases = NeutralPhases.find(messages, lastLap: laps.map { $0.lap_number }.max() ?? 1)
+    }
+
+    /// All'apertura si vede subito qualcosa: i due giri migliori.
     private func pickFirstTwo() {
-        guard section == .telemetria, !autoPicked, selected.isEmpty else { return }
+        guard !autoPicked, selected.isEmpty else { return }
         let two = drivers.filter { fastest($0) != nil }.prefix(2)
         guard !two.isEmpty else { return }
         autoPicked = true
@@ -333,6 +330,22 @@ final class ViewModel: ObservableObject {
         refresh()
     }
 
+    /// Il confronto chiesto da fuori (assistente): i giri mancanti sono i più veloci.
+    func compare(_ list: [(Driver, Int?)]) {
+        autoPicked = true
+        setSelection(Array(list.prefix(Tune.maxTelemetryDrivers)))
+    }
+
+    /// Aspetta che sessione e confronto siano pronti, o falliti.
+    func settled() async {
+        while true {
+            let load = loadTask, comp = compareTask
+            await load?.value
+            await comp?.value
+            if Task.isCancelled || (load == loadTask && comp == compareTask) { return }
+        }
+    }
+
     func solo(_ d: Driver) { setSelection([(d, chosenLap[d.driver_number])]) }
 
     func makeReference(_ d: Driver) {
@@ -354,13 +367,13 @@ final class ViewModel: ObservableObject {
         let picked = Array(rows.prefix(Tune.maxTelemetryDrivers))
         guard !picked.isEmpty else { return }
         autoPicked = true
-        section = .telemetria
+        onTelemetry()
         setSelection(picked.map { ($0.driver, $0.lap(at: segment)) })
     }
 
     func analyzeLap(driver: Driver, lap: Int) async {
         autoPicked = true
-        section = .telemetria
+        onTelemetry()
         setSelection([(driver, lap)])
     }
 
@@ -501,38 +514,53 @@ final class ViewModel: ObservableObject {
         }
     }
 
-    // MARK: Altre sezioni
+    // MARK: Analisi su richiesta
 
-    func loadCurrentSection() async {
-        guard session != nil else { return }
-        switch section {
-        case .telemetria: pickFirstTwo()
-        case .qualifica: if qualiResult == nil { await loadQuali() }
-        case .passo: if paceResult == nil { await loadPace() }
-        case .aero: if aeroResult == nil { await loadAero() }
-        case .contesto: if contextData == nil { await loadContext() }
+    private func has(_ p: DataPart) -> Bool {
+        switch p {
+        case .qualifica: return qualiResult != nil
+        case .passo: return paceResult != nil
+        case .aero: return aeroResult != nil
+        case .contesto: return contextData != nil
         }
     }
 
-    /// Attesa ed errori uguali per tutte le sezioni.
-    /// `work` prepara il risultato e restituisce come salvarlo: si salva solo se nessuno ha cambiato sezione nel frattempo.
-    private func inSection(_ work: (Int) async throws -> () -> Void) async {
-        guard let sk = session?.session_key else { return }
-        sectionRun += 1
-        let me = sectionRun
-        sectionLoading = true
-        sectionError = nil
+    /// Più pannelli possono chiedere la stessa analisi: il lavoro è uno solo e tutti lo aspettano.
+    func load(_ p: DataPart) async {
+        guard session != nil, !has(p) else { return }
+        if let t = partTasks[p] { return await t.value }
+        let t = Task {
+            switch p {
+            case .qualifica: await loadQuali()
+            case .passo: await loadPace()
+            case .aero: await loadAero()
+            case .contesto: await loadContext()
+            }
+        }
+        partTasks[p] = t
+        await t.value
+    }
+
+    /// `work` prepara il risultato e restituisce come salvarlo: se intanto si è aperta un'altra sessione si butta.
+    private func part(_ p: DataPart, _ work: (Int) async throws -> () -> Void) async {
+        guard let sk = session?.session_key, !Task.isCancelled else { return }
+        loadingParts.insert(p)
+        partErrors[p] = nil
+        var failure: String?
         do {
             let save = try await work(sk)
-            if !Task.isCancelled, me == sectionRun { save() }
+            if !Task.isCancelled { save() }
         } catch {
-            if !isCancel(error), me == sectionRun { sectionError = error.localizedDescription }
+            if !isCancel(error) { failure = error.localizedDescription }
         }
-        if me == sectionRun { sectionLoading = false }          // una sezione lasciata a metà non spegne l'attesa di quella nuova
+        guard !Task.isCancelled else { return }         // chi ha annullato ha già ripulito
+        partErrors[p] = failure
+        loadingParts.remove(p)
+        partTasks[p] = nil
     }
 
     private func loadQuali() async {
-        await inSection { sk in
+        await part(.qualifica) { sk in
             let drivers: [Driver] = try await API.get("/drivers?session_key=\(sk)")
             let laps: [Lap] = try await API.get("/laps?session_key=\(sk)")
             let stints: [Stint] = (try? await API.get("/stints?session_key=\(sk)")) ?? []
@@ -543,7 +571,7 @@ final class ViewModel: ObservableObject {
     }
 
     private func loadPace() async {
-        await inSection { sk in
+        await part(.passo) { sk in
             let drivers: [Driver] = try await API.get("/drivers?session_key=\(sk)")
             let laps: [Lap] = try await API.get("/laps?session_key=\(sk)")
             let stints: [Stint] = (try? await API.get("/stints?session_key=\(sk)")) ?? []
@@ -553,7 +581,7 @@ final class ViewModel: ObservableObject {
     }
 
     private func loadAero() async {
-        await inSection { sk in
+        await part(.aero) { sk in
             let drivers: [Driver] = try await API.get("/drivers?session_key=\(sk)")
             let laps: [Lap] = try await API.get("/laps?session_key=\(sk)")
             let pts = Analyzer.aero(laps: laps, drivers: drivers)
@@ -577,7 +605,7 @@ final class ViewModel: ObservableObject {
     }
 
     private func loadContext() async {
-        await inSection { sk in
+        await part(.contesto) { sk in
             let weather: [Weather] = try await API.get("/weather?session_key=\(sk)")
             let rc: [RaceControl] = (try? await API.get("/race_control?session_key=\(sk)")) ?? []
             let stints: [Stint] = (try? await API.get("/stints?session_key=\(sk)")) ?? []
