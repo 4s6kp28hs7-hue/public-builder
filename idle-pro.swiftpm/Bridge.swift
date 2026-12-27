@@ -217,6 +217,10 @@ final class BridgeClient: ObservableObject {
     terminal.tab:<n>). Terminal 1 is where Run, the debugger, terminal_run and Remote write; every other terminal has
     its own Python, so you can run a server or a long program in one and try things in another. The ids of a
     split terminal that isn't the active one end with @<n> (terminal.input@2).
+    Connected with SSH, a real terminal opens next to terminal 1 (terminals: new with kind ssh, read = the screen, run, keys):
+    use it for programs that draw (vim, htop, tmux, claude); for commands and files remote run and run_file are better, because
+    they give back only the output. terminal.key:<name> are its keys on screen; menu:panel.newTerminal chooses SSH or Python.
+    With tmux on that computer it survives a lost connection; remote disconnect asks the user what to do with it.
     title.chat opens the chat with an API key (shown when the chosen AI has a key); title.ai opens the AI panel.
     The same tools are used by Claude, ChatGPT and Gemini: Idle Pro shows the name, logo and colors of the AI that is connected.
     The user is often a student: explain clearly, in the user's language.

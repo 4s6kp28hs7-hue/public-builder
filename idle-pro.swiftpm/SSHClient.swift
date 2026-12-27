@@ -789,6 +789,18 @@ actor SSHClient {
         return await request(c, "pty-req", w.bytes)
     }
 
+    // the terminal has another size: the programs there draw again (RFC 4254, 6.7; it has no answer)
+    func windowChange(_ c: SSHChannel, cols: Int, rows: Int) {
+        guard !c.isClosed, isConnected else { return }
+        var w = SSHWriter()
+        w.byte(98)
+        w.u32(c.remoteID)
+        w.string("window-change")
+        w.bool(false)
+        w.u32(UInt32(max(1, cols))); w.u32(UInt32(max(1, rows))); w.u32(0); w.u32(0)
+        sendPacket(w.bytes)
+    }
+
     func exec(_ c: SSHChannel, _ command: String) async -> Bool {
         var w = SSHWriter()
         w.string(command)

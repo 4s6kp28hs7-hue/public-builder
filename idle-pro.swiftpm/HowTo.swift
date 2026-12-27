@@ -252,6 +252,8 @@ enum Guide {
             GuideStep(title: "Work on your computer (SSH)",
                       text: "Tap the icon at the bottom left and choose Connect to Host. Then the folder, ▷ and the terminal are the ones of that computer: every language installed there runs, such as Rust, Swift or Kotlin. `Remote-SSH: Show the Public Key of this iPad` lets you connect without a password.",
                       scene: GuideScene(back: [.code], target: .remote, after: [.palette])),
+            GuideStep(title: "A real terminal",
+                      text: "When you connect, an SSH terminal opens next to the one of ▷: vim, htop and Claude Code work there. The + of the panel opens more. Esc, Tab, Ctrl and the arrows are in a bar under it (Settings › Layout). If the computer has `tmux`, what runs there goes on when you leave the app, and you find it again when you connect."),
             GuideStep(title: "Write together (Aula live)",
                       text: "One person taps Share, the others see the session or type its code and tap Join. Everyone sees the cursors of the others.",
                       scene: GuideScene(back: [.code], target: .activity(6, .liveShare)))

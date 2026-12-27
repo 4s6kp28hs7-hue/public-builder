@@ -876,7 +876,7 @@ final class AgentUI {
     static func kind(of v: UIView) -> String {
         if v is CodeTextView { return "the code editor" }
         if v is UITextField { return "a text field" }
-        if v is TerminalTextView { return "the terminal" }
+        if v is TerminalTextView || v is RealTerminalView { return "the terminal" }
         if v is UITextView { return "a text area" }
         return "the focused control"
     }
@@ -931,6 +931,12 @@ final class AgentUI {
             return AgentResult(text: "Nothing has the keyboard: give target, or tap a field first.", isError: true)
         }
         var out: String
+        // the program of an SSH terminal gets the key as it is
+        if let t = (fr as? RealTerminalView)?.terminalDelegate as? RealTerminal {
+            guard t.press(key) else { return AgentResult(text: "Unknown key \(key).", isError: true) }
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            return AgentResult(text: "Sent \(key) to the program in the terminal: read it with terminals read." + changes(since: before, in: w))
+        }
         switch key {
         case "return":
             out = pressReturn(fr)

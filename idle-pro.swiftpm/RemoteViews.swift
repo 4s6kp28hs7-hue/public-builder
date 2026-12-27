@@ -5,6 +5,7 @@ import SwiftUI
 struct RemotePickerOverlay: View {
     @ObservedObject var remote: RemoteSession
     let onShowKey: () -> Void
+    let onTerminal: () -> Void
     let onClose: () -> Void
     @State private var query = ""
     @State private var folderMode = false
@@ -94,6 +95,10 @@ struct RemotePickerOverlay: View {
 
     @ViewBuilder private var connectedRows: some View {
         row(.folderOpened, "Open Folder…", remote.folder ?? "") { startFolder() }
+        row(.terminal, "New SSH Terminal", "vim, htop, tmux, Claude Code…") {
+            onClose()
+            onTerminal()
+        }
         row(.refresh, "Refresh Remote Folder", "download what changed on the host") {
             onClose()
             Task { await remote.refreshFromRemote(quiet: false) }

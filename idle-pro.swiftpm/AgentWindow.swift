@@ -433,8 +433,12 @@ extension ContentView {
             guard !want.isEmpty else { return AgentTools.fail("Give path.") }
             return await r.openFolder(want) ? AgentTools.ok("Folder open: \(r.folder ?? "")") : AgentTools.fail(ws.notice ?? "Can't open \(want).")
         case "disconnect":
+            guard r.isConnected else { return AgentTools.ok("Not connected.") }
             r.disconnect()
-            return AgentTools.ok("Disconnected.")
+            // with SSH terminals kept by tmux Idle Pro asks what to do with them: the user answers
+            for _ in 0..<600 where r.isConnected { try? await Task.sleep(nanoseconds: 100_000_000) }
+            return r.isConnected ? AgentTools.fail("Still connected: Idle Pro asked the user what to do with the programs of the SSH terminals, and there was no answer (or it was no).")
+                : AgentTools.ok("Disconnected.")
         default:
             return AgentTools.fail("Unknown action \(action).")
         }

@@ -60,6 +60,9 @@ enum RemoteKeys {
     private static let account = "ssh.ed25519.v1"
 
     static func privateKey() -> Curve25519.Signing.PrivateKey {
+        #if DEBUG
+        if let k = TerminalLab.key { return k }          // the tests in the simulator
+        #endif
         if let s = Keychain.read(account), let d = Data(base64Encoded: s),
            let k = try? Curve25519.Signing.PrivateKey(rawRepresentation: d) {
             return k
@@ -213,6 +216,14 @@ final class RemoteSession: ObservableObject {
     weak var term: TerminalLog?
     var log: ((String, OutLine.Kind) -> Void)?
 
+    // the real terminals (RealTerminal.swift)
+    weak var terms: TerminalManager?
+    var terminalInfo = RemoteTerminal.Info()
+    var screens: [RealTerminal] = []
+    var onTerminals: (() -> Void)?
+    var onLink: ((URL) -> Void)?
+    var liveClient: SSHClient? { client }
+
     private var client: SSHClient?
     private var sftp: SFTPClient?
     private var index: [String: (UInt64, UInt32)] = [:]  // the remote files of the copy: size, mtime
@@ -303,10 +314,7 @@ final class RemoteSession: ObservableObject {
     func connect(_ entry: RemoteHost) {
         guard status == nil else { return }
         if connected != nil {
-            Task {
-                await closeConnection()
-                connect(entry)
-            }
+            disconnect { self.connect(entry) }
             return
         }
         var h = entry
@@ -339,6 +347,7 @@ final class RemoteSession: ObservableObject {
                 let keyType = await c.hostKeyType
                 log?("Connected to \(h.label) (\(keyType))", .info)
                 await openFolder(h.folder.isEmpty ? home : h.folder)
+                await openTerminals()
                 startSync()
                 await detectTools()
             } catch {
@@ -402,9 +411,25 @@ final class RemoteSession: ObservableObject {
         }
     }
 
-    func disconnect() {
-        guard connected != nil else { return }
-        Task { await closeConnection() }
+    // what runs in the SSH terminals can go on there (tmux): it is asked every time (chosen by Tommaso)
+    func disconnect(then next: (() -> Void)? = nil) {
+        guard let h = connected else { return }
+        let kept = screens.filter { $0.tmux != nil && $0.state != .ended }.compactMap(\.tmux)
+        guard !kept.isEmpty, client != nil else {
+            Task { await closeConnection(); next?() }
+            return
+        }
+        AppQuestion(title: "Close the connection to \(h.host)?",
+                    message: "What runs in the SSH terminals can keep running there: you find it when you connect again.",
+                    button: "Keep Running", icon: .remote, second: "End Everything", onSecond: {
+                        Task {
+                            for s in kept {
+                                if let k = RemoteTerminal.killCommand(self.terminalInfo, s) { _ = await self.capture(k) }
+                            }
+                            await self.closeConnection()
+                            next?()
+                        }
+                    }, action: { _ in Task { await self.closeConnection(); next?() } }).ask()
     }
 
     // the last changes are sent first
@@ -461,6 +486,7 @@ final class RemoteSession: ObservableObject {
                 cwd = folder ?? home
                 log?("Reconnected to \(h.label)", .info)
                 await sendOffline()
+                await restoreTerminals()
                 await refreshFromRemote()
                 return
             } catch {
@@ -498,6 +524,7 @@ final class RemoteSession: ObservableObject {
         syncTask?.cancel()
         syncTask = nil
         dropChannels()
+        closeScreens()
         connected = nil
         folder = nil
         index = [:]
@@ -840,7 +867,7 @@ final class RemoteSession: ObservableObject {
     }
 
     // A command run without a terminal, its output returned (cd, rm -rf…)
-    private func capture(_ command: String) async -> String {
+    func capture(_ command: String) async -> String {
         guard let c = client else { return "" }
         do {
             let ch = try await c.openSession()

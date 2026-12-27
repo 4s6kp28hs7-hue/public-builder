@@ -51,6 +51,58 @@ final class Capture: @unchecked Sendable {
     var isDone: Bool { lock.lock(); defer { lock.unlock() }; return done }
 }
 
+// RemoteTerminal.swift: the real terminal, with tmux when it's there
+func terminal(_ c: SSHClient) async throws {
+    func text(_ k: String, _ app: Bool = false) -> String { RemoteTerminal.bytes(k, app: app).map { String(decoding: $0, as: UTF8.self) } ?? "nil" }
+    let e = "\u{1B}"
+    for (k, want) in [("up", e + "[A"), ("ctrl+c", "\u{03}"), ("shift+tab", e + "[Z"), ("alt+b", e + "b"), ("f5", e + "[15~"), ("f1", e + "OP"),
+                      ("ctrl+up", e + "[1;5A"), ("enter", "\r"), ("+", "+"), ("ctrl+-", "\u{1F}"), (":", ":"), ("è", "è"), ("ctrl+è", "nil"), ("boh", "nil"), ("backspace", "\u{7F}")] {
+        check("key " + k, text(k) == want, text(k).debugDescription)
+    }
+    check("key up, app", text("up", true) == e + "OA")
+    func capture(_ cmd: String) async throws -> String {
+        let ch = try await c.openSession(); let b = Capture()
+        ch.setHandler { b.handle($0) }
+        _ = await c.exec(ch, cmd)
+        _ = await wait(10) { b.isDone }
+        return String(decoding: b.data, as: UTF8.self)
+    }
+    let info = RemoteTerminal.parse(try await capture(RemoteTerminal.probeCommand))
+    print("      \(info)")
+    check("probe", info.unix)
+    func open(_ info: RemoteTerminal.Info, _ session: String?) async throws -> (SSHChannel, Capture) {
+        let ch = try await c.openSession(); let b = Capture()
+        _ = await c.requestPTY(ch, cols: 90, rows: 30)
+        ch.setHandler { b.handle($0) }
+        check("exec", await c.exec(ch, RemoteTerminal.startCommand(info, folder: "/tmp", session: session, cols: 90, rows: 30)))
+        return (ch, b)
+    }
+    func says(_ b: Capture, _ s: String) async -> Bool { await wait(8) { b.lock.lock(); defer { b.lock.unlock() }; return String(decoding: b.data, as: UTF8.self).contains(s) } }
+    let (p, pb) = try await open(RemoteTerminal.Info(unix: true), nil)
+    try await Task.sleep(nanoseconds: 1_500_000_000)
+    await c.windowChange(p, cols: 111, rows: 33)
+    try await p.write("echo \"<$(stty size)>\" \"<$TERM>\" \"<$LANG>\" $(pwd)\r")
+    check("size after window-change", await says(pb, "<33 111> <xterm-256color> <"), String(decoding: pb.data.suffix(400), as: UTF8.self))
+    try await p.write("exit\r")
+    check("exit", await wait(5) { pb.isDone })
+    guard info.tmux != nil else { print("      no tmux here"); return }
+    let s = RemoteTerminal.newSession()
+    let (t, tb) = try await open(info, s)
+    try await Task.sleep(nanoseconds: 1_500_000_000)
+    try await t.write("X=forty; echo \"<$TMUX>$X\"\r")
+    check("tmux", await says(tb, "<>forty"), String(decoding: tb.data.suffix(400), as: UTF8.self))
+    await t.close()
+    _ = await wait(5) { tb.isDone }
+    check("the session stays", RemoteTerminal.parse(try await capture(RemoteTerminal.probeCommand)).sessions == [s])
+    let (t2, tb2) = try await open(info, s)
+    try await Task.sleep(nanoseconds: 1_000_000_000)
+    try await t2.write("echo again-$X\r")
+    check("found again", await says(tb2, "again-forty"))
+    _ = try await capture(RemoteTerminal.killCommand(info, s) ?? "")
+    check("killed", await wait(5) { tb2.isDone })
+    check("no session left", RemoteTerminal.parse(try await capture(RemoteTerminal.probeCommand)).sessions.isEmpty)
+}
+
 func runAll(_ folder: String) async throws {
     let c = SSHClient(host: "127.0.0.1", port: 22)
     try await c.connect(user: NSUserName(), auth: .key(fileKey()), verify: { _, _ in true }, askPassword: { nil })
@@ -195,6 +247,7 @@ func runAll(_ folder: String) async throws {
     let cu = RemoteTools.command(for: "py/main.py", have: have, custom: ["py": "cd $dir && python3 $fileName # $fileNameWithoutExt"], root: "/r")
     check("executorMap", cu == .run("cd /r/py/ && python3 main.py # main"), "\(cu)")
     check("missing", RemoteTools.command(for: "a.c", have: []) == .missing("gcc, clang or cc"))
+    try await terminal(c)
     r = try await run("exit", [], 3)
     let gone = await wait(3) { box.with { $0.closed } }
     check("exit closes the shell", gone)

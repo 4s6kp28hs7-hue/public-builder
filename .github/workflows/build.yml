@@ -90,9 +90,10 @@ jobs:
           set -o pipefail
           SCHEME=$(xcodebuild -list | sed -n '/Schemes:/,$p' | sed -n '2p' | sed 's/^ *//')
           echo "Scheme: $SCHEME"
+          # SwiftTerm ha un plugin di compilazione (scrive solo la sua versione): -skipPackagePluginValidation lo accetta
           # le librerie fuori da questa cartella: il target prende ogni .swift che c'è sotto, anche i loro
           xcodebuild -scheme "$SCHEME" -configuration Release \
-            -destination 'generic/platform=iOS' -derivedDataPath build -clonedSourcePackagesDirPath /tmp/spm \
+            -destination 'generic/platform=iOS' -derivedDataPath build -clonedSourcePackagesDirPath /tmp/spm -skipPackagePluginValidation \
             CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee build.log
       # l'icona con il Liquid Glass (icon/AppIcon.icon, chat «branding»); se non riesce resta l'icona PNG
       - name: Icona con il Liquid Glass

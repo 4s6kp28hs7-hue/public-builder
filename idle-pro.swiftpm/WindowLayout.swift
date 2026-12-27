@@ -184,9 +184,11 @@ struct SimulatedWindow: ViewModifier {
 final class ScreenKeyboard: ObservableObject {
     static let shared = ScreenKeyboard()
     @Published private(set) var overCode = false
+    @Published private(set) var overTerminal = false     // it is open and a real terminal has the cursor (RealTerminal.swift)
     private(set) var cover: CGFloat = 0         // how much of the screen it takes, from the bottom (0: closed or floating)
     private var shown = false
     private var inCode = false
+    private var inTerminal = false
     private var seen: [NSObjectProtocol] = []
 
     private init() {
@@ -217,5 +219,15 @@ final class ScreenKeyboard: ObservableObject {
         AgentOverlay.shared.keyboardMoved()
         let now = shown && inCode
         if now != overCode { withAnimation(.easeOut(duration: 0.2)) { overCode = now } }
+        let term = shown && inTerminal
+        if term != overTerminal { withAnimation(.easeOut(duration: 0.2)) { overTerminal = term } }
+    }
+
+    func terminal(_ on: Bool) {
+        guard inTerminal != on else { return }
+        inTerminal = on
+        if on { inCode = false }
+        // after the view that takes the keyboard next
+        DispatchQueue.main.async { self.update() }
     }
 }

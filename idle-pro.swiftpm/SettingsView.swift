@@ -5,7 +5,7 @@ enum AppInfo {
     static let version = "2.0.0 Pro"
     // The version of GitHub: the IPA gets it from the build workflow (Info.plist "IdleBuild"); a Swift
     // Playgrounds zip shows the build it will become and the commit it starts from
-    static let playgroundsBuild = "build-162 · 147ac79 (non-store)"
+    static let playgroundsBuild = "build-163 · 554b795 (non-store)"
     static var build: String { (Bundle.main.object(forInfoDictionaryKey: "IdleBuild") as? String) ?? playgroundsBuild }
     // what the connected AI reads (get_state, the instructions of the connector and of the chats)
     static var forAI: String { "Idle Pro \(version), \(build)" }
@@ -765,6 +765,11 @@ struct SettingsOverlay: View {
         out.append(SettingGroup(title: "Style and panels", items: [
             toggle("modernLayout", "Modern UI (rounded cards)", "Like VS Code 2026: side bar, editor and panel are separate cards with rounded corners and a small gap. Turn it off for the classic layout, where the parts touch each other.", $settings.modernLayout),
             toggle("hideTerminalWhileTyping", "Hide terminal when writing code", "The terminal disappears while the keyboard is on the editor and comes back when you stop typing or press Run. It only comes back if it was open before.", $settings.hideTerminalWhileTyping, keywords: "panel")]))
+        out.append(SettingGroup(title: "SSH terminal", items: [
+            choice("terminalKeyBar", "Bar with Esc, Tab, Ctrl and arrows", "Under the terminal of a computer connected with SSH: the keys that the keyboard on screen doesn't have.",
+                   settings.terminalKeyBar.title, keywords: "terminal keys keyboard escape control arrows ssh vim remote") {
+                TerminalKeyBar.allCases.map { k in VSMenuItem.item(k.title, checked: k == settings.terminalKeyBar) { settings.terminalKeyBar = k } }
+            }]))
         return out
     }
 

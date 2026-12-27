@@ -186,6 +186,7 @@ enum AgentStage {
         case "workbench.accentColor": return (.appearance, "settings.accentHex")
         case "idle.homeIcon.followsAccent": return (.appearance, "settings.homeIconFollows")
         case "workbench.layout.modern": return (.layout, "settings.modernLayout")
+        case "idle.terminal.keyBar": return (.layout, "settings.terminalKeyBar")
         case "terminal.hideWhileTyping": return (.layout, "settings.hideTerminalWhileTyping")
         case "editor.fontSize": return (.editor, "settings.fontSize.increase")
         case "editor.minimap.enabled": return (.editor, "settings.minimap")

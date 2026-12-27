@@ -38,14 +38,16 @@ let package = Package(
         )
     ],
     dependencies: [
-        .package(url: "https://github.com/mgriebling/SwiftMath", exact: "1.8.1")
+        .package(url: "https://github.com/mgriebling/SwiftMath", exact: "1.8.1"),
+        .package(url: "https://github.com/migueldeicaza/SwiftTerm", exact: "1.99.6")
     ],
     targets: [
         .executableTarget(
             name: "AppModule",
             dependencies: [
                 "llama",
-                .product(name: "SwiftMath", package: "SwiftMath")
+                .product(name: "SwiftMath", package: "SwiftMath"),
+                .product(name: "SwiftTerm", package: "SwiftTerm")
             ],
             path: ".",
             swiftSettings: [
