@@ -167,6 +167,8 @@ struct CursorTable: View {
             ForEach(cmp.traces.indices, id: \.self) { row(cmp.traces[$0], $0, i) }
         }
         .font(Theme.small.monospacedDigit())
+        .lineLimit(1)
+        .fixedSize()
         ForEach(clipping(at: d), id: \.self) { k in
             Label("\(cmp.traces[k].name): clipping probabile", systemImage: "bolt.slash")
                 .font(.caption).foregroundStyle(cmp.traces[k].color)

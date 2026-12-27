@@ -71,7 +71,9 @@ struct PaneArea: View {
                 Theme.line
                 ForEach(placed.0) { p in
                     PaneView(window: window, vm: vm, pane: p.pane, size: CGSize(width: p.rect.width, height: p.rect.height))
-                        .frame(width: p.rect.width, height: p.rect.height)
+                        .frame(width: p.rect.width, height: p.rect.height, alignment: .topLeading)
+                        .clipped()                  // un contenuto più largo non copre i vicini
+                        .contentShape(Rectangle())
                         .offset(x: p.rect.x, y: p.rect.y)
                 }
                 ForEach(placed.1) { DividerHandle(window: window, divider: $0) }
@@ -127,8 +129,8 @@ private struct PaneView: View {
         VStack(spacing: 0) {
             header
             HLine()
-            PaneContent(window: window, vm: vm, pane: pane, wide: size.width > 760)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            PaneContent(window: window, vm: vm, pane: pane, width: size.width)
+                .frame(width: size.width, height: max(size.height - Theme.row - 1, 0), alignment: .topLeading)
                 .clipped()
         }
         .background(Theme.panel)
@@ -183,7 +185,8 @@ private struct PaneView: View {
         .font(Theme.small)
         .padding(.leading, 6)
         .padding(.trailing, 2)
-        .frame(height: Theme.row)
+        .frame(width: size.width, height: Theme.row, alignment: .leading)
+        .clipped()
         .background(Theme.header)
     }
 
@@ -302,7 +305,8 @@ private struct PaneContent: View {
     @ObservedObject var window: WindowState
     @ObservedObject var vm: ViewModel
     let pane: Pane
-    let wide: Bool
+    let width: CGFloat
+    private var wide: Bool { width > 760 }
 
     var body: some View {
         if pane.kind.needsComparison {
@@ -324,14 +328,19 @@ private struct PaneContent: View {
             TracePlot(vm: vm, cmp: cmp, lanes: lanes.isEmpty ? [.channel(.speed)] : lanes, focus: vm.focus,
                       onPress: { if window.active != pane.id { window.active = pane.id } })
         case .mappa: TrackMap(cmp: cmp, cursor: vm.cursor, focus: vm.focus).background(Theme.plot)
-        case .valori: ScrollView { CursorTable(cmp: cmp, cursor: vm.cursor) }
+        case .valori: ScrollView([.vertical, .horizontal]) {
+                CursorTable(cmp: cmp, cursor: vm.cursor).frame(width: max(width, 270))
+            }
         case .dispersione:
             ScatterPlot(cmp: cmp, x: Channel(rawValue: pane.x) ?? .speed, y: Channel(rawValue: pane.y) ?? .accel, cursor: vm.cursor, focus: vm.focus)
         case .istogramma:
             HistogramPlot(cmp: cmp, channel: Channel(rawValue: pane.channels.first ?? "") ?? .speed, focus: vm.focus)
         case .confronto:
             scroll { PairRow(wide: wide) { StatsCard(cmp: cmp) } right: { ZoneStatsCard(cmp: cmp, focus: vm.focus) } }
-        case .curve: scroll { CornersCard(cmp: cmp, cursor: vm.cursor, focus: vm.focus) }
+        case .curve: ScrollView([.vertical, .horizontal]) {
+                CornersCard(cmp: cmp, cursor: vm.cursor, focus: vm.focus).padding(6)
+                    .frame(width: max(width, 250 + 36 * CGFloat(cmp.count)))
+            }
         case .energia: scroll { EnergyCard(cmp: cmp, year: vm.year, cursor: vm.cursor, focus: vm.focus) }
         case .sintesi:
             scroll {

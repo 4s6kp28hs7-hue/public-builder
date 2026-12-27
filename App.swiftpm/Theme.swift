@@ -76,7 +76,7 @@ struct MenuLabel: View {
             Image(systemName: "chevron.down").font(.system(size: 7, weight: .bold))
         }
         .font(Theme.small)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(Color(white: 0.68))        // non il colore dei menu, blu scuro su nero
         .contentShape(Rectangle())
     }
 }

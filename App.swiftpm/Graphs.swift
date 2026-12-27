@@ -39,6 +39,12 @@ struct GraphAxes {
         ctx.draw(label(xTitle), at: CGPoint(x: rect.maxX, y: rect.maxY - 7), anchor: .trailing)
     }
 
+    /// Interi dove basta, un decimale dove il passo è più fitto: due tacche non hanno mai lo stesso testo.
+    static func plain(_ v: Double) -> String {
+        if abs(v) < 1e-9 { return "0" }
+        return String(format: abs(v - v.rounded()) < 1e-6 ? "%.0f" : "%.1f", v)
+    }
+
     private func label(_ s: String) -> Text { Text(s).font(.system(size: 9)).monospacedDigit().foregroundStyle(.secondary) }
 
     private func line(_ ctx: GraphicsContext, _ a: CGPoint, _ b: CGPoint) {
@@ -277,7 +283,7 @@ struct ScatterPlot: View {
     private func title(_ c: Channel) -> String { c.unit.isEmpty ? c.title : "\(c.title) · \(c.unit)" }
 
     private func draw(_ ctx: GraphicsContext, _ a: GraphAxes, _ xs: [[Double]], _ ys: [[Double]]) {
-        a.draw(ctx, xTitle: title(x), yTitle: title(y), xText: { String(format: "%.0f", $0) }, yText: { String(format: "%.0f", $0) })
+        a.draw(ctx, xTitle: title(x), yTitle: title(y), xText: GraphAxes.plain, yText: GraphAxes.plain)
         let seen = visible
         for k in cmp.traces.indices.reversed() {
             var dots = Path()
@@ -343,7 +349,7 @@ struct HistogramPlot: View {
         Canvas { ctx, size in
             let a = GraphAxes(size: size, x: domain, y: 0...top)
             a.draw(ctx, xTitle: channel.unit.isEmpty ? channel.title : "\(channel.title) · \(channel.unit)", yTitle: "% del tempo",
-                   xText: { String(format: "%.0f", $0) }, yText: { String(format: "%.0f", $0) })
+                   xText: GraphAxes.plain, yText: GraphAxes.plain)
             let width = (domain.upperBound - domain.lowerBound) / Double(bins)
             for k in bars.indices.reversed() where !bars[k].isEmpty {
                 var p = Path()

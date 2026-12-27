@@ -92,8 +92,8 @@ jobs:
             xcrun simctl launch "$3" "$ID" -prova "$1"
             sleep "$2"
             xcrun simctl io "$3" screenshot "$RUNNER_TEMP/foto/$4.png"
-            H=$(sips -g pixelHeight "$RUNNER_TEMP/foto/$4.png" | tail -1 | grep -oE "[0-9]+$"); W=$(sips -g pixelWidth "$RUNNER_TEMP/foto/$4.png" | tail -1 | grep -oE "[0-9]+$")
-            if [ "$3" = "$BIG" ] && [ "$H" -gt "$W" ]; then sips -r 270 "$RUNNER_TEMP/foto/$4.png" >/dev/null; fi
+            # Sul simulatore in verticale l'app orizzontale sta tra due fasce nere: si tolgono
+            if [ "$3" = "$BIG" ]; then W=$(sips -g pixelWidth "$RUNNER_TEMP/foto/$4.png" | tail -1 | grep -oE "[0-9]+$"); sips -c $((W * 3 / 4)) "$W" "$RUNNER_TEMP/foto/$4.png" >/dev/null; fi
           }
           xcrun simctl list devices available | grep iPad
           BIG=$(xcrun simctl list devices available | grep -E "iPad Pro 13" | head -1 | grep -oE "[0-9A-F-]{36}")

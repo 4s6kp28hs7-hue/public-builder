@@ -174,7 +174,7 @@ private struct WorkbenchView: View {
             }
             .onChange(of: compact, initial: true) { _, c in
                 window.compact = c
-                window.showSidebar = !c
+                window.showSidebar = g.size.width >= 900
             }
             // Dove non ci stanno tutti e due, l'ingegnere prende il posto del navigatore
             .onChange(of: window.showAssistant) { _, on in if on && floats { window.showSidebar = false } }
@@ -372,6 +372,10 @@ private struct StatusLine: View {
     }
 }
 
+private extension Driver {
+    var comparedID: String { "confronto-\(driver_number)" }
+}
+
 // MARK: - Navigatore: giri a confronto e piloti
 
 private struct Navigator: View {
@@ -386,7 +390,8 @@ private struct Navigator: View {
                     Text(vm.session == nil ? "Apri una sessione con ⌘O." : "Fai clic su un pilota qui sotto.")
                         .foregroundStyle(.secondary).padding(8)
                 }
-                ForEach(Array(vm.selected.enumerated()), id: \.element.id) { i, d in ComparedRow(vm: vm, driver: d, index: i) }
+                // Identificativi diversi nei due elenchi: con gli stessi SwiftUI fa sparire delle righe
+                ForEach(Array(vm.selected.enumerated()), id: \.element.comparedID) { i, d in ComparedRow(vm: vm, driver: d, index: i) }
                 title("Piloti", "giro migliore")
                 ForEach(Array(vm.drivers.enumerated()), id: \.element.id) { i, d in
                     DriverRow(window: window, vm: vm, driver: d, place: i + 1)

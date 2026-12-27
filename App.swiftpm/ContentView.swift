@@ -2246,7 +2246,7 @@ struct CornersCard: View {
     var onExpand: (() -> Void)? = nil
     
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 5) {
             CardHeader(title: "Curve", unit: "\(cmp.cornerCount) · distacchi stimati, ±0,1 s",
                        info: (cmp.officialCorners
                               ? "Numerazione ufficiale. "
@@ -2265,7 +2265,7 @@ struct CornersCard: View {
                     HStack(spacing: 8) {
                         Text(c.kind.short)
                             .font(.caption2.bold())
-                            .frame(width: 18, height: 18)
+                            .frame(width: 15, height: 15)
                             .background(c.kind.color, in: Circle())
                             .foregroundStyle(.black)
                         Text("C\(c.label)").bold().frame(width: 40, alignment: .leading)
@@ -2281,6 +2281,7 @@ struct CornersCard: View {
                         }
                     }
                     .font(.footnote.monospacedDigit())
+                    .lineLimit(1)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -3017,6 +3018,8 @@ struct PaceSection: View {
         } else if selected.count < 8 {
             selected.insert(id)
         }
+        // Una sola selezione: si parte dai piloti a confronto, poi qui si può cambiare
+        .onChange(of: vm.selected, initial: true) { _, now in picked = now.map { $0.driver_number } }
     }
     
     func controls(_ p: PaceAnalysis) -> some View {
@@ -3667,5 +3670,7 @@ struct ContextSection: View {
                 ErrorCard(text: e)
             }
         }
+        // Una sola selezione: si parte dai piloti a confronto, poi qui si può cambiare
+        .onChange(of: vm.selected, initial: true) { _, now in selected = Set(now.map { $0.driver_number }) }
     }
 }
