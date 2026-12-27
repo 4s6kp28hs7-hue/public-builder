@@ -18,6 +18,9 @@ jobs:
       - run: brew install lld ninja libarchive meson coreutils || true
       - name: Motore
         run: |
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          [ -n "$X" ] && sudo xcode-select -s "$X"
+          xcodebuild -version
           export PKG_CONFIG_PATH="$(brew --prefix libarchive)/lib/pkgconfig"
           meson setup build-arm64-release -Dguest_arch=arm64 --buildtype=release
           ninja -C build-arm64-release
@@ -56,8 +59,10 @@ jobs:
       - name: IPA
         run: |
           APP=$(find dd/Build/Products -maxdepth 3 -name '*.app' | grep iphoneos | head -1); echo "$APP"
-          rm -rf "$APP/PlugIns"
-          test -s "$APP/root.tar.gz" && test -f "$APP/RootfsPatch.bundle/files/bin/lab"
+          rm -rf "$APP/PlugIns"; cp -R app/RootfsPatch.bundle "$APP/"
+          ls -la "$APP" | head -60; find "$APP/RootfsPatch.bundle"
+          test -s "$APP/root.tar.gz"
+          test -f "$APP/RootfsPatch.bundle/files/bin/lab"
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' -c 'Print :CFBundleDisplayName' "$APP/Info.plist"
           rm -rf Payload && mkdir Payload && cp -R "$APP" Payload/ && zip -qr LinuxLab.ipa Payload && ls -la LinuxLab.ipa
       - uses: actions/upload-artifact@v4
@@ -68,7 +73,7 @@ jobs:
         run: |
           xcodebuild -project iSH.xcodeproj -scheme iSH-ARM64 -configuration Release -sdk iphonesimulator -arch arm64 \
             -derivedDataPath ds CODE_SIGNING_ALLOWED=NO build > s.log 2>&1 || { grep -E 'error:' s.log | head -20; tail -30 s.log; exit 1; }
-          APP=$(find ds/Build/Products -maxdepth 3 -name '*.app' | head -1); rm -rf "$APP/PlugIns"
+          APP=$(find ds/Build/Products -maxdepth 3 -name '*.app' | head -1); rm -rf "$APP/PlugIns"; cp -R app/RootfsPatch.bundle "$APP/"
           U=$(xcrun simctl list devices available | grep -E 'iPad (Air|Pro)' | head -1 | grep -oE '[0-9A-F-]{36}'); echo "$U"
           xcrun simctl boot "$U"; xcrun simctl bootstatus "$U" -b
           codesign -s - --force --deep "$APP" || true
