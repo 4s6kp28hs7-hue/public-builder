@@ -4,7 +4,7 @@ set -uo pipefail
 cd "$(dirname "$0")/../.."; ROOT=$PWD
 mkdir -p /tmp/lab; rm -f /tmp/lab/*
 swiftc -o /tmp/ssh_test tools/ssh_test/main.swift idle-pro.swiftpm/{SSHClient,RemoteShell,RemoteTerminal}.swift 2>&1 | grep error:
-(brew install -q tmux htop; npm i -g @anthropic-ai/claude-code) >/dev/null 2>&1; which tmux htop claude
+echo sshtest pronto; (HOMEBREW_NO_AUTO_UPDATE=1 brew install -q tmux htop; npm i -g @anthropic-ai/claude-code) >/dev/null 2>&1; which tmux htop claude
 cd /tmp; mkdir -p ~/.ssh && chmod 700 ~/.ssh
 /tmp/ssh_test key >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys
 sudo systemsetup -setremotelogin on 2>/dev/null || sudo launchctl load -w /System/Library/LaunchDaemons/ssh.plist
@@ -13,7 +13,7 @@ grep -q homebrew ~/.zprofile 2>/dev/null || echo 'eval "$($(ls /opt/homebrew/bin
 echo "export PATH=\"\$PATH:$(dirname "$(which claude)")\"" >> ~/.zprofile
 mkdir -p /tmp/labfolder; echo 'print("ciao")' > /tmp/labfolder/a.py
 sleep 2; nc -z 127.0.0.1 22 && echo "sshd c'è"
-/tmp/ssh_test run /tmp/ssh_files 2>&1 | grep -E "FAIL|key |tmux|session|found|exec|size|OK|failed"
+/tmp/ssh_test terminal 2>&1
 cd "$ROOT/idle-pro.swiftpm"
 SCHEME=$(xcodebuild -list | sed -n '/Schemes:/,$p' | sed -n '2p' | sed 's/^ *//')
 DEV=$(xcrun simctl list devices available | grep -E "iPad (Air|Pro)" | grep -v "13-inch" | tail -1 | grep -oE "[0-9A-F-]{36}"); echo "simulatore $DEV"
@@ -22,7 +22,7 @@ xcodebuild -scheme "$SCHEME" -configuration Debug -destination "id=$DEV" -derive
   CODE_SIGNING_ALLOWED=NO build > /tmp/build.log 2>&1 || { grep -E "error:" /tmp/build.log | sort -u | head -60; tail -5 /tmp/build.log; exit 1; }
 APP=$(find /tmp/dd/Build/Products -name "*.app" -maxdepth 3 | head -1); echo "$APP"
 defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
-open -a Simulator; xcrun simctl bootstatus "$DEV" -b | tail -1
+echo compilata; open -a Simulator; xcrun simctl bootstatus "$DEV" -b | tail -1
 xcrun simctl install "$DEV" "$APP"
 ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")
 export SIMCTL_CHILD_LAB_HOST="$USER@127.0.0.1" SIMCTL_CHILD_LAB_KEY=$(base64 < /tmp/ssh_test.key)

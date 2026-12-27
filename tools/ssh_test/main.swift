@@ -260,6 +260,14 @@ if CommandLine.arguments.dropFirst().first == "key" {
     w.string("ssh-ed25519")
     w.string([UInt8](fileKey().publicKey.rawRepresentation))
     print("ssh-ed25519 " + Data(w.bytes).base64EncodedString() + " ssh_test")
+} else if CommandLine.arguments.dropFirst().first == "terminal" {
+    do {
+        let c = SSHClient(host: "127.0.0.1", port: 22)
+        try await c.connect(user: NSUserName(), auth: .key(fileKey()), verify: { _, _ in true }, askPassword: { nil })
+        try await terminal(c)
+        await c.disconnect()
+    } catch { print("FAIL  \(error.localizedDescription)"); failures += 1 }
+    print(failures == 0 ? "ALL OK" : "\(failures) failed")
 } else {
     do { try await runAll(CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : "/tmp/ssh_test_files") }
     catch { print("FAIL  \(error.localizedDescription)"); failures += 1 }

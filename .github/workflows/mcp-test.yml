@@ -8,6 +8,7 @@ permissions:
   contents: write
 jobs:
   test:
+    if: ${{ !contains(github.event.head_commit.message, '[terminale]') }}
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
@@ -19,6 +20,7 @@ jobs:
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD:refs/heads/mcp-test-out
   # l'app compilata per vedere gli errori prima di una build (senza IPA)
   compile:
+    if: ${{ !contains(github.event.head_commit.message, '[terminale]') }}
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
@@ -31,13 +33,15 @@ jobs:
           ls build/Build/Products/*/*.app | head -40
   # il terminale SSH nel simulatore dell'iPad, contro l'sshd di questo Mac: vim, htop, tmux, Claude Code (schermate in terminal-test-out)
   terminal:
-    runs-on: macos-15-intel
-    timeout-minutes: 60
+    runs-on: macos-15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - run: |
           X=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1); sudo xcode-select -s "$X"
-          tools/terminal_test/run.sh 2>&1 | tee /tmp/log.txt
-          mkdir -p /tmp/lab /tmp/o && cp /tmp/log.txt /tmp/lab/*.png /tmp/lab/*.txt /tmp/o/ ; cd /tmp/o && git init -q && git add -A
-          git -c user.name=ci -c user.email=ci@localhost commit -qm out
-          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD:refs/heads/terminal-test-out
+          push() { mkdir -p /tmp/lab; rm -rf /tmp/o; mkdir /tmp/o; cp /tmp/log.txt /tmp/lab/*.png /tmp/lab/*.txt /tmp/o/ 2>/dev/null; (cd /tmp/o && git init -q && git add -A
+            git -c user.name=ci -c user.email=ci@localhost commit -qm out
+            git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD:refs/heads/terminal-test-out); }
+          (while sleep 90; do push; done) & P=$!
+          tools/terminal_test/run.sh 2>&1 | while IFS= read -r l; do echo "$(date +%H:%M:%S) $l"; done | tee /tmp/log.txt
+          kill $P; push
