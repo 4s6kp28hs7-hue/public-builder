@@ -1,0 +1,3 @@
+FAIL  connected, the terminal opened by itself
+notice: []
+END

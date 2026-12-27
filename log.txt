@@ -1,0 +1,53 @@
+16:01:48 sshtest pronto
+16:02:26 
+16:02:26 added 2 packages in 20s
+16:02:26 /usr/local/bin/tmux
+16:02:26 /usr/local/bin/htop
+16:02:26 /usr/local/bin/claude
+16:02:26 setremotelogin: remote login is already On.
+16:02:28 Connection to 127.0.0.1 port 22 [tcp/ssh] succeeded!
+16:02:28 sshd c'è
+16:02:28 ok    key up
+16:02:28 ok    key ctrl+c
+16:02:28 ok    key shift+tab
+16:02:28 ok    key alt+b
+16:02:28 ok    key f5
+16:02:28 ok    key f1
+16:02:28 ok    key ctrl+up
+16:02:28 ok    key enter
+16:02:29 ok    key +
+16:02:29 ok    key ctrl+-
+16:02:29 ok    key :
+16:02:29 ok    key è
+16:02:29 ok    key ctrl+è
+16:02:29 ok    key boh
+16:02:29 ok    key backspace
+16:02:29 ok    key up, app
+16:02:29       Info(unix: true, tmux: Optional("/usr/local/bin/tmux"), sessions: [])
+16:02:29 ok    probe
+16:02:29 ok    exec
+16:02:30 ok    size after window-change
+16:02:30 ok    exit
+16:02:30 ok    exec
+16:02:32 ok    tmux
+16:02:32 ok    the session stays
+16:02:32 ok    exec
+16:02:33 ok    found again
+16:02:33 ok    killed
+16:02:34 ok    no session left
+16:02:37 ok    silent server
+16:02:37 ok    cancel while connecting
+16:02:37 ALL OK
+16:02:37 tools/terminal_test/run.sh: line 28:  2285 Terminated: 15          ( while true; do
+16:02:37     sleep 60 | nc -l 127.0.0.1 2299 > /dev/null;
+16:02:37 done )  (wd: /tmp)
+16:02:52     1649 stub.c
+16:03:09 xcframework successfully written out to: /private/tmp/ll/llama.xcframework
+16:04:46 2026-12-27 16:04:46.761 xcodebuild[3026:12828] [MT] IDERunDestination: Supported platforms for the buildables in the current scheme is empty.
+16:04:56 simulatore DB997D4C-02D8-4201-A0CC-C21B5A59CA4D
+16:15:19 compilata
+16:22:44 
+16:26:14 idle-pro.swiftpm.Idle: 27375
+16:28:46 FAIL  connected, the terminal opened by itself
+16:28:47 notice: []
+16:28:47 END
