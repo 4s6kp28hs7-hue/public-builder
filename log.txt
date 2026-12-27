@@ -1,0 +1,128 @@
+[11/32] Compiling SwiftMath MTTypesetter.swift
+[12/32] Compiling SwiftMath MTUnicode.swift
+[13/32] Compiling SwiftMath RWLock.swift
+[14/39] Compiling SwiftMath MTFontMathTableV2.swift
+[15/39] Compiling SwiftMath MTFontV2.swift
+[16/39] Compiling SwiftMath MathFont.swift
+[17/39] Compiling SwiftMath MathImage.swift
+[18/39] Compiling SwiftMath MTBezierPath.swift
+[19/39] Compiling SwiftMath MTColor.swift
+[20/39] Compiling SwiftMath MTConfig.swift
+[21/39] Compiling SwiftMath MTFont.swift
+[22/39] Compiling SwiftMath MTFontManager.swift
+[23/39] Compiling SwiftMath MTFontMathTable.swift
+[24/39] Compiling SwiftMath MTLabel.swift
+[25/39] Compiling SwiftMath MTMathAtomFactory.swift
+[26/39] Compiling SwiftMath MTMathImage.swift
+[27/39] Compiling SwiftMath MTMathList.swift
+[28/39] Compiling SwiftMath MTMathListBuilder.swift
+[30/39] Compiling SwiftMath MTAtomTokenizer.swift
+[31/39] Compiling SwiftMath MTBreakableElement.swift
+[32/39] Compiling SwiftMath MTDisplayGenerator.swift
+[33/39] Compiling SwiftMath MTDisplayPreRenderer.swift
+[34/39] Compiling SwiftMath MTElementWidthCalculator.swift
+[35/39] Compiling SwiftMath MTLineFitter.swift
+[36/39] Compiling SwiftMath resource_bundle_accessor.swift
+[37/43] Compiling mcptest MCPAuth.swift
+[38/43] Compiling mcptest MCPClient.swift
+[39/43] Compiling mcptest MathText.swift
+[41/44] Compiling mcptest main.swift
+Build complete! (64.48s)
+ok   modern: due pagine, strumento con x-mcp-header sbagliato escluso ["echo"]
+ok   modern: discover MCPInfo(name: "Mock", version: "2026-07-28", instructions: "Hi")
+ok   modern: SSE su più righe, header base64: echo città ☀
+ok   modern: senza parametro
+ok   legacy: sessione scaduta e riaperta ["s1", "s2", "s2", "s3"]
+ok   legacy: versione
+ok   redirect sullo stesso host
+     notMCP: This address sends to another one, example.com: if you trust it, add that one.
+     notMCP: There is no MCP server at this address. It has to be the address for “Streamable HTTP”, often ending in /mcp.
+     notMCP: There is no MCP server at this address (error 404). It has to be the address for “Streamable HTTP”, often ending in /mcp.
+     signIn("Bearer realm=\"x\""): The server asks who you are.
+ok   token in un header
+ok   login: porta 41703, pagina di ritorno
+ok   login: codice scambiato
+ok   login: accesso rinnovato
+ok   login: usato
+     server: The answer of the sign-in wasn't for Idle Pro. Try again.
+     server: The answer of the sign-in came from another server. Try again.
+     server: The sign-in of this server is for another address, so it wasn't opened.
+ok   login: chiuso dall'utente
+ok   mcp.context7.com/mcp
+ok   http://example.com
+ok   http://192.168.1.4:80/mcp
+ok   http://mac.local/mcp
+ok   https://a:b@x.com
+ok   ciao
+ok   ftp://x.com
+ok   http://10.0.0.1.evil.com
+ok   http://172.40.1.1
+{"properties":{"l":{"items":{"type":"string"},"type":"array"},"n":{"description":"One of: 1, 2","type":"integer"},"o":{"description":"Default: x","type":"string"},"p":{"properties":{"k":{"enum":["a"],"type":"string"},"kids":{"items":{"properties":{},"type":"object"},"type":"array"}},"type":"object"},"u":{"anyOf":[{"type":"string"},{"type":"integer"}]}},"required":["p"],"type":"object"}
+ok   schema pulito
+
+https://mcp.context7.com/mcp
+  2026-07-28 Context7: resolve-library-id, query-docs
+  resolve-library-id error=false: Available Libraries:  - Title: NumPy - Context7-compatible library ID: /numpy/numpy - Description: NumPy is a Python library for numerical computing built on an
+
+https://mcp.deepwiki.com/mcp
+  2026-07-28 DeepWiki: ask_wiki_question, read_wiki_contents, read_wiki_structure
+  read_wiki_structure error=false: Available pages for pyodide/pyodide:  - 1 Overview   - 1.1 Quick Start Guide   - 1.2 Architecture Overview - 2 Core API   - 2.1 JavaScript API   - 2.2 Python AP
+
+https://learn.microsoft.com/api/mcp
+  2026-07-28 Microsoft Learn MCP Server: microsoft_docs_search, microsoft_docs_fetch, microsoft_code_sample_search
+  microsoft_docs_search error=false: {"results":[{"title":"Records (C# reference)","content":"# Records (C# reference)\n## Positional syntax for property and field definition\nUse positional parame
+
+https://huggingface.co/mcp
+  2026-07-28 Hugging Face: hf_whoami, hub_repo_details, hf_fs
+
+https://api.githubcopilot.com/mcp/
+  The server asks who you are.
+  challenge: Bearer error="invalid_request", error_description="No access token was provided in this request", resource_metadata="https://api.githubcopilot.com/.well-known/oauth-protected-resource/mcp/"
+  plan: issuer https://github.com/login/oauth resource https://api.githubcopilot.com/mcp/ scope [repo read:org read:user user:email read:packages write:packages read:project project gist notifications offline_access] register none
+
+https://mcp.notion.com/mcp
+  The server asks who you are.
+  challenge: Bearer realm="OAuth", resource_metadata="https://mcp.notion.com/.well-known/oauth-protected-resource/mcp", scope="default"
+  plan: issuer https://mcp.notion.com resource https://mcp.notion.com/mcp scope [default] register https://mcp.notion.com/register
+  registered: none H1xWfY…
+
+https://mcp.linear.app/mcp
+  The server asks who you are.
+  challenge: Bearer realm="OAuth", resource_metadata="https://mcp.linear.app/.well-known/oauth-protected-resource/mcp", scope="read write"
+  plan: issuer https://mcp.linear.app resource https://mcp.linear.app/mcp scope [read write] register https://mcp.linear.app/register
+  registered: none _EQ4kp…
+
+https://mcp.sentry.dev/mcp
+  The server asks who you are.
+  challenge: Bearer realm="OAuth", resource_metadata="https://mcp.sentry.dev/.well-known/oauth-protected-resource/mcp"
+  plan: issuer https://mcp.sentry.dev resource https://mcp.sentry.dev/mcp scope [org:read project:write team:write event:write alerts:write dashboard:read dashboard:write saved_query:read saved_query:w] register https://mcp.sentry.dev/oauth/register
+  registered: none Q8F7AX…
+
+https://mcp.stripe.com
+  The server asks who you are.
+  challenge: Bearer resource_metadata="https://mcp.stripe.com/.well-known/oauth-protected-resource"
+  plan: issuer https://access.stripe.com/mcp resource https://mcp.stripe.com scope [mcp] register https://access.stripe.com/mcp/oauth2/register
+  registered: none oacli_…
+ok   «costa $5 e $10» → «costa $5 e $10»
+ok   «$x$ e $y_1$.» → «⟨x⟩ e ⟨y_1⟩.»
+ok   «`$x$` $a$» → «`$x$` ⟨a⟩»
+ok   «$$⏎E=mc^2⏎$$» → «⟦E=mc^2⟧»
+ok   «\(a\) \[b\]» → «⟨a⟩ ⟦b⟧»
+ok   «```⏎$a$⏎```⏎$b$» → «```⏎$a$⏎```⏎⟨b⟩»
+ok   «$HOME/x e $USER» → «$HOME/x e $USER»
+ok   «\$3 $x$» → «\$3 ⟨x⟩»
+ok   «$a⏎⏎b$» → «$a⏎⏎b$»
+ok   «$g = 9{,}81\,\mathrm{m/s^2}$, ok» → «⟨g = 9{,}81\,\mathrm{m/s^2}⟩, ok»
+ok   «$$ aperta» → «$$ aperta»
+ok   «\begin{align*}a&=b\\c&=d\end{align*}» → «⟦\begin{align*}a&=b\\c&=d\end{align*}⟧»
+ok   «US$5 $5-$10» → «US$5 $5-$10»
+ok   «(**$x$**)» → «(**⟨x⟩**)»
+ok   «$\$5$» → «⟨\$5⟩»
+ok   \ce{H2O} → \mathrm{H_{2}O}
+ok   \ce{Ca(OH)2} → \mathrm{Ca(OH)_{2}}
+ok   x \ce{Na+} → x \mathrm{Na^{+}}
+ok   \ce{H2 → \ce{H2
+"mathFonts bundle resource: latinmodern-math, font: LatinModernMath-Regular, ps: LatinModernMath-Regular registered on main."
+"mathFonts bundle resource: latinmodern-math.plist registered on main."
+
+TUTTO OK
