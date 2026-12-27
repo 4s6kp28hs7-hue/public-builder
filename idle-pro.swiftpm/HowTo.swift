@@ -205,7 +205,9 @@ enum Guide {
             GuideStep(title: "Ask or Agent",
                       text: "In Ask it answers and explains. In Agent it also changes the files and runs the code. A local model proposes the changes: Apply… shows them before they are made."),
             GuideStep(title: "Skills",
-                      text: "A skill teaches the AI how to do a task your way. It chooses one by itself, or you write `/` in the box. In Settings › AI you can write one, import one or turn them off; `+` › Skills also makes one from the chat.")
+                      text: "A skill teaches the AI how to do a task your way. It chooses one by itself, or you write `/` in the box. In Settings › AI you can write one, import one or turn them off; `+` › Skills also makes one from the chat."),
+            GuideStep(title: "MCP servers",
+                      text: "Tools on the internet, like the documentation of a library or your issues. In Settings › AI › MCP Servers you add one that is ready or write its address. The AI uses it when it helps, and you are asked before each new tool. They work with Claude, Gemini and ChatGPT, not with the local AI.")
         ])
 
     private static let aiApp = GuidePage(

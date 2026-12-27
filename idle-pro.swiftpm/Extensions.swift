@@ -539,6 +539,7 @@ final class ExtensionHost: ObservableObject {
     // MARK: Workspace Trust (the extensions of a folder run only after the user's yes)
 
     private var trustKey: String { ws?.fileKey("") ?? "" }
+    var folderKey: String { trustKey }           // for the MCP servers of a folder (MCPServers.swift)
 
     var folderTrusted: Bool {
         Set(UserDefaults.standard.stringArray(forKey: trustedKey) ?? []).contains(trustKey)

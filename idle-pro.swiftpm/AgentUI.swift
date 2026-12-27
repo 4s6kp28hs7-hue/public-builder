@@ -1911,44 +1911,61 @@ extension Notification.Name {
 enum AgentConfirm {
     private final class Pending {
         var done = false
-        let c: CheckedContinuation<Bool, Never>
+        let c: CheckedContinuation<Choice, Never>
         var card: QuestionController?
-        init(_ c: CheckedContinuation<Bool, Never>) { self.c = c }
+        init(_ c: CheckedContinuation<Choice, Never>) { self.c = c }
     }
+    enum Choice { case no, once, always }
     private static var pending: [String: Pending] = [:]
 
     // The alert in the app and, when Idle Pro isn't in front, a notification with Allow / Don't Allow
     static func ask(_ title: String, _ detail: String, agent: AIAgent? = AIAgent.current) async -> Bool {
+        await choose(title, detail, always: nil, agent: agent) != .no
+    }
+
+    // always: the title of one more button, for "yes, and don't ask any more" (the tools of the MCP servers)
+    static func choose(_ title: String, _ detail: String, always: String?, agent: AIAgent? = AIAgent.current) async -> Choice {
         let w = AgentUI.targetWindow()
         var top = w?.rootViewController
         while let p = top?.presentedViewController { top = p }
         // another question for the user is already open
         let canAlert = top != nil && !(top is UIAlertController) && !(((top as? QuestionController)?.model.question.userOnly) ?? false)
         let inFront = UIApplication.shared.applicationState == .active
-        if !canAlert && inFront { return false }
+        if !canAlert && inFront { return .no }
         AgentPointer.shared.hide()
         let id = UUID().uuidString
-        return await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
-            let p = Pending(c)
-            pending[id] = p
-            if canAlert {
-                p.card = AppQuestion(title: title, message: detail, button: "Allow", cancel: "Don't Allow", userOnly: true,
-                                     agent: agent, onCancel: { answer(id, false) }) { _ in answer(id, true) }.ask()
+        // Stop while the question is open: it goes away
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (c: CheckedContinuation<Choice, Never>) in
+                let p = Pending(c)
+                pending[id] = p
+                if canAlert {
+                    var q = AppQuestion(title: title, message: detail, button: always == nil ? "Allow" : "Allow Once", cancel: "Don't Allow", userOnly: true,
+                                        agent: agent, onCancel: { answer(id, .no) }) { _ in answer(id, .once) }
+                    q.second = always
+                    q.onSecond = { answer(id, .always) }
+                    p.card = q.ask()
+                }
+                AgentNotifier.shared.post(id: id, title: title, body: detail)
+                // no answer in 2 minutes: no
+                DispatchQueue.main.asyncAfter(deadline: .now() + 120) { answer(id, .no) }
+                if Task.isCancelled { answer(id, .no) }
             }
-            AgentNotifier.shared.post(id: id, title: title, body: detail)
-            // no answer in 2 minutes: no
-            DispatchQueue.main.asyncAfter(deadline: .now() + 120) { answer(id, false) }
+        } onCancel: {
+            Task { @MainActor in answer(id, .no) }
         }
     }
 
     // from the card, the notification or the timeout: the first answer counts
-    static func answer(_ id: String, _ ok: Bool) {
+    static func answer(_ id: String, _ ok: Bool) { answer(id, ok ? .once : .no) }
+
+    static func answer(_ id: String, _ choice: Choice) {
         guard let p = pending[id], !p.done else { return }
         p.done = true
         pending[id] = nil
-        p.card?.finish(ok)          // nothing if the answer came from the card
+        p.card?.finish(choice != .no)          // nothing if the answer came from the card
         AgentNotifier.shared.remove(id)
-        p.c.resume(returning: ok)
+        p.c.resume(returning: choice)
     }
 }
 

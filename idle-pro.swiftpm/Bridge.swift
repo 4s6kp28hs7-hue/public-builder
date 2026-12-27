@@ -167,6 +167,9 @@ final class BridgeClient: ObservableObject {
     chat.attachFile:<path> (tap again: removed), chat.removeFile:<path>, chat.removeAttachment:<name>; also "Add File to Chat" in the menu of a file.
     chat.attachItem:skills lists the skills (chat.attachSkill:<name>), "/" in chat.input too (quickPrompt:/<name>); Settings › AI › Skills:
     settings.skill:<name> turns one on or off, /edit, /delete, settings.skill.new; import and trust are for the user.
+    The chats inside the app can also use remote MCP servers (you, from the connector, don't have their tools): Settings › AI › MCP Servers:
+    settings.mcp.address and settings.mcp.add, settings.mcp.ready:<name>, settings.mcp:<name> (on or off), /open (its tools), /check, /delete, /<tool>;
+    tokens, sign-ins, trust and the question before a new tool are for the user.
     On the code of an answer chat.apply shows what it would change in the file (codeEdit.changes), then codeEdit.accept / acceptRun / discard;
     While someone types, a local model can suggest code in gray: editor.inlineSuggestion accepts it (Tab), press_key escape sends it away;
     settings.inlineSuggest turns it off, settings.inlineModel chooses the model.

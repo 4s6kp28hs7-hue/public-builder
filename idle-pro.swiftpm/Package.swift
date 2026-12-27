@@ -37,10 +37,16 @@ let package = Package(
             ]
         )
     ],
+    dependencies: [
+        .package(url: "https://github.com/mgriebling/SwiftMath", exact: "1.8.1")
+    ],
     targets: [
         .executableTarget(
             name: "AppModule",
-            dependencies: ["llama"],
+            dependencies: [
+                "llama",
+                .product(name: "SwiftMath", package: "SwiftMath")
+            ],
             path: ".",
             swiftSettings: [
                 .enableUpcomingFeature("BareSlashRegexLiterals")

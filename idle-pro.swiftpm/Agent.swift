@@ -84,7 +84,7 @@ final class AgentTools {
         case "browser_screenshot": return "Took a screenshot of the browser"
         case "browser_run_js": return "Ran JavaScript in the browser page"
         case "browser_devtools": return "Used the DevTools on the browser page"
-        default: return moreTitle(name, input) ?? restTitle(name, input) ?? uiTitle(name, input) ?? skillTitle(name, input) ?? name
+        default: return moreTitle(name, input) ?? restTitle(name, input) ?? uiTitle(name, input) ?? skillTitle(name, input) ?? MCPStore.shared.title(name) ?? name
         }
     }
 
@@ -109,7 +109,13 @@ final class AgentTools {
     static var allSpecs: [Spec] { specs + moreSpecs + restSpecs + uiSpecs + skillSpecs }
 
     // the kind of a picture in base64 (screenshots of the app are JPEG, figures PNG)
-    static func mime(_ b64: String) -> String { b64.hasPrefix("/9j/") ? "image/jpeg" : "image/png" }
+    static func mime(_ b64: String) -> String {
+        if b64.hasPrefix("/9j/") { return "image/jpeg" }
+        if b64.hasPrefix("UklGR") { return "image/webp" }
+        return b64.hasPrefix("R0lGOD") ? "image/gif" : "image/png"
+    }
+    // one of the kinds the AIs can look at (the pictures of the MCP servers can be anything)
+    static func isPicture(_ b64: String) -> Bool { ["/9j/", "UklGR", "R0lGOD", "iVBORw0KGgo"].contains { b64.hasPrefix($0) } }
 
     struct Spec {
         let name: String

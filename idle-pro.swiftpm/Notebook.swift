@@ -923,36 +923,38 @@ struct CellEditor: UIViewRepresentable {
 
 struct MarkdownBlock: View {
     let text: String
+    var widest: CGFloat = 420                // the widest formula inside a line
 
     enum Block {
-        case heading(Int, String), paragraph(String), bullet(String, Int, String), code(String), rule, quote(String)
+        case heading(Int, String), paragraph(String), bullet(String, Int, String), code(String), rule, quote(String), math(String)
     }
 
     var body: some View {
-        let blocks = MarkdownBlock.parse(text)
+        let doc = MarkdownBlock.document(text, widest: widest)
+        let blocks = doc.blocks
         VStack(alignment: .leading, spacing: 6) {
             if blocks.isEmpty {
                 Text("Double-tap to write markdown").font(.system(size: 13)).italic().foregroundStyle(VS.descFg)
             }
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, b in view(b) }
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, b in view(b, doc.formulas) }
         }
     }
 
-    @ViewBuilder private func view(_ b: Block) -> some View {
+    @ViewBuilder private func view(_ b: Block, _ f: [String]) -> some View {
         switch b {
         case .heading(let level, let t):
             let sizes: [CGFloat] = [26, 21, 17, 15, 14, 13]
-            inline(t)
+            inline(t, f, sizes[min(level, 6) - 1])
                 .font(.system(size: sizes[min(level, 6) - 1], weight: .semibold))
                 .foregroundStyle(VS.fg)
                 .padding(.top, level <= 2 ? 6 : 2)
             if level == 1 { VS.border.frame(height: 1) }
         case .paragraph(let t):
-            inline(t).font(.system(size: 14)).foregroundStyle(VS.fg).fixedSize(horizontal: false, vertical: true)
+            inline(t, f, 14).font(.system(size: 14)).foregroundStyle(VS.fg).fixedSize(horizontal: false, vertical: true)
         case .bullet(let mark, let depth, let t):
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(mark).font(.system(size: 14)).foregroundStyle(VS.descFg)
-                inline(t).font(.system(size: 14)).foregroundStyle(VS.fg).fixedSize(horizontal: false, vertical: true)
+                inline(t, f, 14).font(.system(size: 14)).foregroundStyle(VS.fg).fixedSize(horizontal: false, vertical: true)
             }
             .padding(.leading, CGFloat(depth) * 18 + 4)
         case .code(let t):
@@ -962,20 +964,68 @@ struct MarkdownBlock: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 4))
                 .copyMenu { t }
+        case .math(let t):
+            MathBlockView(latex: t)
         case .rule:
             VS.border.frame(height: 1).padding(.vertical, 4)
         case .quote(let t):
             HStack(spacing: 8) {
                 RoundedRectangle(cornerRadius: 1).fill(VS.descFg.opacity(0.5)).frame(width: 3)
-                inline(t).font(.system(size: 14)).foregroundStyle(VS.descFg).fixedSize(horizontal: false, vertical: true)
+                inline(t, f, 14).font(.system(size: 14)).foregroundStyle(VS.descFg).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
-    private func inline(_ s: String) -> Text {
+    // f: the formulas of the text, each one a mark in s (MathText.swift)
+    private func inline(_ s: String, _ f: [String], _ size: CGFloat) -> Text {
         let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        if let a = try? AttributedString(markdown: s, options: opts) { return Text(a) }
-        return Text(s)
+        let a = (try? AttributedString(markdown: s, options: opts)) ?? AttributedString(s)
+        guard !f.isEmpty else { return Text(a) }
+        var out = Text(verbatim: "")
+        var from = a.startIndex
+        for i in a.characters.indices {
+            guard let n = MathText.index(a.characters[i]), n < f.count else { continue }
+            if from < i { out = out + Text(AttributedString(a[from..<i])) }
+            out = out + MathDraw.text(f[n], size: size)
+            from = a.characters.index(after: i)
+        }
+        if from < a.endIndex { out = out + Text(AttributedString(a[from...])) }
+        return out
+    }
+
+    // the blocks of a text with formulas; one too wide for a line of text goes on its own
+    static func document(_ text: String, widest: CGFloat) -> (blocks: [Block], formulas: [String]) {
+        let pieces = MathText.pieces(text)
+        guard pieces.contains(where: { if case .text = $0 { return false } else { return true } }) else { return (parse(text), []) }
+        var blocks: [Block] = []
+        var formulas: [String] = []
+        var part = ""
+        func flush() {
+            // "> $$…$$": the sign alone isn't shown
+            var lines = part.components(separatedBy: "\n")
+            if let l = lines.last, [">", "-", "*"].contains(l.trimmingCharacters(in: .whitespaces)) { lines.removeLast() }
+            blocks += parse(lines.joined(separator: "\n"))
+            part = ""
+        }
+        for p in pieces {
+            switch p {
+            case .text(let t): part += t
+            case .display(let t):
+                flush()
+                blocks.append(.math(t))
+            case .inline(let t):
+                let wide = (MathDraw.draw(t, size: 14, display: false)?.image.size.width ?? 0) > widest
+                if wide || formulas.count >= MathText.most {
+                    flush()
+                    blocks.append(.math(t))
+                } else {
+                    part += MathText.mark(formulas.count)
+                    formulas.append(t)
+                }
+            }
+        }
+        flush()
+        return (blocks, formulas)
     }
 
     static func parse(_ text: String) -> [Block] {

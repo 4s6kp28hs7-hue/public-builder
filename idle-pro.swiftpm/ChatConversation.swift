@@ -417,7 +417,11 @@ final class ChatConversation: ObservableObject, Identifiable {
         backend.beginTurn(question, files)
         messages.append(ChatMessage(role: .assistant, agent: agent, file: goal?.file, selection: goal?.selection))
         let access = host.mode == .agent ? AgentAccess.current : .read
-        let specs = AgentTools.allSpecs.filter { access.allows($0.name) }
+        // the tools of Idle Pro, then the ones of the MCP servers (MCPServers.swift): in Ask too, each one with its question
+        await MCPStore.shared.prepare()
+        if Task.isCancelled { return }
+        let own = AgentTools.allSpecs.filter { access.allows($0.name) }
+        let specs = own + MCPStore.shared.specs(room: max(0, 128 - own.count))
         let sink = ChatSink(
             text: { [weak self] t in self?.appendText(t) },
             toolStarted: { [weak self] id, name in
@@ -584,7 +588,7 @@ final class ChatConversation: ObservableObject, Identifiable {
 
     private func runTool(_ c: ChatCall, _ access: AgentAccess, _ tools: AgentTools) async -> AgentResult {
         ClaudeActivity.shared.setAgent(agent)
-        let r = await tools.call(c.name, c.input, access: access)
+        let r = c.name.hasPrefix("mcp__") ? await MCPStore.shared.run(c.name, c.input, agent: agent) : await tools.call(c.name, c.input, access: access)
         updateTool(c.id) {
             $0.status = r.isError ? .failed : .done
             $0.detail = r.detail.isEmpty && r.isError ? r.text : r.detail

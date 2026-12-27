@@ -1,0 +1,31 @@
+name: Prova del client MCP e delle formule
+# tools/mcp_test: da rieseguire quando cambiano MCPClient.swift, MCPAuth.swift o MathText.swift (push sul ramo mcp-test di public-builder)
+on:
+  workflow_dispatch:
+  push:
+    branches: [mcp-test]
+permissions:
+  contents: write
+jobs:
+  test:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          X=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1); sudo xcode-select -s "$X"
+          tools/mcp_test/run.sh 2>&1 | tee /tmp/log.txt
+          mkdir /tmp/o && cp /tmp/log.txt tools/mcp_test/out/* /tmp/o/ && cd /tmp/o && git init -q && git add -A
+          git -c user.name=ci -c user.email=ci@localhost commit -qm out
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD:refs/heads/mcp-test-out
+  # l'app compilata per vedere gli errori prima di una build (senza IPA)
+  compile:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          X=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1); sudo xcode-select -s "$X"
+          cd idle-pro.swiftpm && set -o pipefail
+          SCHEME=$(xcodebuild -list | sed -n '/Schemes:/,$p' | sed -n '2p' | sed 's/^ *//')
+          xcodebuild -scheme "$SCHEME" -configuration Debug -destination 'generic/platform=iOS' -derivedDataPath build -clonedSourcePackagesDirPath /tmp/spm \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" build > build.log 2>&1 || { grep -E "error:" build.log | sort -u | head -60; tail -5 build.log; exit 1; }
+          ls build/Build/Products/*/*.app | head -40

@@ -1,0 +1,5 @@
+Sources/mcptest/MCPClient.swift
+Sources/mcptest/MCPAuth.swift
+Sources/mcptest/MathText.swift
+out/
+.build/

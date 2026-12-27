@@ -76,7 +76,7 @@ struct QuickPromptList: View {
         if !list.isEmpty {
             // a long list scrolls
             ScrollView { rows(list) }
-                .frame(height: min(CGFloat(list.count) * 26, 260))
+                .frame(height: min(CGFloat(list.count) * 26, 273))      // half a row more: it can be scrolled
                 .padding(.vertical, 4)
                 .background(VS.widget, in: RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(VS.widgetBorder, lineWidth: 1))
