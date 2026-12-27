@@ -80,26 +80,44 @@ P
 }
 
 # a door into Linux for Idle Pro (Remote SSH), open only to the apps of this iPad
+CONF=/etc/ssh/linuxlab_config
+PID=/run/linuxlab-sshd.pid
+door_close() { pkill -f "$CONF" 2>/dev/null; sleep 1; rm -f "$PID"; }
+door_open() { # prints the port. Another app may already hold one: sshd writes its pid only after it got the port
+  for port in 2222 2244 2266 2288 22022; do
+    rm -f "$PID"
+    "$(command -v sshd)" -p $port -f "$CONF" 2>/dev/null || continue
+    for x in 1 2 3; do
+      sleep 1
+      [ -s "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null && { echo $port; return 0; }
+    done
+  done
+  return 1
+}
 door() {
   command -v sshd >/dev/null || apk add openssh || exit 1
   ssh-keygen -A >/dev/null
   mkdir -p /run/sshd /root/.ssh /etc/ssh
-  cat > /etc/ssh/linuxlab_config <<'C'
-Port 2222
+  # keyboard-interactive needs PAM, that is not here: a client that tries it first would be refused
+  cat > "$CONF" <<C
 ListenAddress 127.0.0.1
 PermitRootLogin yes
 PasswordAuthentication yes
-PidFile /run/linuxlab-sshd.pid
+KbdInteractiveAuthentication no
+PidFile $PID
 Subsystem sftp internal-sftp
 C
   if [ "$1" != nopassword ] && grep -q '^root:[*!]*:' /etc/shadow; then
-    echo "Choose a password for Linux (it is asked by Idle Pro, it stays on this iPad):"
+    echo "Choose a password for Linux (Idle Pro will ask for it, it stays on this iPad)."
+    echo "Nothing is shown while you type:"
     passwd root || exit 1
   fi
-  [ -e /run/linuxlab-sshd.pid ] && kill "$(cat /run/linuxlab-sshd.pid)" 2>/dev/null && sleep 1
-  "$(command -v sshd)" -f /etc/ssh/linuxlab_config || exit 1
-  echo "Ready. In Idle Pro, Remote SSH:  root@127.0.0.1  port 2222"
-  echo "Keep the two apps side by side. Close it with: lab ssh off"
+  door_close
+  port=$(door_open) || { echo "ssh could not start: all the ports are taken"; exit 1; }
+  touch /etc/ssh/linuxlab_on
+  echo "Ready. In Idle Pro, Remote SSH, type:"
+  echo "  root@127.0.0.1:$port"
+  echo "It starts by itself with Linux Lab. Keep the two apps side by side. Close it with: lab ssh off"
 }
 
 agent=${1:-claude}
@@ -118,19 +136,26 @@ case "$agent" in
     sleep 1
     exec tmux -u attach -t lab ;;
   ssh)
-    if [ "$2" = off ]; then kill "$(cat /run/linuxlab-sshd.pid)" && echo "Closed"; else door "$2"; fi
+    case "$2" in
+      off) door_close; rm -f /etc/ssh/linuxlab_on; echo "Closed" ;;
+      start) # when Linux Lab opens
+        [ -e /etc/ssh/linuxlab_on ] || exit
+        [ -s "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null && exit
+        door_open > /run/linuxlab-port ;;
+      *) door "$2" ;;
+    esac
     exit ;;
   mcp)
     command -v claude >/dev/null || { echo "First run:  lab"; exit 1; }
     claude mcp remove --scope user ipad >/dev/null 2>&1
-    claude mcp add --scope user ipad -- mcp-ipad && claude mcp list 2>&1 | grep '^ipad'
+    claude mcp add --scope user ipad -- mcp-ipad && claude mcp list > /tmp/mcp.txt 2>&1; grep '^ipad' /tmp/mcp.txt; rm -f /tmp/mcp.txt
     hooks && echo "Notifications: on (when Claude Code finishes or needs you)"
     exit ;;
 esac
 pkg=$(package "$agent") || usage
 R=$S/report-$agent.txt
 : > "$R"
-say "Linux Lab 0.3  $(date '+%Y-%m-%d %H:%M')  $agent"
+say "Linux Lab 0.4  $(date '+%Y-%m-%d %H:%M')  $agent"
 say "$(uname -srm), Alpine $(cat /etc/alpine-release)"
 say ""
 basics

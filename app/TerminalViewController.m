@@ -95,7 +95,7 @@ extern uint64_t lab_used, lab_free, lab_peak; // AppDelegate.m
 // look at where the bar really is
 - (void)lab_fitBar {
     UIWindow *w = self.barView.window;
-    if (w == nil || w == self.view.window || self.view.window == nil || !self.termView.isFirstResponder)
+    if (w == nil || w == self.view.window || self.view.window == nil || w.isHidden || self.barView.isHidden) // also when the other app of the screen has the keyboard
         return;
     id<UICoordinateSpace> screen = self.view.window.screen.coordinateSpace;
     CGRect bar = [self.view convertRect:[self.barView convertRect:self.barView.bounds toCoordinateSpace:screen] fromCoordinateSpace:screen];

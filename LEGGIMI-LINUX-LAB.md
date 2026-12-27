@@ -14,3 +14,5 @@ Versione 0.2 (27 dicembre 2026): `lab` installa Claude Code, Codex, Gemini CLI, 
 Motore: passaggio di descrittori tra processi (SCM_RIGHTS) corretto per i programmi a 64 bit; confronti scalari FCMEQ/FCMGE/FCMGT/FACGE/FACGT.
 
 Versione 0.3: `background on` usa il nome vero dell'app (SideStore lo cambia); notifiche unite alle impostazioni di Claude Code; `lab ssh` per Idle Pro. Prova completa della versione 0.3 in `linux-lab`.
+
+Versione 0.4: `lab ssh` cerca una porta libera, controlla di essere partito e riparte da solo; la barra dei tasti non copre il terminale con due app affiancate.

@@ -101,6 +101,7 @@ jobs:
           codesign -s - --force --deep "$APP" || true
           xcrun simctl install "$U" "$APP"; xcrun simctl launch "$U" com.linuxlab.arm64; sleep 15
           D="$(xcrun simctl get_app_container "$U" com.linuxlab.arm64 data)/Documents/Shared"
+          (while true; do nc -l 127.0.0.1 2222 >/dev/null; done &) ; sleep 1
           cp tests/ssh_app.sh "$D/.autorun"; xcrun simctl terminate "$U" com.linuxlab.arm64
           xcrun simctl launch "$U" com.linuxlab.arm64
           for x in $(seq 1 40); do sleep 6; test -e "$D/.fatto.txt" && break; [ $x = 25 ] && { nc -w 5 127.0.0.1 2222 </dev/null | head -1; }; done
