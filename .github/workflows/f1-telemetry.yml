@@ -1,0 +1,50 @@
+name: F1 Telemetry
+# Copiato qui da tools/ship.sh del repo privato: modificare là, non in public-builder.
+# Parte da solo a ogni invio sul ramo f1-telemetry. Non tocca build e Release di Idle Pro.
+on:
+  push:
+    branches: [f1-telemetry]
+permissions:
+  contents: write
+concurrency:
+  group: f1-telemetry
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 40
+    env:
+      PROJ: App.swiftpm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compila
+        working-directory: ${{ env.PROJ }}
+        run: |
+          set -o pipefail
+          SCHEME=$(xcodebuild -list | sed -n '/Schemes:/,$p' | sed -n '2p' | sed 's/^ *//')
+          echo "Scheme: $SCHEME"
+          xcodebuild -scheme "$SCHEME" -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/build" -clonedSourcePackagesDirPath "$RUNNER_TEMP/spm" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee "$RUNNER_TEMP/build.log"
+      - name: Errori di compilazione
+        if: failure()
+        run: grep -E "error:" "$RUNNER_TEMP/build.log" | sort -u | head -80 || true
+      - name: Finestre multiple e IPA
+        run: |
+          APP=$(find "$RUNNER_TEMP/build/Build/Products" -name "*.app" -maxdepth 3 | head -1)
+          [ -d "$APP" ] || { echo "App non trovata"; exit 1; }
+          PB=/usr/libexec/PlistBuddy; PLIST="$APP/Info.plist"
+          $PB -c "Print :UIApplicationSceneManifest" "$PLIST" >/dev/null 2>&1 || $PB -c "Add :UIApplicationSceneManifest dict" "$PLIST"
+          $PB -c "Delete :UIApplicationSceneManifest:UIApplicationSupportsMultipleScenes" "$PLIST" 2>/dev/null || true
+          $PB -c "Add :UIApplicationSceneManifest:UIApplicationSupportsMultipleScenes bool true" "$PLIST"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload" && cp -R "$APP" "$RUNNER_TEMP/ipa/Payload/"
+          cd "$RUNNER_TEMP/ipa" && zip -qr F1Telemetry.ipa Payload
+      # Una sola Release, sostituita ogni volta: la pulizia di Idle Pro tiene le 10 più recenti di tutti i progetti.
+      # --latest=false: releases/latest resta di Idle Pro
+      - name: Pubblica la Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete f1-telemetry --cleanup-tag --yes 2>/dev/null || true
+          gh release create f1-telemetry "$RUNNER_TEMP/ipa/F1Telemetry.ipa" --target "$GITHUB_SHA" --latest=false \
+            --title "F1 Telemetry ${{ github.run_number }} (non è Idle Pro)" --notes "$(git log -1 --pretty=%s)"
