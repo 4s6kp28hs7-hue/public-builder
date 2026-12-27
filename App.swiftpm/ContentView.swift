@@ -2735,6 +2735,8 @@ struct QualiSection: View {
             }
         }
         .onChange(of: vm.session?.session_key) { _, _ in picked = [] }
+        // Una sola selezione: si parte dai piloti a confronto, poi qui si può cambiare
+        .onChange(of: vm.selected, initial: true) { _, now in picked = now.map { $0.driver_number } }
     }
 }
 
@@ -3018,8 +3020,6 @@ struct PaceSection: View {
         } else if selected.count < 8 {
             selected.insert(id)
         }
-        // Una sola selezione: si parte dai piloti a confronto, poi qui si può cambiare
-        .onChange(of: vm.selected, initial: true) { _, now in picked = now.map { $0.driver_number } }
     }
     
     func controls(_ p: PaceAnalysis) -> some View {
@@ -3122,6 +3122,8 @@ struct PaceSection: View {
             }
         }
         .onChange(of: vm.session?.session_key) { _, _ in selected = []; focusDriver = nil }
+        // Una sola selezione: si parte dai piloti a confronto, poi qui si può cambiare
+        .onChange(of: vm.selected, initial: true) { _, now in selected = Set(now.map { $0.driver_number }) }
     }
 }
 
@@ -3670,7 +3672,5 @@ struct ContextSection: View {
                 ErrorCard(text: e)
             }
         }
-        // Una sola selezione: si parte dai piloti a confronto, poi qui si può cambiare
-        .onChange(of: vm.selected, initial: true) { _, now in selected = Set(now.map { $0.driver_number }) }
     }
 }
