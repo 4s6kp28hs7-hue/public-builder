@@ -1,0 +1,55 @@
+{
+  "fill": {
+    "linear-gradient": [
+      "srgb:0.11000,0.12000,0.13500,1.00000",
+      "srgb:0.02500,0.02800,0.03300,1.00000"
+    ]
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "name": "davanti",
+          "image-name": "davanti.svg",
+          "glass": true,
+          "fill": {
+            "solid": "srgb:0.70588,1.00000,0.16863,1.00000"
+          }
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.6
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "layers": [
+        {
+          "name": "dietro",
+          "image-name": "dietro.svg",
+          "glass": true,
+          "fill": {
+            "solid": "srgb:0.41176,0.44314,0.48235,1.00000"
+          }
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.4
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": "shared"
+  }
+}

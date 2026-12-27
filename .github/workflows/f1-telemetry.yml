@@ -4,6 +4,7 @@ name: F1 Telemetry
 on:
   push:
     branches: [f1-telemetry]
+    paths-ignore: ['icon/**', '.github/**']         # l'icona da sola si prova con flowvis-icon.yml
 permissions:
   contents: write
 concurrency:
@@ -39,6 +40,18 @@ jobs:
           $PB -c "Add :UIApplicationSceneManifest:UIApplicationSupportsMultipleScenes bool true" "$PLIST"
           # Senza questa chiave il mouse può arrivare come un dito: trascinare non selezionerebbe
           $PB -c "Add :UIApplicationSupportsIndirectInputEvents bool true" "$PLIST" 2>/dev/null || $PB -c "Set :UIApplicationSupportsIndirectInputEvents true" "$PLIST"
+          # Ollama e LM Studio su un computer della stessa rete
+          $PB -c "Add :NSAppTransportSecurity dict" "$PLIST" 2>/dev/null || true
+          $PB -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$PLIST" 2>/dev/null || $PB -c "Set :NSAppTransportSecurity:NSAllowsLocalNetworking true" "$PLIST"
+          $PB -c "Add :NSLocalNetworkUsageDescription string Serve per parlare con Ollama o LM Studio su un computer della tua rete." "$PLIST" 2>/dev/null || true
+          $PB -c "Set :CFBundleDisplayName Flowvis" "$PLIST" 2>/dev/null || $PB -c "Add :CFBundleDisplayName string Flowvis" "$PLIST"
+          # L'icona di Icon Composer: il progetto di Swift Playgrounds non la sa usare, quindi si compila e si aggiunge qui
+          ICO="$RUNNER_TEMP/icona"; mkdir -p "$ICO"
+          xcrun actool icon/Flowvis.icon --compile "$ICO" --app-icon Flowvis --platform iphoneos --target-device ipad --target-device iphone \
+            --minimum-deployment-target 26.0 --output-partial-info-plist "$RUNNER_TEMP/icona.plist" --errors --output-format human-readable-text
+          [ ! -f "$APP/Assets.car" ] || { echo "Nell'app c'è già un Assets.car"; ls -la "$APP"; }
+          for k in CFBundleIcons "CFBundleIcons~ipad" CFBundleIconName; do $PB -c "Delete :$k" "$PLIST" 2>/dev/null || true; done
+          cp "$ICO"/* "$APP/"; $PB -c "Merge $RUNNER_TEMP/icona.plist" "$PLIST"
           mkdir -p "$RUNNER_TEMP/ipa/Payload" && cp -R "$APP" "$RUNNER_TEMP/ipa/Payload/"
           cd "$RUNNER_TEMP/ipa" && zip -qr F1Telemetry.ipa Payload
       # Sullo stesso Mac (un secondo spesso non si trova): prima si prova che l'app si apra, poi si pubblica, poi le foto.

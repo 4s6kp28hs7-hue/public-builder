@@ -1,0 +1,32 @@
+name: Flowvis icona
+# Copiato qui da tools/ship-icon.sh. Compila l'icona di Icon Composer e la disegna in tutti gli aspetti, in un paio di minuti.
+on:
+  push:
+    branches: [f1-telemetry]
+    paths: ['icon/**', '.github/workflows/flowvis-icon.yml']
+permissions:
+  contents: read
+jobs:
+  icona:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Disegna con Icon Composer
+        run: |
+          xcodebuild -version
+          DEV=$(xcode-select -p); TOOL=$(find "$DEV/.." -path "*Icon Composer.app*" -name ictool 2>/dev/null | head -1)
+          echo "ictool: $TOOL"; mkdir -p out; "$TOOL" --help 2>&1 | head -40 || true
+          for r in Default Dark TintedLight TintedDark ClearLight ClearDark; do
+            "$TOOL" icon/Flowvis.icon --export-image --output-file "out/$r.png" --platform iOS --rendition "$r" --width 1024 --height 1024 --scale 1 || echo "NO $r"
+          done
+      - name: Compila come nell'app
+        if: always()
+        run: |
+          mkdir -p car; xcrun actool icon/Flowvis.icon --compile car --app-icon Flowvis --platform iphoneos --target-device ipad --target-device iphone \
+            --minimum-deployment-target 26.0 --output-partial-info-plist car/parziale.plist --errors --warnings --notices --output-format human-readable-text
+          ls -la car; plutil -p car/parziale.plist
+          cp car/*.png out/ 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: icona, path: out }
