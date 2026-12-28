@@ -473,7 +473,7 @@ final class ReplayModel: ObservableObject {
 
     /// Chi si vede nella telemetria del momento: i selezionati, o il primo della classifica.
     var carDrivers: [Int] {
-        let picked = vm?.selected.map { $0.driver_number } ?? []
+        let picked = vm?.selected.filter { !$0.isGuest }.map { $0.driver_number } ?? []
         return picked.isEmpty ? Array(state.drivers.prefix(1).map { $0.driver }) : picked
     }
 

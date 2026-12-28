@@ -79,6 +79,10 @@ struct AssistantTools {
                  properties: ["piloti": ["type": "array", "items": text, "description": "Driver codes, the first is the reference"],
                               "giri": ["type": "array", "items": ["type": "integer"], "description": "One lap number per driver, in the same order; if missing, the fastest lap is used"]],
                  required: ["piloti"]),
+        ToolSpec(name: "aggiungi_giro", doing: "Adding a lap",
+                 description: "Adds one lap to the current comparison: a second lap of the same driver, or a lap from another session or year at the same circuit. Use confronta first for the reference, cerca_sessioni for the code. Laps from different years come from different cars and rules: say so.",
+                 properties: ["codice": integer("Session code from cerca_sessioni; missing: the open session"), "pilota": string("Driver code"),
+                              "giro": integer("Lap number; missing: the fastest one not compared yet")], required: ["pilota"]),
         ToolSpec(name: "tratto", doing: "Measuring the stretch",
                  description: "Time, speed, full throttle and braking of the compared laps between two points on track, with the delta to the reference.",
                  properties: ["da": number("From, in metres from the start line"), "a": number("To, in metres from the start line")], required: ["da", "a"]),
@@ -114,9 +118,10 @@ struct AssistantTools {
         var out = ["Session: \(vm.sessionTitle)\(vm.meeting?.circuit_short_name.map { ", circuit \($0)" } ?? "")"]
         out.append("Open sheet: \(window.book.sheet.name) (\(window.book.sheet.root.panes.map { $0.kind.title }.joined(separator: ", ")))")
         if !vm.selected.isEmpty {
-            out.append("Comparing: " + vm.selected.map { d in
+            out.append("Comparing: " + vm.selected.map { (d: Driver) -> String in
                 let n = vm.chosenLap[d.driver_number] ?? 0
-                return "\(d.label) lap \(n) (\(vm.lap(n, of: d)?.lap_duration.map(fmtLap) ?? "no time"))"
+                let from: String = vm.guests[d.driver_number].map { " from \($0.session.title) \($0.year)" } ?? ""
+                return "\(d.label) lap \(n)\(from) (\(vm.lap(n, of: d)?.lap_duration.map(fmtLap) ?? "no time"))"
             }.joined(separator: ", "))
         }
         if let r = vm.focus.range { out.append(String(format: "Zoomed stretch: %.0f–%.0f m", r.lowerBound, r.upperBound)) }
@@ -132,6 +137,7 @@ struct AssistantTools {
         if let go = r.again, let s = vm.session, let m = vm.meeting {
             let vm = vm
             let laps = ["tratto", "mostra"].contains(name) ? vm.comparison?.traces.map { ($0.driverNumber, $0.lapNumber) } ?? [] : []
+            let back: [Guest] = laps.compactMap { vm.guests[$0.0] }
             r.again = {
                 Task { @MainActor in
                     if vm.session?.session_key != s.session_key {
@@ -141,7 +147,11 @@ struct AssistantTools {
                     }
                     let now = vm.comparison?.traces.map { ($0.driverNumber, $0.lapNumber) } ?? []
                     if !laps.isEmpty, !now.elementsEqual(laps, by: { $0 == $1 }) {
-                        vm.compare(laps.compactMap { n, lap in vm.drivers.first { $0.driver_number == n }.map { ($0, lap) } })
+                        let list: [(Driver, Int?)] = laps.compactMap { n, lap in
+                            (back.first { $0.driver.driver_number == n }?.driver ?? vm.drivers.first { $0.driver_number == n }).map { ($0, lap) }
+                        }
+                        guard list.count == laps.count else { return }
+                        vm.compare(list, guests: back)
                         await vm.settled()
                     }
                     go()
@@ -168,6 +178,7 @@ struct AssistantTools {
         case "giri": return laps(input["pilota"] as? String ?? "")
         case "confronta":
             return await compare(input["piloti"] as? [String] ?? [], (input["giri"] as? [Any])?.compactMap { ($0 as? NSNumber)?.intValue } ?? [])
+        case "aggiungi_giro": return await addLap(int("codice"), input["pilota"] as? String ?? "", int("giro"))
         case "tratto": return section(num("da") ?? 0, num("a") ?? 0)
         case "passo": return await pace()
         case "soste": return await stops()
@@ -261,7 +272,7 @@ struct AssistantTools {
         var list: [(Driver, Int?)] = []
         for (i, n) in names.enumerated() {
             guard let d = driver(n) else { return unknown(n) }
-            guard !list.contains(where: { $0.0 == d }) else { return .fail("\(d.label) appears twice: one lap per driver only.") }
+            guard !list.contains(where: { $0.0 == d }) else { return .fail("\(d.label) appears twice: use aggiungi_giro for a second lap of the same driver.") }
             let lap = laps.isEmpty ? vm.fastest(d)?.lap_number : laps[i]
             guard let lap, vm.lap(lap, of: d) != nil else { return .fail("\(d.label): lap without a time.") }
             list.append((d, lap))
@@ -278,6 +289,40 @@ struct AssistantTools {
     }
 
     private func diff(_ t: [Double], _ i: Int) -> String { i == 0 ? "" : " (\(fmtSigned(t[i] - t[0])))" }
+
+    private func addLap(_ code: Int?, _ who: String, _ lap: Int?) async -> ToolOutcome {
+        let vm = vm, catalog = Catalog.shared
+        guard let open = vm.session else { return .fail("No session open.") }
+        guard vm.selected.count < Tune.maxTelemetryDrivers else { return .fail("Already \(Tune.maxTelemetryDrivers) laps: start again with confronta.") }
+        var s: Session = open
+        var year: Int = vm.year
+        if let code, code != open.session_key {
+            guard let (mk, list) = catalog.sessions.first(where: { $0.value.contains { $0.session_key == code } }),
+                  let other = list.first(where: { $0.session_key == code }),
+                  let y = catalog.meetings.first(where: { $0.value.contains { $0.meeting_key == mk } })?.key else { return .fail("Unknown code: use cerca_sessioni first.") }
+            guard other.circuit_key == open.circuit_key else { return .fail("That session is at another circuit: laps cannot be compared.") }
+            (s, year) = (other, y)
+        }
+        let g: GuestSession
+        do { g = try await GuestSession.load(s, year: year) } catch { return .fail(error.localizedDescription) }
+        guard let d = g.drivers.first(where: { $0.label.caseInsensitiveCompare(who) == .orderedSame || String($0.driver_number) == who }) else {
+            return .fail("Driver “\(who)” has no valid lap there. Drivers: \(g.drivers.map { $0.label }.joined(separator: ", "))")
+        }
+        if let lap, g.laps[d.driver_number]?.contains(where: { $0.lap_number == lap }) != true { return .fail("\(d.label): lap \(lap) has no time.") }
+        guard vm.session?.session_key == open.session_key else { return .fail("The open session changed: try again.") }
+        if let lap, vm.selected.contains(where: { vm.source($0.driver_number) == (s.session_key, d.driver_number) && vm.chosenLap[$0.driver_number] == lap }) {
+            return .fail("\(d.label) lap \(lap) is already in the comparison.")
+        }
+        let before: Int = vm.selected.count
+        vm.addGuest(d, from: g, lap: lap)
+        await vm.settled()
+        guard vm.selected.count == before + 1, let added = vm.selected.last, let c = vm.comparison,
+              c.traces.contains(where: { $0.driverNumber == added.driver_number }) else { return .fail(vm.errorText ?? "Telemetry not available for this lap.") }
+        let list: [(Driver, Int?)] = vm.selected.map { ($0, vm.chosenLap[$0.driver_number]) }
+        let back: [Guest] = list.compactMap { vm.guests[$0.0.driver_number] }
+        let warning: String = g.deletedUnknown ? "WARNING: race control not downloaded for that session, deleted laps are not recognised.\n" : ""
+        return ToolOutcome(text: warning + describe(c), label: "Added \(added.label)", again: { vm.compare(list, guests: back) })
+    }
 
     private func describe(_ c: Comparison) -> String {
         (summary(c) + corners(c) + straights(c) + energy(c)).joined(separator: "\n")
@@ -342,7 +387,7 @@ struct AssistantTools {
         if kind.needsComparison { return lapBrief(kind) }
         switch kind {
         case .giri, .andamento:
-            let list = vm.selected.prefix(3).map { laps($0.label).text }
+            let list = vm.selected.filter { !$0.isGuest }.prefix(3).map { laps($0.label).text }
             return list.isEmpty ? standings() : ToolOutcome(text: list.joined(separator: "\n"))
         case .distacchi: return gapsBrief()
         case .qualifica, .settori: return await qualifying()
@@ -371,7 +416,7 @@ struct AssistantTools {
         }
         let clues = energy(c)
         switch kind {
-        case .energia: out += (clues.isEmpty ? ["No speed loss at full throttle and no lift and coast."] : clues) + straights(c)
+        case .energia: out += (vm.comparedYear < 2026 ? ["Energy clues not computed: every lap must be from the 2026 season on."] : clues.isEmpty ? ["No speed loss at full throttle and no lift and coast."] : clues) + straights(c)
         case .spinta: out += push(c) + clues
         default: out += corners(c) + straights(c) + clues
         }
@@ -515,7 +560,7 @@ struct AssistantTools {
     private func exits(_ a: SessionAnalysis) -> String {
         guard let loss = a.window.loss else { return "" }
         func who(_ d: Int) -> String { a.names[d]?.label ?? "\(d)" }
-        let list: [String] = vm.selected.prefix(2).compactMap { d in
+        let list: [String] = vm.selected.filter { !$0.isGuest }.prefix(2).compactMap { d in
             let e: [PitExit] = a.window.exits(d.driver_number)
             guard !e.isEmpty else { return nil }
             return "\(d.label): " + e.map { (x: PitExit) -> String in

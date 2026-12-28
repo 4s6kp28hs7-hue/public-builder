@@ -20,6 +20,20 @@ enum Probe {
         switch scene {
         case "cinque":
             for d in vm.drivers.filter({ !vm.selected.contains($0) }).prefix(3) { vm.toggle(d) }
+        case "anni":
+            // Lo stesso pilota nella stessa qualifica di un anno prima, più un suo secondo giro
+            guard let s = vm.session, let d = vm.selected.first else { return }
+            await Catalog.shared.load(vm.year - 1)
+            vm.solo(d)
+            await vm.settled()
+            vm.addAnother(d)
+            await vm.settled()
+            let past = Catalog.shared.sessions.values.flatMap { $0 }.first { $0.circuit_key == s.circuit_key && $0.session_name == s.session_name && $0.session_key != s.session_key }
+            guard let past, let g = try? await GuestSession.load(past, year: vm.year - 1) else { return print("ANNI: sessione non trovata") }
+            if let p = g.drivers.first(where: { $0.label == d.label }) ?? g.drivers.first { vm.addGuest(p, from: g) }
+            await vm.settled()
+            print("ANNI: \(vm.selected.map { $0.label }) \(vm.comparison?.traces.map { fmtLap($0.lapTime) } ?? []) \(vm.errorText ?? "")")
+        case "aggiungi": window.desk.panel = .addLap
         case "zoom":
             vm.focus.set(1500...2700, label: "Stretch", length: cmp.length)
             vm.cursor.value = 2100

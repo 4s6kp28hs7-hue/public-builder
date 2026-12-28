@@ -18,7 +18,7 @@ struct PitWindowView: View {
     let still: Bool
     @State private var hover: Int?
 
-    private var driver: Driver? { vm.selected.first ?? analysis.costs.first.flatMap { analysis.names[$0.driver] } }
+    private var driver: Driver? { vm.selected.first { !$0.isGuest } ?? analysis.costs.first.flatMap { analysis.names[$0.driver] } }
 
     var body: some View {
         if let d = driver {

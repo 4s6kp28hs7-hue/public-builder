@@ -259,7 +259,7 @@ private struct ShareContent: View {
         case .valori: ShareFit(size: size) { CursorTable(cmp: cmp, cursor: vm.cursor, width: size.width) }
         case .confronto: ShareFit(size: size) { StatsPane(cmp: cmp, focus: vm.focus, width: size.width) }
         case .curve: ShareFit(size: size) { CornersPane(cmp: cmp, cursor: vm.cursor, focus: vm.focus, width: size.width) }
-        case .energia: ShareFit(size: size) { EnergyPane(cmp: cmp, year: vm.year, cursor: vm.cursor, focus: vm.focus, width: size.width) }
+        case .energia: ShareFit(size: size) { EnergyPane(cmp: cmp, year: vm.comparedYear, cursor: vm.cursor, focus: vm.focus, width: size.width) }
         case .sintesi: ShareFit(size: size) { SummaryPane(cmp: cmp, cursor: vm.cursor, focus: vm.focus, width: size.width) }
         default: EmptyView()
         }

@@ -1194,7 +1194,7 @@ enum Analyzer {
             if let h = w.humidity { parts.append("Humidity \(Int(h))%") }
             if let ws = w.wind_speed { parts.append("Wind \(f1(ws)) m/s") }
             if let r = w.rainfall, r > 0 { parts.append("Rain") }
-            if !parts.isEmpty { note = parts.joined(separator: " · ") }
+            if !parts.isEmpty { note = (drivers.contains { $0.isGuest } ? "\(names[0]): " : "") + parts.joined(separator: " · ") }
         }
         
         return Comparison(

@@ -15,6 +15,7 @@ private enum Guide {
         GuideTopic(id: "Primi passi", name: "First steps", icon: "flag.checkered", lines: [
             ("Open a session", "Click the title at the top or press ⌘O. Sessions go back to 2023."),
             ("Choose the drivers", "Click them in the sidebar on the left to compare them, up to \(Tune.maxTelemetryDrivers). The first is the reference: deltas are read against it."),
+            ("Compare years and laps", "Add a lap, under Comparing, takes any session at this circuit since 2023, or a second lap of the same driver. If the layout was different the lap is refused: its deltas would be false."),
             ("Choose the lap", "You start from the best lap. “L12” next to the driver opens the list of their laps; or click a lap in the table or in the lap times chart."),
             ("Read the chart", "Hover over the traces: track map, corners and values follow the same point."),
             ("What does it mean?", "Click the name of a quantity, a column or an axis to open its explanation."),

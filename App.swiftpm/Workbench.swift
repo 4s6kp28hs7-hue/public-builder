@@ -200,6 +200,7 @@ private struct DeskPanels: View {
             case .howTo(let text): HowToWindow(desk: desk, start: text)
             case .share(let pane): ShareWindow(window: window, vm: window.vm, pane: pane)
             case .account: AccountWindow(desk: desk)
+            case .addLap: AddLapWindow(window: window, vm: window.vm, desk: desk)
             case nil: EmptyView()
             }
             if window.showSessions { SessionBrowser(vm: window.vm, show: $window.showSessions) }
@@ -518,9 +519,9 @@ private struct SessionLine: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            if vm.isRace, let n = vm.lapsBy.values.compactMap({ $0.last?.lap_number }).max() { Text("\(n) laps") }
+            if vm.isRace, let n = vm.lapsBy.filter({ $0.key > 0 }).values.compactMap({ $0.last?.lap_number }).max() { Text("\(n) laps") }
             if !vm.isRace, let d = vm.drivers.first, let t = vm.bestTime(d) {
-                Text("\(vm.lapsBy.values.reduce(0) { $0 + $1.count }) laps")
+                Text("\(vm.lapsBy.filter({ $0.key > 0 }).values.reduce(0) { $0 + $1.count }) laps")
                 HStack(spacing: 4) {
                     Text("Fastest")
                     Text(d.label).fontWeight(.semibold).foregroundStyle(vm.color(for: d))

@@ -27,12 +27,37 @@ struct Navigator: View {
                 ForEach(Array(vm.selected.enumerated()), id: \.element.comparedID) { i, d in
                     ComparedRow(vm: vm, driver: d, index: i, width: width, covered: covered)
                 }
+                if vm.session != nil { AddLapRow(window: window, full: vm.selected.count >= Tune.maxTelemetryDrivers) }
                 NavTitle(title: "Drivers", detail: covered ? "times hidden" : "best lap")
                 ForEach(Array(drivers.enumerated()), id: \.element.id) { i, d in
                     DriverRow(window: window, vm: vm, driver: d, place: i + 1, width: width, covered: covered)
                 }
             }
         }
+    }
+}
+
+/// Apre la scelta di un giro: stesso pilota, altra sessione, altro anno.
+private struct AddLapRow: View {
+    let window: WindowState
+    let full: Bool
+
+    var body: some View {
+        Button { window.desk.panel = .addLap } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "plus").font(.system(size: 9, weight: .bold))
+                Text("Add a lap, any year")
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(full ? Theme.faint : Theme.accent)
+            .lineLimit(1)
+            .padding(.horizontal, 7)
+            .frame(height: Theme.row + 2)
+        }
+        .buttonStyle(RowButtonStyle(on: false))
+        .disabled(full)
+        .help("Another lap of the same driver, another session or another year at this circuit")
+        .accessibilityIdentifier("addlap")
     }
 }
 
@@ -78,15 +103,15 @@ private struct ComparedRow: View {
     var body: some View {
         HStack(spacing: 3) {
             DriverSwatch(vm: vm, driver: driver, color: vm.color(for: driver))
-            Text(driver.label).fontWeight(.bold).foregroundStyle(vm.color(for: driver)).frame(width: 30, alignment: .leading)
+            Text(driver.label).fontWeight(.bold).foregroundStyle(vm.color(for: driver)).minimumScaleFactor(0.75).frame(width: driver.isGuest ? 48 : 30, alignment: .leading)
             if !covered {
                 DeskMenuButton("lap.\(driver.label)", items: laps) { MenuLabel("L\(lap ?? 0)") }
-                if width >= 210, let n = lap { TyreLetter(compound: vm.compound(lap: n, of: driver)) }
+                if width >= (driver.isGuest ? 228 : 210), let n = lap { TyreLetter(compound: vm.compound(lap: n, of: driver)) }
             }
             Spacer(minLength: 2)
             if !covered {
                 Text(time(driver).map(fmtLap) ?? "–").foregroundStyle(Theme.text).fixedSize()
-                if width >= 244 { Text(gap).foregroundStyle(Theme.dim).frame(width: 44, alignment: .trailing) }
+                if width >= (driver.isGuest ? 262 : 244) { Text(gap).foregroundStyle(Theme.dim).frame(width: 44, alignment: .trailing) }
             }
             Button { vm.toggle(driver) } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).frame(width: 18, height: 20).contentShape(Rectangle()) }
                 .buttonStyle(.plain)

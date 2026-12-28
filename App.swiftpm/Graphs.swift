@@ -358,7 +358,7 @@ struct GapsPlot: View {
     var still = false
 
     var body: some View {
-        let ref = fromReference ? vm.selected.first : nil
+        let ref = fromReference ? vm.selected.first { !$0.isGuest } : nil
         let gaps = ref.map { RaceGaps.relative(vm.gaps, to: $0.driver_number) } ?? vm.gaps
         let list = vm.drivers.map { d in series(d, gaps[d.driver_number] ?? []) }.filter { !$0.points.isEmpty }
         let shown = (list.contains { $0.strong } ? list.filter { $0.strong } : list).flatMap { $0.points }.map { $0.value }.sorted()

@@ -76,6 +76,7 @@ final class Desk: ObservableObject {
     enum Panel: Equatable {
         case howTo(String)              // testo già cercato
         case share(Pane)
+        case addLap                     // un altro giro nel confronto
         case account                    // OpenF1, per la diretta
     }
 

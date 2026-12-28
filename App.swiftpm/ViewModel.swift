@@ -82,6 +82,8 @@ final class ViewModel: ObservableObject {
     @Published private(set) var selected: [Driver] = []
     @Published private(set) var chosenLap: [Int: Int] = [:]
     @Published private var colorOverride: [Int: Color] = [:]
+    @Published private(set) var guests: [Int: Guest] = [:]          // altri giri dello stesso pilota, o di altre sessioni
+    private static var lastGuest = 0                                // i numeri non si riusano: fanno da chiave anche altrove
 
     @Published private(set) var comparison: Comparison?
     @Published private(set) var isLoading = false
@@ -203,7 +205,7 @@ final class ViewModel: ObservableObject {
 
     private func restoreSelection() {
         let traces = comparison?.traces ?? []
-        selected = traces.compactMap { t in drivers.first { $0.driver_number == t.driverNumber } }
+        selected = traces.compactMap { t in guests[t.driverNumber]?.driver ?? drivers.first { $0.driver_number == t.driverNumber } }
         chosenLap = Dictionary(traces.map { ($0.driverNumber, $0.lapNumber) }, uniquingKeysWith: { a, _ in a })
     }
 
@@ -221,6 +223,7 @@ final class ViewModel: ObservableObject {
         deletedUnknown = false
         selected = []
         chosenLap = [:]
+        guests = [:]
         comparison = nil
         lapData = [:]
         autoPicked = false
@@ -349,7 +352,7 @@ final class ViewModel: ObservableObject {
             chosenLap[d.driver_number] = nil
         } else {
             guard selected.count < Tune.maxTelemetryDrivers else {
-                errorText = "You can compare up to \(Tune.maxTelemetryDrivers) drivers."
+                errorText = "You can compare up to \(Tune.maxTelemetryDrivers) laps."
                 return
             }
             guard let f = fastest(d) else {
@@ -362,9 +365,95 @@ final class ViewModel: ObservableObject {
         refresh()
     }
 
-    /// Il confronto chiesto da fuori (assistente): i giri mancanti sono i più veloci.
-    func compare(_ list: [(Driver, Int?)]) {
+    // MARK: Ospiti
+
+    /// L'anno più vecchio tra i giri a confronto: ciò che vale solo dal 2026 non si mostra con anni misti.
+    var comparedYear: Int { selected.map { guests[$0.driver_number]?.year ?? year }.min() ?? year }
+
+    /// Da quale sessione e da quale pilota viene davvero un giro a confronto.
+    func source(_ number: Int) -> (session: Int, driver: Int) {
+        if let g = guests[number] { return (g.session.session_key, g.real.driver_number) }
+        return (session?.session_key ?? 0, number)
+    }
+
+    /// Un altro giro dello stesso pilota, dalla stessa sessione: il più veloce tra quelli non ancora scelti.
+    func addAnother(_ d: Driver) {
+        guard let open = session else { return }
+        let n: Int = d.driver_number
+        let g: Guest? = guests[n]
+        add(g?.real ?? d, g?.session ?? open, g?.year ?? year, laps: lapsBy[n] ?? [], stints: stints.filter { $0.driver_number == n },
+            deleted: Set(deleted.filter { $0.driver == n }.map { $0.lap }))
+    }
+
+    func addGuest(_ d: Driver, from g: GuestSession, lap: Int? = nil) {
+        // Un pilota della sessione aperta che non è ancora a confronto entra come sempre
+        if g.session.session_key == session?.session_key, let mine = drivers.first(where: { $0.driver_number == d.driver_number }), !selected.contains(mine) {
+            toggle(mine)
+            if let lap, selected.contains(mine), self.lap(lap, of: mine) != nil { chooseLap(mine, lap) }
+            return
+        }
+        let n: Int = d.driver_number
+        add(d, g.session, g.year, laps: g.laps[n] ?? [], stints: g.stints.filter { $0.driver_number == n }, deleted: Set(g.deleted.filter { $0.driver == n }.map { $0.lap }), wanted: lap)
+    }
+
+    private func add(_ real: Driver, _ from: Session, _ y: Int, laps: [Lap], stints mine: [Stint], deleted gone: Set<Int>, wanted: Int? = nil) {
+        // Mentre la sessione si carica i suoi giri sostituirebbero quelli dell'ospite
+        guard let open = session, !drivers.isEmpty else { return }
+        guard from.circuit_key == open.circuit_key else {
+            errorText = "That session is at another circuit."
+            return
+        }
+        guard selected.count < Tune.maxTelemetryDrivers else {
+            errorText = "You can compare up to \(Tune.maxTelemetryDrivers) laps."
+            return
+        }
+        let taken: Set<Int> = Set(selected.filter { source($0.driver_number) == (from.session_key, real.driver_number) }.compactMap { chosenLap[$0.driver_number] })
+        let valid: [Lap] = laps.filter { $0.is_pit_out_lap != true && !gone.contains($0.lap_number) && !taken.contains($0.lap_number) }
+        guard let lap = laps.first(where: { $0.lap_number == wanted && !taken.contains($0.lap_number) }) ?? valid.min(by: { ($0.lap_duration ?? .infinity) < ($1.lap_duration ?? .infinity) }) else {
+            errorText = "No other valid lap for \(real.label)."
+            return
+        }
         autoPicked = true
+        Self.lastGuest -= 1
+        let id: Int = Self.lastGuest
+        let label: String = GuestLabel.make(real.label, year: y, session: from.session_name, openYear: year, openSession: open.session_name,
+                                            used: Set(selected.map { $0.label }))
+        let guest: Driver = real.guest(id, label: label)
+        let used: Set<Color> = Set(selected.map { color(for: $0) })
+        let theirs: [Stint] = mine.map { Stint(driver_number: id, stint_number: $0.stint_number, lap_start: $0.lap_start, lap_end: $0.lap_end, compound: $0.compound, tyre_age_at_start: $0.tyre_age_at_start) }
+        register(Guest(driver: guest, real: real, session: from, year: y, laps: laps, stints: theirs, deleted: gone,
+                       color: GuestColor.list.first { !used.contains($0) } ?? .white))
+        selected.append(guest)
+        chosenLap[id] = lap.lap_number
+        refresh()
+    }
+
+    private func register(_ g: Guest) {
+        let id: Int = g.driver.driver_number
+        guard guests[id] == nil else { return }
+        guests[id] = g
+        lapsBy[id] = g.laps
+        stints += g.stints
+        deleted.formUnion(g.deleted.map { LapRef(driver: id, lap: $0) })
+        colorOverride[id] = g.color
+    }
+
+    /// Gli ospiti tolti dal confronto si buttano solo a confronto nuovo: annullandolo devono poter tornare.
+    private func dropGuests() {
+        let keep: Set<Int> = Set(selected.map { $0.driver_number })
+        for id in guests.keys where !keep.contains(id) {
+            guests[id] = nil
+            lapsBy[id] = nil
+            colorOverride[id] = nil
+            stints.removeAll { $0.driver_number == id }
+            deleted = deleted.filter { $0.driver != id }
+        }
+    }
+
+    /// Il confronto chiesto da fuori (assistente): i giri mancanti sono i più veloci.
+    func compare(_ list: [(Driver, Int?)], guests back: [Guest] = []) {
+        autoPicked = true
+        back.forEach(register)
         setSelection(Array(list.prefix(Tune.maxTelemetryDrivers)))
     }
 
@@ -409,7 +498,20 @@ final class ViewModel: ObservableObject {
         refresh()
     }
 
-    func useFastestLaps() { setSelection(selected.map { ($0, nil) }) }
+    /// Più giri dello stesso pilota: il più veloce, poi il secondo, senza ripetersi.
+    func useFastestLaps() {
+        var taken: [String: Set<Int>] = [:]
+        setSelection(selected.map { d in
+            let s = source(d.driver_number)
+            let key = "\(s.session)/\(s.driver)"
+            let done: Set<Int> = taken[key] ?? []
+            let best: Lap? = (lapsBy[d.driver_number] ?? []).filter { $0.is_pit_out_lap != true && !isDeleted($0, d) && !done.contains($0.lap_number) }
+                .min { ($0.lap_duration ?? .infinity) < ($1.lap_duration ?? .infinity) }
+            let lap: Int? = best?.lap_number ?? chosenLap[d.driver_number]
+            if let lap { taken[key, default: []].insert(lap) }
+            return (d, lap)
+        })
+    }
 
     func compareFromQuali(_ rows: [QualiRow], segment: Int) async {
         let picked = Array(rows.prefix(Tune.maxTelemetryDrivers))
@@ -489,11 +591,13 @@ final class ViewModel: ObservableObject {
     }
 
     private func data(_ d: Driver, _ lap: Lap, session sk: Int) async throws -> LapData? {
-        let key = "\(sk)-\(d.driver_number)-\(lap.lap_number)"
+        let from = source(d.driver_number)
+        let query = "session_key=\(from.session)&driver_number=\(from.driver)"
+        let key = "\(from.session)-\(from.driver)-\(lap.lap_number)"
         if let ready = lapData[key] { return ready }
         guard let q = API.window(lap) else { return nil }
-        async let c: [CarSample] = API.get("/car_data?session_key=\(sk)&driver_number=\(d.driver_number)&\(q)")
-        async let l: [LocSample] = API.get("/location?session_key=\(sk)&driver_number=\(d.driver_number)&\(q)")
+        async let c: [CarSample] = API.get("/car_data?\(query)&\(q)")
+        async let l: [LocSample] = API.get("/location?\(query)&\(q)")
         let car = try await c
         let loc: [LocSample]
         var complete = true
@@ -550,13 +654,42 @@ final class ViewModel: ObservableObject {
             }
             if Task.isCancelled || me != run { return }
         }
-        let weather: [Weather] = (try? await API.weather(sk)) ?? []
+        // Un giro di un'altra sessione vale solo se la pista è la stessa
+        let from: [Int] = ds.map { source($0.driver_number).session }
+        if let base = from.firstIndex(of: sk) ?? from.indices.first, Set(from).count > 1 {
+            let raws: [RawTrace] = parts.map { $0.raw }
+            let others: [Int] = raws.indices.filter { from[$0] != from[base] }
+            let fits: [TrackMatch.Fit?] = await Task.detached(priority: .userInitiated) { () -> [TrackMatch.Fit?] in
+                others.map { TrackMatch.fit(raws[base].x, raws[base].y, raws[$0].x, raws[$0].y) }
+            }.value
+            if Task.isCancelled || me != run { return }
+            for (i, fit) in zip(others, fits).reversed() {
+                guard let fit else {
+                    missing.append("\(ds[i].label): no positions, so the track layout is not verified")
+                    continue
+                }
+                guard !fit.same else {
+                    var raw: RawTrace = raws[i]
+                    raw.x = raw.x.map { $0 + fit.dx }
+                    raw.y = raw.y.map { $0 + fit.dy }
+                    parts[i] = LapData(raw: raw, car: parts[i].car)
+                    continue
+                }
+                missing.append("\(ds[i].label): the track layout was different, so the lap is not compared")
+                selected.removeAll { $0 == ds[i] }
+                ds.remove(at: i)
+                laps.remove(at: i)
+                parts.remove(at: i)
+            }
+        }
+        var weather: [Weather] = []
+        for key in [sk] + Set(from).subtracting([sk]).sorted() { weather += (try? await API.weather(key)) ?? [] }
         let official = await corners()
         if Task.isCancelled || me != run { return }
 
         let colors = ds.map { color(for: $0) }
         let theirStints = ds.map { d in stints.filter { $0.driver_number == d.driver_number } }
-        let energyYear = year >= 2026
+        let energyYear = comparedYear >= 2026
         let result = await Task.detached(priority: .userInitiated) { () -> Comparison? in
             guard var c = Analyzer.build(drivers: ds, laps: laps, raws: parts.map { $0.raw }, stints: theirStints,
                                          colors: colors, officialCorners: official, weather: weather) else { return nil }
@@ -567,6 +700,7 @@ final class ViewModel: ObservableObject {
         }.value
         if Task.isCancelled || me != run { return }
 
+        dropGuests()
         if let result {
             comparison = result
             keepFocus(result)

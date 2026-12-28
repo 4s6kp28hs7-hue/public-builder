@@ -32,7 +32,7 @@ struct TyrePane: View {
     private func color(_ driver: Int) -> Color { vm.drivers.first { $0.driver_number == driver }.map { vm.color(for: $0) } ?? .gray }
 
     private func shown(_ a: SessionAnalysis) -> [SessionAnalysis.Run] {
-        let chosen: Set<Int> = Set(vm.selected.map { $0.driver_number })
+        let chosen: Set<Int> = Set(vm.selected.filter { !$0.isGuest }.map { $0.driver_number })
         return a.runs.filter { (everyone || chosen.isEmpty || chosen.contains($0.stint.driver)) && (compound == nil || $0.stint.compound == compound) }
     }
 

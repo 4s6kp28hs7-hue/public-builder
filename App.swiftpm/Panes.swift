@@ -38,13 +38,16 @@ extension PaneKind {
     }
 
     static let groups: [(String, [PaneKind])] = [
-        ("Lap", [.tracce, .mappa, .valori, .dispersione, .istogramma]),
-        ("Analysis", [.confronto, .curve, .energia, .spinta, .sintesi]),
-        ("Laps", [.giri, .andamento, .distacchi]),
-        ("Replay", [.classifica, .auto, .cerchio, .cronaca, .telemetria]),
-        ("Strategy", [.ritmo, .gomme, .soste, .passo, .previsione]),
-        ("Session", [.qualifica, .settori, .aero, .velocita, .contesto]),
+        ("Single laps: charts", [.tracce, .mappa, .valori, .dispersione, .istogramma]),
+        ("Single laps: analysis", [.confronto, .curve, .energia, .spinta, .sintesi]),
+        ("Qualifying: one-lap pace", [.qualifica, .settori, .aero]),
+        ("Race and long runs", [.distacchi, .soste, .ritmo, .gomme, .passo]),
+        ("Any session", [.giri, .andamento, .velocita, .previsione, .contesto]),
+        ("Replay and live", [.classifica, .auto, .cerchio, .cronaca, .telemetria]),
     ]
+
+    /// Senza una gara o una sprint aperta questi pannelli restano vuoti: il menu lo dice prima.
+    var raceOnly: Bool { self == .distacchi || self == .soste }
 
     var needsComparison: Bool {
         switch self {
@@ -271,7 +274,7 @@ private struct PaneContent: View {
         case .valori: CursorTable(cmp: cmp, cursor: vm.cursor, width: size.width)
         case .confronto: StatsPane(cmp: cmp, focus: vm.focus, width: size.width)
         case .curve: CornersPane(cmp: cmp, cursor: vm.cursor, focus: vm.focus, width: size.width)
-        case .energia: EnergyPane(cmp: cmp, year: vm.year, cursor: vm.cursor, focus: vm.focus, width: size.width)
+        case .energia: EnergyPane(cmp: cmp, year: vm.comparedYear, cursor: vm.cursor, focus: vm.focus, width: size.width)
         case .sintesi: SummaryPane(cmp: cmp, cursor: vm.cursor, focus: vm.focus, width: size.width)
         default: EmptyView()
         }

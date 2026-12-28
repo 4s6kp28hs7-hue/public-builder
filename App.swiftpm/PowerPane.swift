@@ -15,7 +15,7 @@ final class PushStore: ObservableObject {
     @Published private var ready: [Key: [PowerCurve.Run]] = [:]
     private var order: [Key] = []
 
-    private func key(_ s: Session?, _ t: Trace) -> Key { Key(session: s?.session_key ?? 0, ref: LapRef(driver: t.driverNumber, lap: t.lapNumber)) }
+    private func key(_ s: Session?, _ t: Trace) -> Key { Key(session: t.driverNumber < 0 ? 0 : s?.session_key ?? 0, ref: LapRef(driver: t.driverNumber, lap: t.lapNumber)) }
 
     func count(_ s: Session?, _ t: Trace) -> Int { 1 + (ready[key(s, t)]?.count ?? 0) }
 
@@ -29,6 +29,7 @@ final class PushStore: ObservableObject {
         for t in cmp.traces {
             let k: Key = key(s, t)
             guard ready[k] == nil else { continue }
+            let from = vm.source(t.driverNumber)
             let all: [Lap] = vm.lapsBy[t.driverNumber] ?? []
             let same: [Lap] = all.filter { l in
                 l.lap_number != t.lapNumber && l.is_pit_out_lap != true && (l.lap_duration.map { $0 < t.lapTime * Self.near } ?? false)
@@ -37,7 +38,7 @@ final class PushStore: ObservableObject {
             for l in same.prefix(Self.extra) {
                 guard let q = API.window(l) else { continue }
                 let car: [CarSample]
-                do { car = try await API.get("/car_data?session_key=\(s.session_key)&driver_number=\(t.driverNumber)&\(q)") } catch { return }    // si riprova alla prossima apertura
+                do { car = try await API.get("/car_data?session_key=\(from.session)&driver_number=\(from.driver)&\(q)") } catch { return }    // si riprova alla prossima apertura
                 guard let r = Analyzer.raw(lap: l, car: car, loc: []) else { continue }
                 runs.append(PowerCurve.Run(time: r.t, speed: r.speed, throttle: r.throttle, brake: r.brake))
             }
@@ -60,10 +61,10 @@ struct PowerPane: View {
             if curves.allSatisfy({ $0.bands.isEmpty }) {
                 PaneNote(text: "Not enough full throttle in these laps.")
             } else {
-                PowerPlot(cmp: cmp, curves: curves, limits: vm.year == 2026, still: still)
+                PowerPlot(cmp: cmp, curves: curves, limits: vm.comparedYear == 2026, still: still)
                 PaneNote(text: "Laps used: " + cmp.traces.map { "\($0.name) \(store.count(vm.session, $0))" }.joined(separator: ", ")
                          + ". Net push estimated from speed, not engine power: drag, slope, wind, tow, fuel, active aero and Overtake Mode are inside it. "
-                         + "Two single laps by one driver can differ by 0.1 to 0.2 g: smaller gaps prove nothing. \(vm.year == 2026 ? "Dashed: FIA limit without Overtake Mode, 350 kW up to 290 km/h, nothing from 345. " : "")The band is the middle half of the readings.")
+                         + "Two single laps by one driver can differ by 0.1 to 0.2 g: smaller gaps prove nothing. \(vm.comparedYear == 2026 ? "Dashed: FIA limit without Overtake Mode, 350 kW up to 290 km/h, nothing from 345. " : "")The band is the middle half of the readings.")
             }
         }
         .task(id: "\(vm.epoch)/" + cmp.traces.map { "\($0.driverNumber).\($0.lapNumber)" }.joined(separator: "/")) {

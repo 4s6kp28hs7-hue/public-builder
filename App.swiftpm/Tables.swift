@@ -142,7 +142,7 @@ struct EnergyPane: View {
     var body: some View {
         VStack(spacing: 0) {
             if year < 2026 {
-                PaneNote(text: "Available from the 2026 season.")
+                PaneNote(text: "Needs laps from the 2026 season on, all of them.")
             } else if list.isEmpty {
                 PaneNote(text: "No clues in the laps being compared.")
             } else {

@@ -58,7 +58,7 @@ for l in data["laps"]:                                    # un giro si annuncia 
 a = time.time() - D - 30
 cars = get(f"/location?session_key={KEY}&date%3E={text(a)[:19]}&date%3C={text(a + SPAN * 2)[:19]}")
 events += [(when(c["date"]) + D, "location", shift(c)) for c in cars]
-for d in data["drivers"][:6]:                              # la telemetria di sei auto basta, e pesa molto meno
+for d in sorted(data["drivers"], key=lambda d: d["driver_number"] not in (3, 44))[:6]:                              # la telemetria di sei auto basta, e pesa molto meno
     events += [(when(c["date"]) + D, "car_data", shift(c)) for c in get(f"/car_data?session_key={KEY}&driver_number={d['driver_number']}&date%3E={text(a)[:19]}&date%3C={text(a + SPAN * 2)[:19]}")]
     time.sleep(0.4)
 events.sort(key=lambda e: e[0])

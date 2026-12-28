@@ -170,7 +170,7 @@ private struct GapCircle: View {
             if let p = replay.pitLoss {
                 Text(String(format: "a stop costs %.1f s*", p))
                 // Le sigle dei rientri stanno dentro il cerchio: qui solo quando non ce ne sono
-                if hover == nil && vm.selected.isEmpty { Text("choose a driver to see the pit exit") }
+                if hover == nil && vm.selected.allSatisfy({ $0.isGuest }) { Text("choose a driver to see the pit exit") }
             } else {
                 Text("stop cost not known yet")
             }
@@ -199,7 +199,15 @@ private struct GapCircle: View {
         for c in now where !front(c.driver) { car(ctx, l, c) }
         for c in now where front(c.driver) {
             car(ctx, l, c)
-            if showsRejoin(c.driver), let a = c.rejoin { rejoin(ctx, l, c, a) }
+        }
+        var used: [CGPoint] = []
+        for c in now where showsRejoin(c.driver) {
+            guard let a = c.rejoin else { continue }
+            // Due rientri vicini: la seconda sigla scivola verso il centro, senza scatti
+            let p: CGPoint = l.point(a, out: -18)
+            let near: CGFloat = used.map { min(max((40 - hypot($0.x - p.x, $0.y - p.y)) / 12, 0), 1) }.reduce(0, +)
+            used.append(p)
+            rejoin(ctx, l, c, a, depth: 18 + near * (13 + 15 * CGFloat(abs(sin(a * 2 * .pi)))))
         }
     }
 
@@ -224,13 +232,13 @@ private struct GapCircle: View {
         ctx.draw(t.foregroundStyle(color.opacity(seen)), at: text)
     }
 
-    private func rejoin(_ ctx: GraphicsContext, _ l: CircleLayout, _ c: Placed, _ angle: Double) {
+    private func rejoin(_ ctx: GraphicsContext, _ l: CircleLayout, _ c: Placed, _ angle: Double, depth: CGFloat) {
         let color = replay.tint(c.driver, vm)
         let p = l.point(angle)
         let circle = Path(ellipseIn: CGRect(x: p.x - 7, y: p.y - 7, width: 14, height: 14))
         ctx.stroke(circle, with: .color(color), style: StrokeStyle(lineWidth: 1.5, dash: [3, 2]))
         let t = Text(replay.label(c.driver) + "*").font(.system(size: 10, weight: .semibold))
-        ctx.draw(t.foregroundStyle(color), at: l.point(angle, out: -18))
+        ctx.draw(t.foregroundStyle(color), at: l.point(angle, out: -depth))
     }
 }
 

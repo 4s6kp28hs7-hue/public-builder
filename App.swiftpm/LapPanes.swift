@@ -271,7 +271,7 @@ struct CornersPane: View {
             DeskColumn(title: "Type", width: 30, term: .corner, rank: 2, leading: true),
             DeskColumn(title: "m", width: 32, term: .distance, rank: 3),
         ]
-        out += cmp.traces.map { DeskColumn(title: $0.name, width: 28, term: .minSpeed) }
+        out += cmp.traces.map { DeskColumn(title: $0.name, width: $0.driverNumber < 0 ? 52 : 28, term: .minSpeed) }
         if cmp.count > 1 { out.append(DeskColumn(title: "Fastest", width: 70, term: .sectionTime, rank: 1)) }
         return out
     }

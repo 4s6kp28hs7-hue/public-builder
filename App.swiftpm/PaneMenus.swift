@@ -64,9 +64,18 @@ extension WindowState {
     }()
 
     func sheetItems() -> [DeskItem] {
-        [DeskItem("New sheet", detail: "⌘T", icon: "plus") { self.newSheet() }, .separator, .title("Ready-made layouts")]
-            + Self.layouts.map { l in DeskItem(l.name, icon: "rectangle.split.3x1") { self.addLayout(l.name, l.root) } }
+        [DeskItem("New sheet", detail: "⌘T", icon: "plus") { self.newSheet() }, .separator]
+            + Self.layoutGroups.flatMap { title, names -> [DeskItem] in
+                [.title(title)] + Self.layouts.filter { names.contains($0.name) }.map { l in
+                    DeskItem(l.name, icon: "rectangle.split.3x1") { self.addLayout(l.name, l.root) }
+                }
+            }
     }
+
+    private static let layoutGroups: [(String, [String])] = [
+        ("Single laps", ["Lap", "Driving", "Energy", "Traces and track map"]), ("Qualifying: one-lap pace", ["Qualifying", "Setup"]),
+        ("Race and long runs", ["Race", "Strategy"]), ("Any session", ["Session", "Replay", "Four panels"]),
+    ]
 
     // MARK: Voci di un pannello
 
@@ -74,7 +83,7 @@ extension WindowState {
         var out: [DeskItem] = []
         for (name, kinds) in PaneKind.groups {
             out.append(.title(name))
-            for k in kinds { out.append(DeskItem(k.title, checked: k == current) { pick(k) }) }
+            for k in kinds { out.append(DeskItem(k.title, detail: k.raceOnly && !vm.isRace ? "races only" : "", checked: k == current) { pick(k) }) }
         }
         return out
     }

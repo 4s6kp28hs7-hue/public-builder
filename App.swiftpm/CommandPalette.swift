@@ -152,6 +152,7 @@ struct CommandPalette: View {
             PaletteItem("New sheet", detail: "Command · ⌘T", icon: "plus.rectangle") { window.newSheet() },
             PaletteItem("Sidebar", detail: "Command · ⌥⌘S", icon: "sidebar.leading") { window.showSidebar.toggle() },
             PaletteItem("Engineer", detail: "Command · ⌥⌘A", icon: "sparkles") { window.showAssistant.toggle() },
+            PaletteItem("Add a lap to the comparison", detail: "Any session or year at this circuit", icon: "plus", also: "compare years season same driver confronta anni giro") { window.desk.panel = .addLap },
             PaletteItem("OpenF1 account", detail: "For live sessions", icon: "dot.radiowaves.left.and.right", also: "live diretta sign in login") { window.desk.panel = .account },
             PaletteItem("How to use Flowvis", detail: "Guide · ⌘/", icon: "questionmark.circle", also: "help manual aiuto come si usa") { window.desk.panel = .howTo("") },
             PaletteItem("Share panel as image", detail: "Command", icon: "square.and.arrow.up", also: "png social photo foto") {

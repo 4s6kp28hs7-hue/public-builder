@@ -250,6 +250,7 @@ func driverMenu(_ vm: ViewModel, _ d: Driver, lap: Int? = nil) -> [DeskItem] {
     out.append(DeskItem(on ? "Remove from comparison" : "Add to comparison", enabled: on || vm.fastest(d) != nil) { vm.toggle(d) })
     out.append(DeskItem("Only \(d.label)", enabled: vm.fastest(d) != nil) { vm.solo(d) })
     out.append(DeskItem("Use as reference", checked: vm.selected.first == d, enabled: on) { vm.makeReference(d) })
+    out.append(DeskItem("Compare another lap of \(d.label)", icon: "plus", enabled: on && vm.selected.count < Tune.maxTelemetryDrivers) { vm.addAnother(d) })
     if let lap {
         out.append(.separator)
         out.append(DeskItem("Open lap \(lap) in the traces", enabled: vm.lap(lap, of: d) != nil) {
