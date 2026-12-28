@@ -19,6 +19,7 @@ struct RacePacePane: View {
             VStack(spacing: 0) {
                 if !still { bar(a) }
                 let c: [PaceColumn] = columns(a)
+                DeskHeading(title: a.source.kind == .race ? "Race pace" : "Pace", term: .median, detail: scope(a))
                 if c.isEmpty {
                     PaneNote(text: "Not enough clean laps: at least \(AnalysisTuning.paceLaps) per driver are needed.")
                 } else {
@@ -42,6 +43,12 @@ struct RacePacePane: View {
             }
             BarCheck(title: "Show excluded laps", id: "racepace.excluded", on: options.binding("excluded"))
         }
+    }
+
+    /// Che cosa contengono i tempi, accanto al titolo: la tabella del pannello Pace è invece senza correzioni.
+    private func scope(_ a: SessionAnalysis) -> String {
+        guard a.source.kind == .race else { return "as driven" }
+        return "fuel-corrected, " + (clear ? "clear air" : "traffic included") + (stops && a.greenLoss != nil ? ", with pit stops" : "")
     }
 
     private func note(_ a: SessionAnalysis) -> String {
@@ -140,7 +147,14 @@ struct PaceViolin: View {
             if still {
                 chart(g.size)
             } else if width > g.size.width + 1 {
-                ScrollView(.horizontal) { chart(CGSize(width: width, height: g.size.height)).frame(width: width) }
+                // Le ultime colonne sono fuori dal pannello: una riga lo dice, altrimenti sembrerebbero mancare
+                let h: CGFloat = max(g.size.height - 14, 1)
+                VStack(spacing: 0) {
+                    ScrollView(.horizontal) { chart(CGSize(width: width, height: h)).frame(width: width) }.frame(height: h)
+                    Text("\(max(Int((g.size.width - 52) / Self.least), 1)) of \(columns.count) fit · scroll →")
+                        .font(.system(size: 9)).foregroundStyle(Theme.dim)
+                        .frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, 7).frame(height: 14)
+                }
             } else {
                 chart(g.size)
             }

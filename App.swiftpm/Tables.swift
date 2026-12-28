@@ -183,9 +183,15 @@ struct CursorTable: View {
                 let i: Int = cmp.index(at: d)
                 head(i)
                 CursorValues(cmp: cmp, index: i, width: width)
-                ForEach(clipping(at: d), id: \.self) { k in
-                    Text("\(cmp.traces[k].name): likely clipping").font(Theme.small).foregroundStyle(cmp.traces[k].color)
-                        .padding(.horizontal, 7).frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
+                let clips: [Int] = clipping(at: d)
+                if !clips.isEmpty {
+                    // Una riga sola: con cinque piloti una per uno finirebbe fuori dal pannello
+                    HStack(spacing: 5) {
+                        Text("Likely clipping").foregroundStyle(Theme.dim)
+                        ForEach(clips, id: \.self) { k in Text(cmp.traces[k].name).fontWeight(.semibold).foregroundStyle(cmp.traces[k].color) }
+                    }
+                    .font(Theme.small).lineLimit(1)
+                    .padding(.horizontal, 7).frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
                 }
             } else {
                 PaneNote(text: "Point at a chart or the track to read the values.")

@@ -31,7 +31,13 @@ enum Probe {
             let catalog = Catalog.shared
             if let y = vm.meeting?.year { await catalog.load(y) }
             if let m = vm.meeting, let s = catalog.sessions[m.meeting_key]?.last(where: { $0.session_name == "Race" }) { vm.open(s, m) }
-            if scene != "strategia" { vm.lapCursor.lap = 20 }           // la linea del giro, come col puntatore sopra
+            if scene == "gara" {
+                // La linea del giro, come col puntatore sopra. Dopo il caricamento: il grafico che se ne va azzera il cursore
+                for _ in 0..<80 where vm.gaps.isEmpty { try? await Task.sleep(for: .milliseconds(500)) }
+                try? await Task.sleep(for: .seconds(3))
+                vm.lapCursor.lap = 20
+                print("CURSORE: giro \(vm.lapCursor.lap ?? 0), distacchi di \(vm.gaps.count) piloti")
+            }
             if scene == "duelli", let p = window.book.sheet.root.panes.first(where: { $0.kind == .soste }) {
                 window.change(p.id) { $0.channels = ["duels"] }
                 window.maximised = p.id

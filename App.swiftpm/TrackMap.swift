@@ -297,7 +297,7 @@ struct TrackLegend: View {
                     ForEach(0..<cmp.count, id: \.self) { i in
                         Text(cmp.traces[i].name).fontWeight(.semibold).foregroundStyle(cmp.traces[i].color)
                     }
-                    Text("fastest").foregroundStyle(Theme.dim)
+                    if cmp.count < 4 { Text("fastest").foregroundStyle(Theme.dim) }      // con cinque sigle uscirebbe dal pannello
                 }
             case .speed:
                 HStack {
