@@ -131,6 +131,12 @@ final class ViewModel: ObservableObject {
         if let d = UserDefaults.standard.data(forKey: Self.lastKey),
            let last = try? JSONDecoder().decode(Last.self, from: d) {
             open(last.session, last.meeting)
+            // Gli orari sono quelli dell'ultima volta: si rileggono dal calendario
+            if let y = last.meeting.year {
+                await Catalog.shared.load(y)
+                let key = last.session.session_key
+                if let s = Catalog.shared.sessions[last.meeting.meeting_key]?.first(where: { $0.session_key == key }) { renew(s, last.meeting) }
+            }
             return
         }
         isLoading = true
@@ -147,6 +153,7 @@ final class ViewModel: ObservableObject {
     }
 
     func open(_ s: Session, _ m: Meeting) {
+        renew(s, m)
         guard s.session_key != session?.session_key || (drivers.isEmpty && !isLoading) else { return }
         loadTask?.cancel()
         compareTask?.cancel()
@@ -158,6 +165,17 @@ final class ViewModel: ObservableObject {
             UserDefaults.standard.set(d, forKey: Self.lastKey)
         }
         loadTask = Task { await loadSession() }
+    }
+
+    /// La sessione aperta può venire dall'ultima volta, con gli orari di allora: se sono cambiati valgono quelli nuovi.
+    /// Da qui dipende se è in corso, quindi se si apre la diretta.
+    func renew(_ s: Session, _ m: Meeting) {
+        guard let old = session, old.session_key == s.session_key, old.date_start != s.date_start || old.date_end != s.date_end else { return }
+        session = s
+        SessionEnds.shared.set(s.date_end, session: s.session_key)
+        if let d = try? JSONEncoder().encode(Last(session: s, meeting: m)) {
+            UserDefaults.standard.set(d, forKey: Self.lastKey)
+        }
     }
 
     /// Rilegge la sessione aperta: serve dopo un errore di rete o se la sessione è finita da poco.

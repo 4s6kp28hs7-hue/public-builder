@@ -50,6 +50,7 @@ extension Probe {
         await vm.settled()
         showPanes(window)
         replay.attach(vm)
+        print("LIVE: dalle \(vm.session?.date_start?.description ?? "?") alle \(vm.session?.date_end?.description ?? "?"), adesso \(Date()), account \(OpenF1Account.isSet)")
         replay.open()
         func pause(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000)) }
         for _ in 0..<80 where !replay.active { await pause(0.5) }
