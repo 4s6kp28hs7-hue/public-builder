@@ -115,6 +115,26 @@ struct PlotGeometry {
     }
 }
 
+/// Il tratto visibile che scorre da uno zoom all'altro: a ogni fotogramma il contenuto riceve quello di quell'istante.
+private struct GlidingRange<Content: View>: View, Animatable {
+    var low: Double
+    var high: Double
+    let content: (ClosedRange<Double>) -> Content
+
+    init(range: ClosedRange<Double>, @ViewBuilder content: @escaping (ClosedRange<Double>) -> Content) {
+        low = range.lowerBound
+        high = range.upperBound
+        self.content = content
+    }
+
+    var animatableData: AnimatablePair<Double, Double> {
+        get { AnimatablePair(low, high) }
+        set { (low, high) = (newValue.first, newValue.second) }
+    }
+
+    var body: some View { content(low...max(high, low + 1)) }
+}
+
 struct TracePlot: View {
     let vm: ViewModel
     let cmp: Comparison
@@ -124,7 +144,13 @@ struct TracePlot: View {
     @Environment(\.desk) private var desk
 
     var body: some View {
-        let model = PlotModel(cmp: cmp, range: focus.range ?? 0...cmp.length, lanes: lanes)
+        GlidingRange(range: focus.range ?? 0...cmp.length) { plot(PlotModel(cmp: cmp, range: $0, lanes: lanes)) }
+            .animation(focus.glides ? Motion.move : nil, value: focus.range)
+            .background(Theme.plot)
+            .clipped()
+    }
+
+    private func plot(_ model: PlotModel) -> some View {
         GeometryReader { g in
             let geo = PlotGeometry(size: g.size, model: model)
             ZStack {
@@ -139,8 +165,6 @@ struct TracePlot: View {
                 LaneSpots(model: model, geo: geo)
             }
         }
-        .background(Theme.plot)
-        .clipped()
     }
 
     private var spoken: String { "Telemetry chart: " + cmp.traces.map { $0.fullName }.joined(separator: ", ") }

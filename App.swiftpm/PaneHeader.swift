@@ -26,8 +26,8 @@ struct PaneHeader: View {
             PaneButtons(window: window, assistant: window.assistant, hover: hover, pane: pane, width: width, rect: { box.rect })
         }
         .font(Theme.small)
-        .padding(.leading, 2)
-        .padding(.trailing, 1)
+        .padding(.leading, 4)
+        .padding(.trailing, 3)
         .frame(width: width, height: Theme.paneBar, alignment: .leading)
         .clipped()
         .background(Theme.header)
@@ -127,6 +127,6 @@ private struct PaneButtons: View {
             }
         }
         .fixedSize()
-        .opacity(hover.on || large || window.active == id ? 1 : 0.5)
+        .opacity(hover.on || large || window.active == id ? 1 : 0.7)
     }
 }

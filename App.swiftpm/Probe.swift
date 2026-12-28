@@ -15,7 +15,7 @@ enum Probe {
         vm.cursor.value = cmp.length * 0.42
         window.edit { $0 = .standard }
         // Le scene hanno nomi italiani, i fogli di partenza (Core/PaneLayout.swift) inglesi
-        let sheets = ["guida": "Driving", "energia": "Energy", "qualifica": "Qualifying", "assetto": "Setup", "sessione": "Session", "gara": "Race", "strategia": "Strategy"]
+        let sheets = ["guida": "Driving", "energia": "Energy", "qualifica": "Best laps", "assetto": "Setup", "sessione": "Session", "gara": "Gaps and pace", "strategia": "Strategy"]
         func sheet(_ name: String) { if let s = window.book.sheets.first(where: { $0.name == name }) { window.select(s.id) } }
         switch scene {
         case "cinque":
@@ -33,6 +33,7 @@ enum Probe {
             if let p = g.drivers.first(where: { $0.label == d.label }) ?? g.drivers.first { vm.addGuest(p, from: g) }
             await vm.settled()
             print("ANNI: \(vm.selected.map { $0.label }) \(vm.comparison?.traces.map { fmtLap($0.lapTime) } ?? []) \(vm.errorText ?? "")")
+        case "modo": window.go(.race)                            // con la qualifica aperta: il suggerimento e i fogli di gara
         case "aggiungi": window.desk.panel = .addLap
         case "zoom":
             vm.focus.set(1500...2700, label: "Stretch", length: cmp.length)

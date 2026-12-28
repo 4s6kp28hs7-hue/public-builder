@@ -25,21 +25,22 @@ extension WindowState {
         guard let p = pane(id), copy || book.sheet.root.panes.count > 1 else { return }
         maximised = nil
         active = nil
+        let mode: WorkMode = p.kind.mode ?? self.mode
         edit { b in
             if !copy { b.close(id) }
-            b.addSheet(p.kind.title, [p])
+            b.addSheet(p.kind.title, [p], mode: mode)
         }
     }
 
     /// Un foglio nuovo con una disposizione già fatta.
-    func addLayout(_ name: String, _ root: PaneNode) {
-        guard let first = root.panes.first else { return }
+    func addLayout(_ l: Layout) {
+        guard let first = l.root.panes.first else { return }
         maximised = nil
         active = nil
         edit { b in
-            b.addSheet(name, [first])
+            b.addSheet(l.name, [first], mode: l.mode)
             guard let id = b.sheet.root.panes.first?.id else { return }
-            Self.build(root, at: id, in: &b)
+            Self.build(l.root, at: id, in: &b)
         }
     }
 
@@ -51,31 +52,29 @@ extension WindowState {
         build(c, at: new, in: &b)
     }
 
-    static let layouts: [(name: String, root: PaneNode)] = {
+    struct Layout {
+        let name: String
+        let root: PaneNode
+        let mode: WorkMode
+    }
+
+    static let layouts: [Layout] = {
         func p(_ k: PaneKind) -> PaneNode { .pane(Pane.new(k)) }
         func split(_ axis: PaneAxis, _ f: Double, _ a: PaneNode, _ b: PaneNode) -> PaneNode { .split(id: 0, axis: axis, fraction: f, first: a, second: b) }
-        var out: [(name: String, root: PaneNode)] = Workbook.standard.sheets.map { ($0.name, $0.root) }
-        if !out.contains(where: { $0.name == "Replay" }) {
-            out.append(("Replay", split(.row, 0.42, p(.classifica), split(.column, 0.42, p(.auto), split(.column, 0.5, p(.telemetria), split(.row, 0.5, p(.cerchio), p(.cronaca)))))))
-        }
-        out.append(("Traces and track map", split(.row, 0.68, p(.tracce), split(.column, 0.55, p(.mappa), p(.valori)))))
-        out.append(("Four panels", split(.row, 0.5, split(.column, 0.5, p(.tracce), p(.andamento)), split(.column, 0.5, p(.mappa), p(.giri)))))
+        var out: [Layout] = Workbook.standard.sheets.map { Layout(name: $0.name, root: $0.root, mode: $0.mode) }
+        out.append(Layout(name: "Traces and track map", root: split(.row, 0.68, p(.tracce), split(.column, 0.55, p(.mappa), p(.valori))), mode: .lap))
+        out.append(Layout(name: "Four panels", root: split(.row, 0.5, split(.column, 0.5, p(.tracce), p(.andamento)), split(.column, 0.5, p(.mappa), p(.giri))), mode: .lap))
         return out
     }()
 
     func sheetItems() -> [DeskItem] {
         [DeskItem("New sheet", detail: "⌘T", icon: "plus") { self.newSheet() }, .separator]
-            + Self.layoutGroups.flatMap { title, names -> [DeskItem] in
-                [.title(title)] + Self.layouts.filter { names.contains($0.name) }.map { l in
-                    DeskItem(l.name, icon: "rectangle.split.3x1") { self.addLayout(l.name, l.root) }
+            + (WorkMode.main + [.any]).flatMap { m -> [DeskItem] in
+                [.title(m == .any ? "Every mode" : m.title)] + Self.layouts.filter { $0.mode == m }.map { l in
+                    DeskItem(l.name, icon: "rectangle.split.3x1") { self.addLayout(l) }
                 }
             }
     }
-
-    private static let layoutGroups: [(String, [String])] = [
-        ("Single laps", ["Lap", "Driving", "Energy", "Traces and track map"]), ("Qualifying: one-lap pace", ["Qualifying", "Setup"]),
-        ("Race and long runs", ["Race", "Strategy"]), ("Any session", ["Session", "Replay", "Four panels"]),
-    ]
 
     // MARK: Voci di un pannello
 

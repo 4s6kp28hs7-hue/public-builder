@@ -128,7 +128,7 @@ struct CommandPalette: View {
         .font(Theme.body)
         .padding(.horizontal, 8)
         .frame(height: 22)
-        .background(on ? Theme.pick : .clear, in: RoundedRectangle(cornerRadius: 4))
+        .background(on ? Theme.pick : .clear, in: RoundedRectangle(cornerRadius: Theme.soft))
         .contentShape(Rectangle())
     }
 
@@ -142,8 +142,13 @@ struct CommandPalette: View {
     private func build() -> [PaletteItem] {
         let window = window
         let vm = vm
-        var out: [PaletteItem] = window.book.sheets.enumerated().map { i, s in
-            PaletteItem(s.name, detail: i < 9 ? "Sheet · ⌘\(i + 1)" : "Sheet", icon: "rectangle.split.3x1", id: "sheet/\(s.id)") { window.select(s.id) }
+        let near: [Int] = window.sheets.map { $0.id }
+        var out: [PaletteItem] = window.book.sheets.map { s in
+            let key: String = near.firstIndex(of: s.id).flatMap { $0 < 9 ? " · ⌘\($0 + 1)" : nil } ?? ""
+            return PaletteItem(s.name, detail: s.mode.title + " sheet" + key, icon: "rectangle.split.3x1", id: "sheet/\(s.id)") { window.select(s.id) }
+        }
+        for (i, m) in WorkMode.main.enumerated() {
+            out.append(PaletteItem("Go to \(m.title)", detail: "Mode · ⌥⌘\(i + 1)", icon: "square.grid.2x2", id: "mode/\(m.rawValue)") { window.go(m) })
         }
         out += [
             PaletteItem("Open session", detail: "Command · ⌘O", icon: "calendar") { window.showSessions = true },
@@ -170,7 +175,7 @@ struct CommandPalette: View {
             out.append(PaletteItem("Panel: \(k.title)", detail: "Add on the right", icon: "rectangle.split.2x1", id: "pane/\(k.rawValue)") { window.split(nil, .row, k) })
         }
         for l in WindowState.layouts {
-            out.append(PaletteItem("Layout: \(l.name)", detail: "New sheet", icon: "rectangle.split.3x1", id: "layout/\(l.name)") { window.addLayout(l.name, l.root) })
+            out.append(PaletteItem("Layout: \(l.name)", detail: "New sheet", icon: "rectangle.split.3x1", id: "layout/\(l.name)") { window.addLayout(l) })
         }
         for t in Term.allCases {
             out.append(PaletteItem("What is: \(t.info.name)", detail: "Guide", icon: "character.book.closed", id: "term/\(t.rawValue)") { window.desk.panel = .howTo(t.info.name) })

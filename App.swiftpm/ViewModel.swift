@@ -17,8 +17,10 @@ final class FocusModel: ObservableObject {
     @Published var range: ClosedRange<Double>?
     @Published var label: String?
     @Published var kind: ZoneKind?
+    private(set) var glides = false                 // i salti si vedono scorrere; rotella, pinza e trascinamento seguono la mano
 
-    func reset() {
+    func reset(glides smooth: Bool = true) {
+        glides = smooth
         range = nil
         label = nil
     }
@@ -29,6 +31,7 @@ final class FocusModel: ObservableObject {
         let lo = max(0, r.lowerBound)
         let hi = min(length, r.upperBound)
         if hi - lo > 50 {
+            glides = true
             range = lo...hi
             self.label = label
             return true
@@ -36,16 +39,18 @@ final class FocusModel: ObservableObject {
         return false
     }
 
-    func zoom(by factor: Double, at anchor: Double? = nil, length: Double) {
+    func zoom(by factor: Double, at anchor: Double? = nil, length: Double, glides smooth: Bool = false) {
         let r = range ?? (0...length)
         let a = anchor ?? (r.lowerBound + r.upperBound) / 2
-        guard let new = PlotMath.zoom(r, factor: factor, anchor: a, length: length) else { return reset() }
+        guard let new = PlotMath.zoom(r, factor: factor, anchor: a, length: length) else { return reset(glides: smooth) }
+        glides = smooth
         range = new
         label = "Zoom"
     }
 
     func pan(by meters: Double, length: Double) {
         guard let r = range else { return }
+        glides = false
         range = PlotMath.pan(r, by: meters, length: length)
         label = "Zoom"
     }

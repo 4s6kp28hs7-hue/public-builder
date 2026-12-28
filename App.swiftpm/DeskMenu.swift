@@ -242,9 +242,9 @@ extension View {
     /// Il riquadro di menu, schede e finestre: quasi nero, bordo di un punto, ombra appena accennata.
     func deskFrame() -> some View {
         self.background(Theme.menu)
-            .clipShape(RoundedRectangle(cornerRadius: 5))
-            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Theme.edge, lineWidth: 1).allowsHitTesting(false))
-            .background(RoundedRectangle(cornerRadius: 5).fill(Color.black).shadow(color: .black, radius: 4, y: 2))
+            .clipShape(RoundedRectangle(cornerRadius: Theme.radius))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(Theme.edge, lineWidth: 1).allowsHitTesting(false))
+            .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Color.black).shadow(color: .black.opacity(0.8), radius: 10, y: 4))
     }
 }
 
@@ -417,7 +417,7 @@ private struct DeskMenuRow: View {
         .padding(.leading, 5)
         .padding(.trailing, 9)
         .frame(height: item.height)
-        .background(on && item.enabled ? Theme.pick : Color.clear, in: RoundedRectangle(cornerRadius: 3))
+        .background(on && item.enabled ? Theme.pick : Color.clear, in: RoundedRectangle(cornerRadius: Theme.soft))
         .padding(.horizontal, 4)
         .contentShape(Rectangle())
     }
@@ -490,7 +490,7 @@ struct DeskMenuButton<Face: View>: View {
             face
                 .padding(.horizontal, 4)
                 .frame(minHeight: 20)
-                .background(Color.white.opacity(hover ? 0.09 : 0), in: RoundedRectangle(cornerRadius: 3))
+                .background(Color.white.opacity(hover ? 0.09 : 0), in: RoundedRectangle(cornerRadius: Theme.soft))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

@@ -261,12 +261,15 @@ private struct CursorValues: View {
     }
 
     private var byDriver: [DeskColumn] {
-        [DeskColumn(title: "", width: 32, leading: true)] + quantities.map { DeskColumn(title: $0.title, width: $0.width, term: $0.term, rank: $0.rank) }
+        [DeskColumn(title: "", width: max(32, cmp.traces.map { nameWidth($0.name + " D") }.max() ?? 0), leading: true)] + quantities.map { DeskColumn(title: $0.title, width: $0.width, term: $0.term, rank: $0.rank) }
     }
 
     private var byQuantity: [DeskColumn] {
-        [DeskColumn(title: "", width: 82, leading: true)] + cmp.traces.map { DeskColumn(title: $0.name, width: 50) }
+        [DeskColumn(title: "", width: 82, leading: true)] + cmp.traces.map { DeskColumn(title: $0.name, width: max(50, nameWidth($0.name))) }
     }
+
+    /// Un giro ospite ha una sigla più lunga: la colonna si allarga invece di tagliarla.
+    private func nameWidth(_ s: String) -> CGFloat { DeskMetrics.width(s, size: 11, weight: .bold) + 2 }
 
     var body: some View {
         if !DeskTableLayout.fits(byDriver, in: width), DeskTableLayout(byQuantity, width: width).total <= width {

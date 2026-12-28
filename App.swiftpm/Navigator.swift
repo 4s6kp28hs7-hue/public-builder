@@ -12,15 +12,28 @@ struct Navigator: View {
     var body: some View {
         SpoilerWatch(replay: window.replay) { covered in list(covered) }
             .font(Theme.small.monospacedDigit())
-            .background(Theme.window)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("navigator")
     }
 
+    /// In gara conta l'arrivo, non il giro migliore. A gara in corso non c'è ancora: resta l'elenco dei giri.
+    private var finish: [Int: RaceFinish.Place] {
+        guard window.mode == .race, vm.isRace, let end = vm.session?.date_end, end < Date() else { return [:] }
+        return RaceFinish.places(vm.gaps)
+    }
+
+    private func ordered(_ covered: Bool, _ finish: [Int: RaceFinish.Place]) -> [Driver] {
+        if covered { return vm.drivers.sorted { $0.driver_number < $1.driver_number } }
+        if finish.isEmpty { return vm.drivers }
+        func place(_ d: Driver) -> Int { finish[d.driver_number]?.place ?? 100 + d.driver_number }
+        return vm.drivers.sorted { place($0) < place($1) }
+    }
+
     private func list(_ covered: Bool) -> some View {
-        let drivers: [Driver] = covered ? vm.drivers.sorted { $0.driver_number < $1.driver_number } : vm.drivers
+        let finish: [Int: RaceFinish.Place] = covered ? [:] : self.finish
+        let drivers: [Driver] = ordered(covered, finish)
         return ScrollView {
-            LazyVStack(spacing: 0) {
+            LazyVStack(spacing: 1) {
                 NavTitle(title: "Comparing", detail: vm.selected.isEmpty ? "" : "\(vm.selected.count) of \(Tune.maxTelemetryDrivers)")
                 if vm.selected.isEmpty { PaneNote(text: vm.session == nil ? "Open a session with ⌘O." : "Click a driver below.") }
                 // Identificativi diversi nei due elenchi: con gli stessi SwiftUI fa sparire delle righe
@@ -28,9 +41,9 @@ struct Navigator: View {
                     ComparedRow(vm: vm, driver: d, index: i, width: width, covered: covered)
                 }
                 if vm.session != nil { AddLapRow(window: window, full: vm.selected.count >= Tune.maxTelemetryDrivers) }
-                NavTitle(title: "Drivers", detail: covered ? "times hidden" : "best lap")
+                NavTitle(title: finish.isEmpty ? "Drivers" : "Race order", detail: covered ? "times hidden" : finish.isEmpty ? "best lap" : "at the flag, on track")
                 ForEach(Array(drivers.enumerated()), id: \.element.id) { i, d in
-                    DriverRow(window: window, vm: vm, driver: d, place: i + 1, width: width, covered: covered)
+                    DriverRow(window: window, vm: vm, driver: d, place: i + 1, width: width, covered: covered, race: finish.isEmpty ? nil : finish[d.driver_number]?.text ?? "–")
                 }
             }
         }
@@ -77,9 +90,8 @@ private struct NavTitle: View {
         }
         .lineLimit(1)
         .padding(.horizontal, 8)
-        .frame(height: Theme.row)
+        .frame(height: Theme.row + 3)
         .background(Theme.header)
-        .overlay(alignment: .bottom) { HLine() }
     }
 }
 
@@ -95,23 +107,35 @@ private struct ComparedRow: View {
     private func time(_ d: Driver) -> Double? { vm.chosenLap[d.driver_number].flatMap { vm.lap($0, of: d)?.lap_duration } }
 
     private var gap: String {
-        guard index > 0 else { return "ref." }
+        guard index > 0 else { return "reference" }
         guard let t = time(driver), let r = vm.selected.first.flatMap(time) else { return "–" }
         return fmtSigned(t - r)
     }
 
     var body: some View {
-        HStack(spacing: 3) {
-            DriverSwatch(vm: vm, driver: driver, color: vm.color(for: driver))
-            Text(driver.label).fontWeight(.bold).foregroundStyle(vm.color(for: driver)).minimumScaleFactor(0.75).frame(width: driver.isGuest ? 48 : 30, alignment: .leading)
-            if !covered {
-                DeskMenuButton("lap.\(driver.label)", items: laps) { MenuLabel("L\(lap ?? 0)") }
-                if width >= (driver.isGuest ? 228 : 210), let n = lap { TyreLetter(compound: vm.compound(lap: n, of: driver)) }
+        HStack(spacing: 4) {
+            Capsule().fill(vm.color(for: driver)).frame(width: 3, height: 26)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 2) {
+                    Text(driver.label).font(Theme.body.weight(.bold)).foregroundStyle(vm.color(for: driver)).minimumScaleFactor(0.75)
+                    DriverSwatch(vm: vm, driver: driver, color: vm.color(for: driver))
+                }
+                .frame(height: 17)
+                if !covered {
+                    HStack(spacing: 2) {
+                        DeskMenuButton("lap.\(driver.label)", items: laps) { MenuLabel("L\(lap ?? 0)") }.padding(.leading, -4)
+                        if let n = lap { TyreLetter(compound: vm.compound(lap: n, of: driver)) }
+                    }
+                    .frame(height: 17)
+                }
             }
             Spacer(minLength: 2)
             if !covered {
-                Text(time(driver).map(fmtLap) ?? "–").foregroundStyle(Theme.text).fixedSize()
-                if width >= (driver.isGuest ? 262 : 244) { Text(gap).foregroundStyle(Theme.dim).frame(width: 44, alignment: .trailing) }
+                VStack(alignment: .trailing, spacing: 0) {
+                    Text(time(driver).map(fmtLap) ?? "–").font(Theme.body.weight(.semibold).monospacedDigit()).foregroundStyle(Theme.text).frame(height: 17)
+                    Text(gap).foregroundStyle(Theme.dim).frame(height: 17)
+                }
+                .fixedSize()
             }
             Button { vm.toggle(driver) } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).frame(width: 18, height: 20).contentShape(Rectangle()) }
                 .buttonStyle(.plain)
@@ -120,9 +144,9 @@ private struct ComparedRow: View {
                 .accessibilityIdentifier("remove.\(driver.label)")
         }
         .lineLimit(1)
-        .padding(.leading, 4)
+        .padding(.leading, 8)
         .padding(.trailing, 2)
-        .frame(height: Theme.row + 2)
+        .frame(height: covered ? 28 : 38)
         .deskContext { driverMenu(vm, driver) }
     }
 
@@ -151,6 +175,7 @@ private struct DriverRow: View {
     let place: Int
     let width: CGFloat
     let covered: Bool
+    let race: String?                   // distacco all'arrivo, quando si guarda la gara
 
     var body: some View {
         let on: Bool = vm.selected.contains(driver)
@@ -166,6 +191,7 @@ private struct DriverRow: View {
 
     private func spoken(_ best: Lap?) -> String {
         let name: String = driver.full_name ?? driver.label
+        if let race { return "\(place), \(name), \(race)" }
         return covered ? name : "\(place), \(name), \(best?.lap_duration.map(fmtLap) ?? "no valid lap")"
     }
 
@@ -178,19 +204,21 @@ private struct DriverRow: View {
     private func face(_ best: Lap?) -> some View {
         HStack(spacing: 5) {
             Text(covered ? "\(driver.driver_number)" : "\(place)").foregroundStyle(Theme.dim).frame(width: 16, alignment: .trailing)
-            Rectangle().fill(vm.color(for: driver)).frame(width: 3, height: 12)
+            Capsule().fill(vm.color(for: driver)).frame(width: 3, height: 12)
             Text(driver.label).fontWeight(.semibold).foregroundStyle(Theme.text).frame(width: 32, alignment: .leading)
             if width >= 320 { Text(driver.full_name ?? "").foregroundStyle(Theme.dim).frame(maxWidth: .infinity, alignment: .leading) }
-            if !covered, width >= 200, let best { TyreLetter(compound: vm.compound(lap: best.lap_number, of: driver)) }
+            if race == nil, !covered, width >= 200, let best { TyreLetter(compound: vm.compound(lap: best.lap_number, of: driver)) }
             Spacer(minLength: 2)
-            if !covered {
+            if let race {
+                Text(race).foregroundStyle(place == 1 ? Theme.text : Theme.dim).fixedSize()
+            } else if !covered {
                 Text(best?.lap_duration.map(fmtLap) ?? "–").foregroundStyle(Theme.text).fixedSize()
                 if width >= 214 { Text(gap).foregroundStyle(Theme.dim).frame(width: 46, alignment: .trailing) }
             }
         }
         .lineLimit(1)
-        .padding(.horizontal, 6)
-        .frame(height: Theme.row)
+        .padding(.horizontal, 8)
+        .frame(height: Theme.row + 1)
     }
 
     private func menu() -> [DeskItem] {

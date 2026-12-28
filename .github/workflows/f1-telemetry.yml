@@ -143,6 +143,7 @@ jobs:
           shoot finestra 60 "$BIG" 30-finestra
           shoot anni 60 "$BIG" 31-anni
           shoot aggiungi 45 "$BIG" 32-aggiungi
+          shoot modo 20 "$BIG" 33-modo-gara
           shoot pari 60 "$BIG" 27-pari-gomma
           shoot replay 70 "$BIG" 22-replay
           # La diretta contro un finto OpenF1 che ritrasmette Abu Dhabi: tools/finta.py

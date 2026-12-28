@@ -54,3 +54,25 @@ enum RaceGaps {
         }
     }
 }
+
+// MARK: - L'ordine d'arrivo
+
+enum RaceFinish {
+    struct Place: Equatable {
+        let place: Int
+        let text: String                // distacco dal primo, oppure i giri fatti da chi ne ha meno
+    }
+
+    /// Dai passaggi sul traguardo: chi ha fatto più giri, poi chi è arrivato prima. È l'ordine in pista, senza penalità date dopo.
+    static func places(_ gaps: [Int: [GapPoint]]) -> [Int: Place] {
+        let last: [(driver: Int, end: GapPoint)] = gaps.compactMap { d, g in g.max { $0.lap < $1.lap }.map { (d, $0) } }
+        guard let laps = last.map({ $0.end.lap }).max() else { return [:] }
+        let order = last.sorted { ($1.end.lap, $0.end.position, $0.driver) < ($0.end.lap, $1.end.position, $1.driver) }
+        var out: [Int: Place] = [:]
+        for (i, r) in order.enumerated() {
+            let gap: String = String(format: "+%.3f", locale: Locale(identifier: "en_US_POSIX"), r.end.gap)
+            out[r.driver] = Place(place: i + 1, text: i == 0 || r.end.lap < laps ? "\(r.end.lap) laps" : gap)
+        }
+        return out
+    }
+}

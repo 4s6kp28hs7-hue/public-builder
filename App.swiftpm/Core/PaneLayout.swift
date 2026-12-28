@@ -83,7 +83,8 @@ extension PaneNode {
                       first: a.resizing(split, to: fraction), second: b.resizing(split, to: fraction))
     }
 
-    func place(in r: PaneRect) -> (panes: [PlacedPane], dividers: [PlacedDivider]) {
+    /// `gap`: lo spazio tra due pannelli, che è anche la maniglia per ridimensionarli.
+    func place(in r: PaneRect, gap: Double = 1) -> (panes: [PlacedPane], dividers: [PlacedDivider]) {
         switch self {
         case .pane(let p): return ([PlacedPane(pane: p, rect: r)], [])
         case .split(let id, let axis, let f, let a, let b):
@@ -92,19 +93,19 @@ extension PaneNode {
             let cut = total < 2 * Self.minSize ? total / 2 : min(max(total * f, Self.minSize), total - Self.minSize)
             var ra = r, rb = r, line = r
             if axis == .row {
-                ra.width = max(cut - 0.5, 0)
-                rb.x = r.x + cut + 0.5
-                rb.width = max(total - cut - 0.5, 0)
-                line.x = r.x + cut - 0.5
-                line.width = 1
+                ra.width = max(cut - gap / 2, 0)
+                rb.x = r.x + cut + gap / 2
+                rb.width = max(total - cut - gap / 2, 0)
+                line.x = r.x + cut - gap / 2
+                line.width = gap
             } else {
-                ra.height = max(cut - 0.5, 0)
-                rb.y = r.y + cut + 0.5
-                rb.height = max(total - cut - 0.5, 0)
-                line.y = r.y + cut - 0.5
-                line.height = 1
+                ra.height = max(cut - gap / 2, 0)
+                rb.y = r.y + cut + gap / 2
+                rb.height = max(total - cut - gap / 2, 0)
+                line.y = r.y + cut - gap / 2
+                line.height = gap
             }
-            let pa = a.place(in: ra), pb = b.place(in: rb)
+            let pa = a.place(in: ra, gap: gap), pb = b.place(in: rb, gap: gap)
             return (pa.panes + pb.panes, [PlacedDivider(id: id, axis: axis, rect: line, parent: r)] + pa.dividers + pb.dividers)
         }
     }
@@ -125,6 +126,21 @@ struct Sheet: Codable, Equatable, Identifiable {
     let id: Int
     var name: String
     var root: PaneNode
+    var mode: WorkMode
+
+    init(id: Int, name: String, root: PaneNode, mode: WorkMode? = nil) {
+        self.id = id
+        self.name = name
+        self.root = root
+        self.mode = mode ?? WorkMode.of(root.panes.map { $0.kind })
+    }
+
+    /// Nei fogli salvati prima della build 27 il modo non c'è: lo dicono i pannelli.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(id: try c.decode(Int.self, forKey: .id), name: try c.decode(String.self, forKey: .name),
+                  root: try c.decode(PaneNode.self, forKey: .root), mode: (try? c.decodeIfPresent(WorkMode.self, forKey: .mode)) ?? nil)
+    }
 }
 
 /// Tutti i fogli di una finestra. Si salva così com'è.
@@ -134,7 +150,7 @@ struct Workbook: Codable, Equatable {
     private var next: Int                       // prossimo id, mai riusato
     private var language = "en"                 // dei nomi di serie: manca nei file di quando l'app era in italiano
     private var edition: Int? = Workbook.lastEdition   // dei fogli di partenza: chi non li ha cambiati riceve i nuovi
-    static let lastEdition = 2
+    static let lastEdition = 3
 
     var sheet: Sheet { sheets.first { $0.id == current } ?? sheets[0] }
 
@@ -144,7 +160,7 @@ struct Workbook: Codable, Equatable {
 
     /// Mette i pannelli in un foglio nuovo: uno, due affiancati, tre o quattro con il primo più grande.
     @discardableResult
-    mutating func addSheet(_ name: String, _ contents: [Pane], select: Bool = true) -> Int {
+    mutating func addSheet(_ name: String, _ contents: [Pane], mode: WorkMode? = nil, select: Bool = true) -> Int {
         let list = (contents.isEmpty ? [Pane(id: 0, kind: .tracce)] : contents).map { fresh($0) }
         var root = PaneNode.pane(list[0])
         if list.count > 1 {
@@ -154,12 +170,12 @@ struct Workbook: Codable, Equatable {
             }
             root = .split(id: newID(), axis: .row, fraction: 0.64, first: root, second: side)
         }
-        return addSheet(name, root: root, select: select)
+        return addSheet(name, root: root, mode: mode, select: select)
     }
 
     @discardableResult
-    private mutating func addSheet(_ name: String, root: PaneNode, select: Bool) -> Int {
-        let s = Sheet(id: newID(), name: name, root: root)
+    private mutating func addSheet(_ name: String, root: PaneNode, mode: WorkMode? = nil, select: Bool) -> Int {
+        let s = Sheet(id: newID(), name: name, root: root, mode: mode)
         sheets.append(s)
         if select { current = s.id }
         return s.id
@@ -171,16 +187,26 @@ struct Workbook: Codable, Equatable {
         sheets[i].name = clean
     }
 
-    /// L'ultimo foglio non si chiude.
-    mutating func closeSheet(_ id: Int) {
+    mutating func setMode(_ id: Int, _ mode: WorkMode) {
+        if let i = sheets.firstIndex(where: { $0.id == id }) { sheets[i].mode = mode }
+    }
+
+    /// I fogli che si vedono in un modo: i suoi, poi quelli che valgono sempre.
+    func sheets(in mode: WorkMode) -> [Sheet] { sheets.filter { $0.mode == mode } + sheets.filter { $0.mode == .any } }
+
+    /// L'ultimo foglio non si chiude. Al suo posto si apre il vicino dello stesso modo, se c'è.
+    mutating func closeSheet(_ id: Int, in shown: WorkMode? = nil) {
         guard sheets.count > 1, let i = sheets.firstIndex(where: { $0.id == id }) else { return }
-        sheets.remove(at: i)
-        if current == id { current = sheets[min(i, sheets.count - 1)].id }
+        let own = sheets.remove(at: i).mode
+        let mode = own == .any ? shown ?? own : own             // un foglio di tutti i modi lascia in quello che si guardava
+        guard current == id else { return }
+        let next = sheets[i...].first { $0.mode == mode } ?? sheets[..<i].last { $0.mode == mode } ?? sheets[min(i, sheets.count - 1)]
+        current = next.id
     }
 
     mutating func duplicate(_ id: Int) {
         guard let s = sheets.first(where: { $0.id == id }) else { return }
-        addSheet(s.name + " copy", root: renumber(s.root), select: true)
+        addSheet(s.name + " copy", root: renumber(s.root), mode: s.mode, select: true)
     }
 
     // MARK: Pannelli del foglio aperto
@@ -265,11 +291,12 @@ struct Workbook: Codable, Equatable {
             ("Driving", row(0.55, col(0.62, p(.tracce, ["speed", "accel", "throttle"]), p(.confronto)),
                           col(0.5, p(.dispersione, x: "speed", y: "accel"), p(.istogramma, ["throttle"])))),
             ("Energy", col(0.62, p(.tracce, ["speed", "throttle", "rpm", "gear"]), row(0.5, p(.energia), p(.spinta)))),
-            ("Race", row(0.6, col(0.55, p(.distacchi), p(.andamento)), col(0.6, p(.ritmo, ["clear", "stops"]), p(.passo)))),
+            ("Gaps and pace", row(0.6, col(0.55, p(.distacchi), p(.andamento)), col(0.6, p(.ritmo, ["clear", "stops"]), p(.passo)))),
             ("Strategy", row(0.58, col(0.58, p(.ritmo, ["clear", "stops"]), p(.soste)), col(0.66, p(.gomme), p(.passo)))),
-            ("Qualifying", row(0.6, p(.qualifica), col(0.5, p(.settori), p(.sintesi)))),
+            ("Best laps", row(0.6, p(.qualifica), col(0.5, p(.settori), p(.sintesi)))),
             ("Setup", row(0.5, p(.aero), p(.velocita))),
             ("Session", p(.contesto)),
+            ("Replay", row(0.46, col(0.74, p(.classifica), p(.cronaca)), col(0.45, p(.auto), row(0.46, p(.telemetria), p(.cerchio))))),
         ]
         for (name, root) in list { w.addSheet(name, root: w.renumber(root), select: false) }
         w.current = w.sheets[0].id
@@ -289,17 +316,25 @@ extension Workbook {
         if try c.decodeIfPresent(String.self, forKey: .language) == nil {
             for i in sheets.indices { sheets[i].name = Self.english(sheets[i].name) }
         }
-        if (try c.decodeIfPresent(Int.self, forKey: .edition) ?? 1) < 2 { renewSheets() }
+        renewSheets(from: try c.decodeIfPresent(Int.self, forKey: .edition) ?? 1)
     }
 
     /// Edizione 2: "Pace and degradation" era un doppione e la previsione di gara non dipendeva dalla pista. Si rifanno solo
     /// Race e Strategy, e solo se hanno ancora i pannelli di serie: un foglio cambiato dall'utente non si tocca.
-    private mutating func renewSheets() {
-        let old: [String: [[PaneKind]]] = ["Race": [[.distacchi, .andamento, .passo]], "Strategy": [[.ritmo, .soste, .gomme, .previsione]]]
+    /// Edizione 3: i nomi non ripetono quello del modo, e nel replay il cerchio ha più posto.
+    private mutating func renewSheets(from edition: Int) {
+        guard edition < 3 else { return }
+        var old: [String: [[PaneKind]]] = ["Replay": [[.classifica, .auto, .telemetria, .cerchio, .cronaca], [.classifica, .auto, .cerchio, .cronaca]]]
+        if edition < 2 {
+            old["Race"] = [[.distacchi, .andamento, .passo]]
+            old["Strategy"] = [[.ritmo, .soste, .gomme, .previsione]]
+        }
+        let names = ["Race": "Gaps and pace", "Qualifying": "Best laps"]
         for i in sheets.indices {
-            guard let shapes = old[sheets[i].name], shapes.contains(sheets[i].root.panes.map { $0.kind }),
-                  let new = Self.standard.sheets.first(where: { $0.name == sheets[i].name }) else { continue }
-            sheets[i].root = renumber(new.root)
+            let name = names[sheets[i].name] ?? sheets[i].name
+            guard let new = Self.standard.sheets.first(where: { $0.name == name }) else { continue }
+            if old[sheets[i].name]?.contains(sheets[i].root.panes.map { $0.kind }) == true { sheets[i].root = renumber(new.root) }
+            if sheets[i].root.panes.map({ $0.kind }) == new.root.panes.map({ $0.kind }) { sheets[i].name = name }
         }
     }
 

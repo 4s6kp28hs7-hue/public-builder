@@ -10,7 +10,9 @@ final class WindowState: ObservableObject {
     let replay = ReplayModel()
     let desk = Desk()                               // menu, schede e finestre interne
 
-    @Published var book: Workbook
+    @Published var book: Workbook { didSet { noteMode() } }
+    @Published private(set) var lastMode = WorkMode.lap
+    private(set) var lastSheet: [WorkMode: Int] = [:]
     @Published var active: Int?                     // pannello su cui agiscono i comandi
     @Published var maximised: Int?
     @Published var showSidebar = true
@@ -40,6 +42,14 @@ final class WindowState: ObservableObject {
         book = UserDefaults.standard.data(forKey: Self.key).flatMap(Self.read) ?? .standard
         vm.onTelemetry = { [weak self] in self?.show(.tracce) }
         assistant.window = self
+        noteMode()                                              // in `init` didSet non parte
+    }
+
+    private func noteMode() {
+        let s: Sheet = book.sheet
+        guard s.mode != .any else { return }
+        lastSheet[s.mode] = s.id
+        if lastMode != s.mode { lastMode = s.mode }
     }
 
     func save() {
@@ -86,14 +96,16 @@ final class WindowState: ObservableObject {
     /// Va al primo foglio con quel pannello, se quello aperto non ce l'ha.
     func show(_ kind: PaneKind) {
         if !book.sheet.root.panes.contains(where: { $0.kind == kind }) {
-            if let s = book.sheets.first(where: { $0.root.panes.contains { $0.kind == kind } }) {
+            let has: (Sheet) -> Bool = { s in s.root.panes.contains { $0.kind == kind } }
+            if let s = sheets.first(where: has) ?? book.sheets.first(where: has) {
                 select(s.id)
             } else {
                 let ofReplay: Bool = [.classifica, .auto, .cerchio, .cronaca, .telemetria].contains(kind)
                 if ofReplay, let l = Self.layouts.first(where: { $0.name == "Replay" }) {
-                    addLayout(l.name, l.root)       // i quattro pannelli del replay stanno insieme
+                    addLayout(l)                    // i pannelli del replay stanno insieme
                 } else {
-                    edit { $0.addSheet(kind.title, [Pane.new(kind)]) }
+                    let mode: WorkMode = kind.mode ?? self.mode
+                    edit { $0.addSheet(kind.title, [Pane.new(kind)], mode: mode) }
                 }
             }
         }
@@ -114,7 +126,8 @@ final class WindowState: ObservableObject {
 
     func newSheet() {
         maximised = nil
-        edit { $0.addSheet("Sheet \($0.sheets.count + 1)", [Pane.new(.tracce)]) }
+        let mode: WorkMode = self.mode
+        edit { $0.addSheet("Sheet \($0.sheets.count + 1)", [Pane.new(mode.starter)], mode: mode) }
         renaming = book.current
     }
 
@@ -143,7 +156,7 @@ final class WindowState: ObservableObject {
 
     func zoom(by factor: Double) {
         guard let cmp = vm.comparison else { return }
-        vm.focus.zoom(by: factor, at: vm.cursor.value, length: cmp.length)
+        vm.focus.zoom(by: factor, at: vm.cursor.value, length: cmp.length, glides: true)
     }
 }
 
@@ -243,8 +256,7 @@ private struct WorkbenchView: View {
             let under: CGFloat = g.safeAreaInsets.bottom < 40 ? g.safeAreaInsets.bottom : 0
             VStack(spacing: 0) {
                 TopBar(window: window, vm: vm)
-                HLine()
-                ToolRow(window: window, vm: vm, focus: vm.focus, replay: window.replay)
+                SheetBar(window: window, vm: vm)
                 HLine()
                 middle(c, g.size.width)
                 ReplayBar(window: window, replay: window.replay).zIndex(1)     // la sua etichetta esce sopra la barra
@@ -269,30 +281,26 @@ private struct WorkbenchView: View {
     private func middle(_ c: Columns, _ width: CGFloat) -> some View {
         HStack(spacing: 0) {
             if window.showSidebar && !c.compact {
-                Navigator(window: window, vm: vm, width: c.side).frame(width: c.side)
+                Navigator(window: window, vm: vm, width: c.side).frame(width: c.side).deskCard()
                 sideEdge(c)
             }
             PaneArea(window: window, vm: vm)
             if window.showAssistant && !c.floats {
                 chatEdge(c)
-                AssistantView(window: window, assistant: window.assistant).frame(width: c.chat)
+                AssistantView(window: window, assistant: window.assistant).frame(width: c.chat).deskCard()
             }
         }
+        .padding(Theme.gap)
         .overlay(alignment: .leading) {
             if window.showSidebar && c.compact {
                 let w: CGFloat = min(c.side, width - 40)
-                HStack(spacing: 0) {
-                    Navigator(window: window, vm: vm, width: w).frame(width: w)
-                    VLine()
-                }
+                Navigator(window: window, vm: vm, width: w).frame(width: w).deskCard().shadow(color: .black, radius: 12).padding(Theme.gap)
             }
         }
         .overlay(alignment: .trailing) {
             if window.showAssistant && c.floats {
-                HStack(spacing: 0) {
-                    VLine()
-                    AssistantView(window: window, assistant: window.assistant).frame(width: min(c.chat, width))
-                }
+                AssistantView(window: window, assistant: window.assistant).frame(width: min(c.chat, width - 2 * Theme.gap))
+                    .deskCard().shadow(color: .black, radius: 12).padding(Theme.gap)
             }
         }
     }
@@ -305,6 +313,15 @@ private struct WorkbenchView: View {
     private func chatEdge(_ c: Columns) -> some View {
         EdgeHandle(id: "edge.assistant", label: "Engineer width", width: c.chat, range: WindowState.chatRange.lowerBound...c.chatMax,
                    start: WindowState.chat, grows: -1, change: { window.chatWidth = $0 }, done: { window.saveWidths() })
+    }
+}
+
+extension View {
+    /// Un riquadro staccato dagli altri: colonna dei piloti, pannelli, ingegnere.
+    func deskCard(_ border: Color = Color.white.opacity(0.07)) -> some View {
+        self.background(Theme.panel)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.radius))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(border, lineWidth: 1).allowsHitTesting(false))
     }
 }
 
@@ -322,12 +339,13 @@ private struct EdgeHandle: View {
     @State private var from: CGFloat?
 
     var body: some View {
-        VLine()
+        Color.clear
+            .frame(width: Theme.gap)
             .overlay {
-                Rectangle()
+                Capsule()
                     .fill(hover || from != nil ? Theme.accent : Color.clear)
                     .frame(width: 2)
-                    .frame(width: 11)
+                    .frame(width: 12)
                     .contentShape(Rectangle())
                     .onHover { hover = $0 }
                     .onTapGesture(count: 2) { set(start) }
@@ -362,7 +380,7 @@ private struct EdgeHandle: View {
     }
 }
 
-// MARK: - Barra in alto: sessione e fogli
+// MARK: - Barra in alto: sessione e modo
 
 private struct TopBar: View {
     @ObservedObject var window: WindowState
@@ -383,13 +401,13 @@ private struct TopBar: View {
             }
             .buttonStyle(BarButtonStyle())
             .accessibilityIdentifier("bar.session")
-            VLine().frame(height: 18)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 1) {
-                    ForEach(window.book.sheets) { SheetTab(window: window, sheet: $0) }
-                    DeskIconMenu(icon: "plus", label: "New sheet", id: "bar.newsheet", items: { window.sheetItems() })
-                }
+            Spacer(minLength: 6)
+            if window.compact {
+                DeskMenuButton("bar.mode", items: { window.modeItems() }) { MenuLabel(window.mode.title) }
+            } else {
+                ModePicker(window: window)
             }
+            Spacer(minLength: 6)
             Button { window.showPalette = true } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "magnifyingglass")
@@ -412,6 +430,33 @@ private struct TopBar: View {
         .frame(height: Theme.bar)
         .containerCornerOffset(.leading, sizeToFit: true)       // lascia il posto ai pulsanti della finestra
         .containerCornerOffset(.trailing, sizeToFit: true)
+        .background(Theme.header)
+    }
+}
+
+/// I fogli del modo scelto e, accanto, i comandi del tratto in vista.
+private struct SheetBar: View {
+    @ObservedObject var window: WindowState
+    @ObservedObject var vm: ViewModel
+
+    var body: some View {
+        let list: [Sheet] = window.sheets
+        // Lo spazio che servono i fogli, non di più: il resto è dei comandi
+        let room: CGFloat = list.reduce(30) { $0 + (window.renaming == $1.id ? 116 : max(DeskMetrics.width($1.name, size: 12, weight: .semibold), 10) + 18) }
+        HStack(spacing: 0) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 2) {
+                    ForEach(list) { SheetTab(window: window, sheet: $0) }
+                    DeskIconMenu(icon: "plus", label: "New sheet", id: "bar.newsheet", items: { window.sheetItems() })
+                }
+            }
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .frame(minWidth: min(110, room), maxWidth: window.compact ? min(room, 170) : room)
+            VLine().frame(height: 16).padding(.horizontal, 6)
+            ToolRow(window: window, vm: vm, focus: vm.focus, replay: window.replay)
+        }
+        .padding(.leading, 6)
+        .frame(height: Theme.tabBar)
         .background(Theme.header)
     }
 }
@@ -439,10 +484,9 @@ private struct SheetTab: View {
                     .onSubmit { done() }
                     .onChange(of: typing) { _, now in if !now { done() } }
             } else {
-                Button { window.select(sheet.id) } label: { Text(sheet.name).lineLimit(1) }
+                Button { window.select(sheet.id) } label: { Text(sheet.name).fontWeight(on ? .semibold : .regular).lineLimit(1).fixedSize() }
                     .buttonStyle(BarButtonStyle(on: on))
                     .foregroundStyle(on ? Theme.text : Theme.dim)
-                    .overlay(alignment: .bottom) { if on { Rectangle().fill(Theme.accent).frame(height: 2) } }
                     .deskContext(menu)
                     .accessibilityIdentifier("sheet.\(sheet.name)")
             }
@@ -452,8 +496,14 @@ private struct SheetTab: View {
     private func menu() -> [DeskItem] {
         [DeskItem("Rename", icon: "pencil") { window.renaming = sheet.id },
          DeskItem("Duplicate", icon: "plus.square.on.square") { window.edit { $0.duplicate(sheet.id) } },
+         .submenu("Show in", icon: "square.grid.2x2", (WorkMode.main + [.any]).map { m in
+             DeskItem(m == .any ? "Every mode" : m.title, checked: m == sheet.mode) { window.edit { $0.setMode(sheet.id, m) } }
+         }),
          .separator,
-         DeskItem("Close sheet", icon: "xmark", enabled: window.book.sheets.count > 1, destructive: true) { window.edit { $0.closeSheet(sheet.id) } }]
+         DeskItem("Close sheet", icon: "xmark", enabled: window.book.sheets.count > 1, destructive: true) {
+             let mode: WorkMode = window.mode
+             window.edit { $0.closeSheet(sheet.id, in: mode) }
+         }]
     }
 
     private func done() {
@@ -473,6 +523,7 @@ private struct ToolRow: View {
 
     var body: some View {
         HStack(spacing: 2) {
+            if !replay.active { SessionHint(mode: window.mode, vm: vm) }
             if window.hasReplayPanes, !window.hasLapPanes, replay.active {
                 ReplayInfoLine(state: replay.state, total: replay.totalLaps, part: replay.partName)
             } else if !window.hasLapPanes {
@@ -492,7 +543,7 @@ private struct ToolRow: View {
                     .buttonStyle(BarButtonStyle()).accessibilityLabel("Zoom in")
                 VLine().frame(height: 14).padding(.horizontal, 4)
                 DeskMenuButton("bar.zones", items: { zoneItems(focus) }) { MenuLabel(focus.kind?.title ?? "Highlight") }
-                if let r = focus.range {
+                if let r = focus.range, !(window.compact && vm.isLoading) {
                     Text(String(format: "%@ %.0f–%.0f m", focus.label ?? "", r.lowerBound, r.upperBound))
                         .monospacedDigit().foregroundStyle(Theme.dim).lineLimit(1).padding(.leading, 8)
                 }
@@ -507,9 +558,8 @@ private struct ToolRow: View {
             }
         }
         .font(Theme.small)
-        .padding(.horizontal, 6)
-        .frame(height: Theme.toolBar)
-        .background(Theme.window)
+        .padding(.trailing, 8)
+        .frame(height: Theme.tabBar)
     }
 }
 
@@ -623,10 +673,15 @@ struct AppCommands: Commands {
                 window?.edit { $0 = .standard }
             }
             Divider()
+            ForEach(WorkMode.main.indices, id: \.self) { i in
+                Button("Go to \(WorkMode.main[i].title)") { window?.go(WorkMode.main[i]) }
+                    .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: [.command, .option])
+            }
+            Divider()
             ForEach(1..<10) { n in
                 Button("Go to sheet \(n)") {
-                    guard let w = window, w.book.sheets.count >= n else { return }
-                    w.select(w.book.sheets[n - 1].id)
+                    guard let w = window, w.sheets.count >= n else { return }
+                    w.select(w.sheets[n - 1].id)
                 }
                 .keyboardShortcut(KeyEquivalent(Character("\(n)")))
             }

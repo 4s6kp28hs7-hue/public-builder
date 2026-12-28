@@ -21,7 +21,8 @@ private enum Guide {
             ("What does it mean?", "Click the name of a quantity, a column or an axis to open its explanation."),
         ]),
         GuideTopic(id: "Fogli e pannelli", name: "Sheets and panels", icon: "rectangle.split.3x1", lines: [
-            ("Sheets", "They are the tabs at the top. “+” creates an empty one or one with a ready-made layout. Right-click: rename, duplicate, close. Double-click: rename."),
+            ("Modes", "Single lap, Qualifying, Race and Replay at the top: each has its own sheets, so one-lap pace and race pace never mix. ⌥⌘1 … ⌥⌘4 switch between them. The Session sheet is in every mode."),
+            ("Sheets", "They are the tabs under the title. “+” creates an empty one or one with a ready-made layout. Right-click: rename, duplicate, move to another mode, close."),
             ("Changing content", "Click the panel's name and choose what to show."),
             ("Splitting", "The button with two boxes, or a right-click on the header, splits right or down and lets you choose the content."),
             ("Moving", "Drag the header onto another panel: near an edge it goes alongside, in the centre they swap."),
@@ -40,7 +41,8 @@ private enum Guide {
         GuideTopic(id: "Tastiera", name: "Keyboard", icon: "keyboard", lines: [
             ("⌘K", "Search commands, drivers and sessions, or type a question."),
             ("⌘O  ⌘R", "Open a session, reload it."),
-            ("⌘1 … ⌘9  ⌘T", "Go to a sheet, create a sheet."),
+            ("⌥⌘1 … ⌥⌘4", "Single lap, Qualifying, Race, Replay."),
+            ("⌘1 … ⌘9  ⌘T", "Go to a sheet of the current mode, create a sheet."),
             ("⌘D  ⇧⌘D", "Split right, split down."),
             ("⇧⌘↩  ⌃⌘W", "Maximise or restore the panel, close it."),
             ("⌘+  ⌘−  ⌘0", "Zoom in, zoom out, whole lap."),
@@ -56,7 +58,7 @@ private enum Guide {
             ("Sharing", "“…”, then “Share image”: portrait, square or wide, ready for social media."),
         ]),
         GuideTopic(id: "Replay", name: "Replay", icon: "play.rectangle", lines: [
-            ("Starting it", "From the bar at the bottom or the Replay menu. The “Replay” layout is in the sheets' “+”."),
+            ("Starting it", "From the bar at the bottom or the Replay menu. The panels are in the Replay mode at the top."),
             ("Moving around", "Drag along the timeline. Space: play or pause. ← →: ten seconds. ⇧← ⇧→: one lap."),
             ("Live", "During a session the same button follows it live, but OpenF1 asks for a paid account: Replay menu, “OpenF1 account…”. The label in the bar says how many seconds you are behind the track; the arrow next to it adds a delay to match your TV. You can pause and go back at any time, then click “LIVE”."),
             ("Live telemetry", "Speed, throttle, brake and gear of the selected drivers at that moment, in the replay as in a live session."),

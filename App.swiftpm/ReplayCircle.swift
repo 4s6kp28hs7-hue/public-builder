@@ -130,7 +130,7 @@ private struct GapCircle: View {
         let rings: [Int?] = l.rings(order.map { $0.angle })
         for (c, r) in zip(order, rings) {
             let must: Bool = picked.contains(c.driver)
-            levels[c.driver] = Double(r ?? (must ? CircleLayout.levels - 1 : 0))
+            levels[c.driver] = Double(r ?? (must ? l.levels - 1 : 0))
             shown[c.driver] = r != nil || must ? 1 : 0
         }
         motion.angle.aim(angles, at: w, rate: rate, jump: calm)
@@ -238,18 +238,24 @@ private struct GapCircle: View {
         let circle = Path(ellipseIn: CGRect(x: p.x - 7, y: p.y - 7, width: 14, height: 14))
         ctx.stroke(circle, with: .color(color), style: StrokeStyle(lineWidth: 1.5, dash: [3, 2]))
         let t = Text(replay.label(c.driver) + "*").font(.system(size: 10, weight: .semibold))
-        ctx.draw(t.foregroundStyle(color), at: l.point(angle, out: -depth))
+        let q = l.point(angle, out: -depth)
+        ctx.fill(Path(CGRect(x: q.x - 14, y: q.y - 6, width: 28, height: 12)), with: .color(Theme.panel.opacity(0.85)))
+        ctx.draw(t.foregroundStyle(color), at: q)
     }
 }
 
 private struct CircleLayout {
-    static let levels = 4                                       // sigle su più file, per non coprirsi
+    let levels: Int                                             // sigle su più file, per non coprirsi
     let centre: CGPoint
     let radius: CGFloat
 
     init(size: CGSize) {
         centre = CGPoint(x: size.width / 2, y: size.height / 2)
-        radius = max(min(size.width, size.height) / 2 - 66, 20)
+        // In un pannello piccolo due file di sigle bastano: conta di più un cerchio largo
+        let side: CGFloat = min(size.width, size.height)
+        // e crescendo non si restringe mai
+        radius = max(side / 2 - 66, min(side / 2 - 40, 120), 20)
+        levels = side / 2 - radius >= 66 ? 4 : 2
     }
 
     /// 0 è in alto; chi è staccato sta in senso antiorario.
@@ -262,7 +268,7 @@ private struct CircleLayout {
     func rings(_ angles: [Double]) -> [Int?] {
         var used: [CGPoint] = []
         return angles.map { a in
-            for k in 0..<Self.levels {
+            for k in 0..<levels {
                 let p = point(a, out: 16 + CGFloat(k) * 13)
                 if !used.contains(where: { abs($0.x - p.x) < 25 && abs($0.y - p.y) < 11 }) {
                     used.append(p)

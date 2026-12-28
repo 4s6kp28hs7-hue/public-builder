@@ -84,9 +84,9 @@ struct PaneArea: View {
             // Finestra stretta o pannello ingrandito: se ne vede uno solo
             let only = window.maximised ?? (window.compact ? window.target : nil)
             let single = sheet.root.panes.first { $0.id == only }
-            let placed = single.map { ([PlacedPane(pane: $0, rect: area)], [PlacedDivider]()) } ?? sheet.root.place(in: area)
+            let placed = single.map { ([PlacedPane(pane: $0, rect: area)], [PlacedDivider]()) } ?? sheet.root.place(in: area, gap: Double(Theme.gap))
             ZStack(alignment: .topLeading) {
-                Theme.line
+                Color.clear
                 ForEach(placed.0) { p in
                     PaneView(window: window, vm: vm, pane: p.pane, size: CGSize(width: p.rect.width, height: p.rect.height))
                         .frame(width: p.rect.width, height: p.rect.height, alignment: .topLeading)
@@ -94,12 +94,29 @@ struct PaneArea: View {
                         .contentShape(Rectangle())
                         .onGeometryChange(for: CGRect.self, of: { proxy in proxy.frame(in: .global) }, action: { new in window.frames[p.id] = new })
                         .offset(x: p.rect.x, y: p.rect.y)
+                        .zIndex(single == nil ? 0 : 1)      // quello che si ingrandisce passa sopra i vicini
                 }
                 ForEach(placed.1) { DividerHandle(window: window, divider: $0) }
             }
+            // Dividere, chiudere, ingrandire: i pannelli scorrono al loro posto. Trascinare un divisorio segue la mano
+            .animation(Motion.move, value: placed.0.map { $0.id })
+            .modifier(Entrance())
+            .id(sheet.id)
             .coordinateSpace(name: "area")
         }
         .clipped()
+    }
+}
+
+/// Un foglio che si apre sale di poco e compare. Quello di prima sparisce subito: due fogli di grafici insieme sarebbero troppo.
+private struct Entrance: ViewModifier {
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .offset(y: shown ? 0 : 8)
+            .onAppear { withAnimation(Motion.move) { shown = true } }
     }
 }
 
@@ -112,14 +129,14 @@ private struct DividerHandle: View {
     var body: some View {
         let r = divider.rect
         let row = divider.axis == .row
-        Rectangle()
+        Capsule()
             .fill(hover || dragging ? Theme.accent : .clear)
             .frame(width: row ? 2 : r.width, height: row ? r.height : 2)
-            .frame(width: row ? 10 : r.width, height: row ? r.height : 10)
+            .frame(width: row ? 12 : r.width, height: row ? r.height : 12)
             .contentShape(Rectangle())
             .onHover { hover = $0 }
             .onTapGesture(count: 2) {                       // doppio clic: a metà
-                window.book.resize(divider.id, to: 0.5)
+                withAnimation(Motion.move) { window.book.resize(divider.id, to: 0.5) }
                 window.save()
             }
             .gesture(
@@ -134,7 +151,7 @@ private struct DividerHandle: View {
                         dragging = false
                         window.save()
                     })
-            .offset(x: row ? r.x - 4.5 : r.x, y: row ? r.y : r.y - 4.5)
+            .offset(x: row ? r.x + r.width / 2 - 6 : r.x, y: row ? r.y : r.y + r.height / 2 - 6)
             .accessibilityHidden(true)
     }
 }
@@ -157,10 +174,9 @@ private struct PaneView: View {
                 .frame(width: room.width, height: room.height, alignment: .topLeading)
                 .clipped()
         }
-        .background(Theme.panel)
         .onHover { hover.on = $0 }
         .overlay { if let drop { DropHint(edge: drop) } }
-        .overlay { if window.active == pane.id { Rectangle().strokeBorder(Theme.accent.opacity(0.6)).allowsHitTesting(false) } }
+        .deskCard(window.active == pane.id ? Theme.accent.opacity(0.65) : Color.white.opacity(0.07))
         .simultaneousGesture(TapGesture().onEnded { if window.active != pane.id { window.active = pane.id } })
         .onDrop(of: [UTType.text], delegate: PaneDrop(window: window, pane: pane.id, size: size, edge: $drop))
         .accessibilityElement(children: .contain)

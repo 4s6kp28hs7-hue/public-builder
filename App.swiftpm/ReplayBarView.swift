@@ -280,8 +280,8 @@ private struct TimelineLabel: View {
             .lineLimit(1)
             .padding(.horizontal, 6)
             .frame(height: 20)
-            .background(Theme.header)
-            .overlay(Rectangle().strokeBorder(Theme.line))
+            .background(Theme.header, in: RoundedRectangle(cornerRadius: Theme.soft))
+            .overlay(RoundedRectangle(cornerRadius: Theme.soft).strokeBorder(Theme.line))
     }
 }
 
