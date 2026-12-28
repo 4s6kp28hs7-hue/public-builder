@@ -59,6 +59,16 @@ struct GraphAxes {
     }
 }
 
+extension GraphicsContext {
+    /// Il nome in fondo a ogni linea, senza che uno copra l'altro.
+    func lineLabels(_ list: [(text: String, color: Color, x: Double, y: Double)]) {
+        let ys = PlotMath.unstack(list.map { ($0.x, $0.y) }, width: 34, height: 10)
+        for (l, y) in zip(list, ys) {
+            draw(Text(l.text).font(.system(size: 9, weight: .bold)).foregroundStyle(l.color), at: CGPoint(x: l.x + 4, y: y), anchor: .leading)
+        }
+    }
+}
+
 /// Zone cliccabili sui titoli degli assi: un clic spiega la grandezza.
 struct AxisSpots: View {
     let axes: GraphAxes

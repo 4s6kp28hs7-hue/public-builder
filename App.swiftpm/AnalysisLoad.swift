@@ -17,6 +17,14 @@ struct SessionLaps {
     let hasPits: Bool
     var missing: [String] = []              // ciò che non si è scaricato: l'analisi è incompleta e si può riprovare
 
+    /// I giri di cui guardare la velocità: in gara quelli puliti, altrove quelli tirati.
+    var speedLaps: Set<LapRef> {
+        kind == .race ? clean : TopSpeeds.pushLaps(laps.compactMap { l in
+            guard let d = l.driver_number, let t = l.lap_duration else { return nil }
+            return (LapRef(driver: d, lap: l.lap_number), t)
+        })
+    }
+
     var clean: Set<LapRef> { Set(judged.filter { $0.isClean }.map { $0.ref }) }
 
     /// In gara l'ipotesi del motore; altrove i chili a giro non si conoscono.

@@ -514,10 +514,18 @@ private struct SessionLine: View {
     var body: some View {
         HStack(spacing: 12) {
             if vm.isRace, let n = vm.lapsBy.values.compactMap({ $0.last?.lap_number }).max() { Text("\(n) laps") }
+            if !vm.isRace, let d = vm.drivers.first, let t = vm.bestTime(d) {
+                Text("\(vm.lapsBy.values.reduce(0) { $0 + $1.count }) laps")
+                HStack(spacing: 4) {
+                    Text("Fastest")
+                    Text(d.label).fontWeight(.semibold).foregroundStyle(vm.color(for: d))
+                    Text(fmtLap(t)).foregroundStyle(Theme.text)
+                }
+            }
             if vm.isRace {
                 ForEach(vm.phases.indices, id: \.self) { i in
                     let p: NeutralPhase = vm.phases[i]
-                    Text("\(p.kind.title) L\(p.first)–\(p.last)").foregroundStyle(p.kind == .red ? Color.red : Color.yellow)
+                    Text("\(p.kind.title) \(p.first == p.last ? "L\(p.first)" : "L\(p.first)–\(p.last)")").foregroundStyle(p.kind == .red ? Color.red : Color.yellow)
                 }
             }
         }

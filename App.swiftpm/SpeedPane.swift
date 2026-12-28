@@ -20,7 +20,7 @@ struct SpeedPane: View {
             VStack(spacing: 0) {
                 if !still {
                     ThinBar {
-                        Button("Every lap") { options.pick(nil, off: ["table"]) }.buttonStyle(BarButtonStyle(on: !table)).accessibilityIdentifier("speed.laps")
+                        Button(a.source.kind == .race ? "Every lap" : "Push laps") { options.pick(nil, off: ["table"]) }.buttonStyle(BarButtonStyle(on: !table)).accessibilityIdentifier("speed.laps")
                         Button("Top 15") { options.pick("table", off: []) }.buttonStyle(BarButtonStyle(on: table)).accessibilityIdentifier("speed.top")
                         Spacer(minLength: 12)
                         Button("Speed trap") { options.pick(nil, off: ["top"]) }.buttonStyle(BarButtonStyle(on: !telemetry)).accessibilityIdentifier("speed.trap")
@@ -38,11 +38,11 @@ struct SpeedPane: View {
                     PaneNote(text: "No speed readings in this session.")
                 } else if table {
                     SpeedTable(columns: list, still: still) { d, lap in pick(d, lap) }
-                    PaneNote(text: "Highest readings of each driver, sorted by their average. " + source(top) + marks(a))
+                    PaneNote(text: "Highest readings of each driver\(a.source.kind == .race ? "" : " on push laps"), sorted by their average. " + source(top) + marks(a))
                 } else {
                     PaceViolin(columns: list, showExcluded: false, selected: Set(vm.selected.map { $0.driver_number }), still: still, style: .speed) { d, lap in pick(d, lap) }
                         .frame(minHeight: 120, maxHeight: .infinity)
-                    PaneNote(text: "Every lap in km/h, sorted by median. " + source(top) + marks(a))
+                    PaneNote(text: "\(a.source.kind == .race ? "Every lap" : "Push laps, within 107% of each driver's best,") in km/h, sorted by median. " + source(top) + marks(a))
                 }
             }
             .task(id: "\(sk)/\(telemetry)/\(store.ready[sk] == nil)") { 
@@ -69,11 +69,12 @@ struct SpeedPane: View {
         if vm.selected.contains(d), vm.lap(lap, of: d) != nil { vm.chooseLap(d, lap) }
     }
 
-    /// Tutti i giri con una lettura: anche in traffico, perché la scia è proprio ciò che si vuole vedere. Fuori quelli sotto
-    /// safety car, con la gialla o ai box.
+    /// In gara anche i giri in traffico, perché la scia è proprio ciò che si vuole vedere; fuori quelli sotto safety car, con la
+    /// gialla o ai box. In prova e qualifica solo i giri tirati.
     private func columns(_ a: SessionAnalysis, _ top: [LapRef: Double]?) -> [PaceColumn] {
         let race: Bool = a.source.kind == .race
         let good: Set<LapRef> = a.source.clean
+        let wanted: Set<LapRef> = a.source.speedLaps
         let info: [LapRef: JudgedLap] = Dictionary(a.source.judged.map { ($0.ref, $0) }, uniquingKeysWith: { x, _ in x })
         var dots: [Int: [PaceColumn.Dot]] = [:]
         // Fuori dalla gara conta la velocità del giro migliore: si segna
@@ -88,8 +89,7 @@ struct SpeedPane: View {
             guard let d = l.driver_number else { continue }
             let ref = LapRef(driver: d, lap: l.lap_number)
             guard let v: Double = top == nil ? l.st_speed : top?[ref], v > 0 else { continue }
-            // Nelle prove il giro di lancio non è "pulito" ma la fotocellula vale: conta la velocità, non il tempo
-            guard good.contains(ref) || !race else { continue }
+            guard wanted.contains(ref) else { continue }
             let near: Bool = race && a.tow.contains(ref)
             let fastest: Bool = best[d]?.lap == l.lap_number
             let j: JudgedLap? = info[ref]
@@ -99,7 +99,7 @@ struct SpeedPane: View {
         var out: [PaceColumn] = []
         for (d, list) in dots {
             let v: [Double] = list.map { $0.time }
-            guard let who = a.names[d], v.count >= (race ? AnalysisTuning.paceLaps : 3), let m = RobustStats.median(v) else { continue }
+            guard let who = a.names[d], v.count >= (race ? AnalysisTuning.paceLaps : 2), let m = RobustStats.median(v) else { continue }
             let q: [Double] = [RobustStats.quantile(v, 0.25), RobustStats.quantile(v, 0.75)].compactMap { $0 }
             out.append(PaceColumn(id: d, drivers: [d], name: who.label, color: vm.color(for: who), median: m, low: nil, high: nil, quartiles: q, laps: v.count, dots: list))
         }

@@ -196,7 +196,7 @@ extension ReplayModel {
     /// Colore del pilota: quello del confronto se è selezionato, altrimenti la squadra.
     func tint(_ driver: Int, _ vm: ViewModel) -> Color {
         guard let d = drivers[driver] else { return .gray }
-        return vm.selected.contains { $0.driver_number == driver } ? vm.color(for: d) : Color(hex: d.team_colour)
+        return vm.color(for: d)
     }
 
     func label(_ driver: Int) -> String { drivers[driver]?.label ?? "#\(driver)" }

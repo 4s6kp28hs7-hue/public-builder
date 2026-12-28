@@ -744,7 +744,7 @@ enum Analyzer {
         return r
     }
     
-    static func stats(_ t: Trace, lap: Lap, stints: [Stint], length: Double) -> LapStats {
+    static func stats(_ t: Trace, raw: RawTrace, lap: Lap, stints: [Stint], length: Double) -> LapStats {
         let n = Double(max(t.speed.count, 1))
         let full = Double(t.throttle.filter { $0 >= Tune.fullThrottle }.count) / n * 100
         let brk = Double(t.brake.filter { $0 > 0 }.count) / n * 100
@@ -758,7 +758,7 @@ enum Analyzer {
         }
         return LapStats(
             name: t.name, lapNumber: lap.lap_number, lapTime: t.lapTime,
-            top: t.speed.max() ?? 0, low: t.speed.min() ?? 0,
+            top: raw.speed.max() ?? 0, low: raw.speed.min() ?? 0,
             avg: length / max(t.lapTime, 1) * 3.6,
             fullThrottle: full, braking: brk, trap: lap.st_speed,
             sectors: [lap.duration_sector_1, lap.duration_sector_2, lap.duration_sector_3],
@@ -787,26 +787,19 @@ enum Analyzer {
         return .medium
     }
     
-    /// Associa le curve ufficiali (numero e posizione) ai punti della traccia di riferimento.
-    static func mapOfficial(_ oc: [OfficialCorner], _ ref: Trace) -> [(num: Int, letter: String, idx: Int)]? {
-        var out: [(num: Int, letter: String, idx: Int)] = []
-        var dists: [Double] = []
+    /// Associa le curve ufficiali (numero e posizione) al percorso del giro di riferimento, in metri.
+    static func mapOfficial(_ oc: [OfficialCorner], _ raw: RawTrace, distance: [Double]) -> [(num: Int, letter: String, at: Double)]? {
+        var out: [(num: Int, letter: String, at: Double)] = []
+        var gaps: [Double] = []
         for c in oc {
-            guard let num = c.number, let x = c.trackPosition?.x, let y = c.trackPosition?.y else { continue }
-            var best = 0
-            var bd = Double.infinity
-            for k in 0..<ref.x.count {
-                let dx = ref.x[k] - x
-                let dy = ref.y[k] - y
-                let d = dx * dx + dy * dy
-                if d < bd { bd = d; best = k }
-            }
-            out.append((num: num, letter: c.letter ?? "", idx: best))
-            dists.append(bd.squareRoot())
+            guard let num = c.number, let x = c.trackPosition?.x, let y = c.trackPosition?.y,
+                  let p = CornerZones.locate(x: x, y: y, xs: raw.x, ys: raw.y, distance: distance) else { continue }
+            out.append((num: num, letter: c.letter ?? "", at: p.at))
+            gaps.append(p.gap)
         }
         guard out.count >= 3 else { return nil }
         // Se le coordinate non combaciano con la traccia, meglio ignorare i dati ufficiali
-        return percentile(dists.sorted(), 0.5) < 800 ? out : nil
+        return percentile(gaps.sorted(), 0.5) < 800 ? out : nil
     }
     
     static func throttleStats(_ t: Trace, step: Double, exit: Double) -> ThrottleStats {
@@ -929,12 +922,12 @@ enum Analyzer {
             marks = [interp(traces[0].time, grid, at: s1), interp(traces[0].time, grid, at: s1 + s2)]
         }
         
-        let statsArr = (0..<n0).map { stats(traces[$0], lap: laps[$0], stints: stints[$0], length: length) }
+        let statsArr = (0..<n0).map { stats(traces[$0], raw: raws[$0], lap: laps[$0], stints: stints[$0], length: length) }
         
         // --- Curve: ufficiali (se combaciano con la traccia) oppure rilevate dalla velocità
-        var cornerPts: [(num: Int, letter: String, idx: Int)] = []
+        var cornerPts: [(num: Int, letter: String, at: Double)] = []
         var official = false
-        if hasLoc, !officialCorners.isEmpty, let mapped = mapOfficial(officialCorners, traces[0]) {
+        if hasLoc, !officialCorners.isEmpty, let mapped = mapOfficial(officialCorners, raws[0], distance: anchor.distances[0]) {
             cornerPts = mapped
             official = true
         }
@@ -945,31 +938,36 @@ enum Analyzer {
             var i = w
             while i < n - w {
                 if let mn = sp[(i - w)...(i + w)].min(), sp[i] == mn, mn < vmax * 0.85 {
-                    cornerPts.append((num: cornerPts.count + 1, letter: "", idx: i))
+                    cornerPts.append((num: cornerPts.count + 1, letter: "", at: grid[i]))
                     i += w
                 } else {
                     i += 1
                 }
             }
         }
-        cornerPts.sort { $0.idx < $1.idx }
+        cornerPts.sort { $0.at < $1.at }
         
         var corners: [Corner] = []
+        let zones = CornerZones.ranges(cornerPts.map { $0.at }, length: length)
+        let slot = { (d: Double) -> Int in min(max(Int((d / step).rounded()), 0), n - 1) }
         for (j, p) in cornerPts.enumerated() {
-            var hw = 10
-            if j > 0 { hw = min(hw, max(2, (p.idx - cornerPts[j - 1].idx) / 2)) }
-            if j < cornerPts.count - 1 { hw = min(hw, max(2, (cornerPts[j + 1].idx - p.idx) / 2)) }
-            let lo = max(0, p.idx - hw)
-            let hi = min(n - 1, p.idx + hw)
-            let mins = traces.map { $0.speed[lo...hi].min() ?? 0 }
-            let ztimes = traces.map { $0.time[hi] - $0.time[lo] }
-            let exitEnd = min(n - 1, p.idx + 10)
-            let exCount = Double(exitEnd - p.idx + 1)
-            let exits = traces.map { $0.throttle[p.idx...exitEnd].reduce(0, +) / exCount }
+            let z = zones[j]
+            let idx = slot(p.at)
+            let lo = slot(z.lowerBound)
+            let hi = max(slot(z.upperBound), lo)
+            let mins = raws.indices.map { CornerZones.lowest(anchor.distances[$0], raws[$0].speed, in: z) }
+            let ztimes = raws.indices.map { i -> Double in
+                let t = SectorAnchor.times(sectorLaps[i], distance: anchor.distances[i], boundaries: anchor.boundaries,
+                                           at: [z.lowerBound, z.upperBound])
+                return t[1] - t[0]
+            }
+            let exitEnd = min(n - 1, idx + 10)
+            let exCount = Double(exitEnd - idx + 1)
+            let exits = traces.map { $0.throttle[idx...exitEnd].reduce(0, +) / exCount }
             let meanMin = mins.reduce(0, +) / Double(n0)
             corners.append(Corner(
-                ord: j, number: p.num, letter: p.letter, index: p.idx, lo: lo, hi: hi,
-                distance: grid[p.idx], kind: zoneKind(forMinSpeed: meanMin),
+                ord: j, number: p.num, letter: p.letter, index: idx, lo: lo, hi: hi,
+                distance: p.at, kind: zoneKind(forMinSpeed: meanMin),
                 minSpeeds: mins, times: ztimes, exits: exits))
         }
         let cornerCount = official ? Set(corners.map { $0.number }).count : corners.count

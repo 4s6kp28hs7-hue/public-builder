@@ -422,12 +422,14 @@ struct AssistantTools {
     /// Le massime della telemetria, se il pannello le ha già scaricate.
     private func topSpeeds() -> String? {
         guard let sk = vm.session?.session_key, let r = TopSpeedStore.shared.ready[sk] else { return nil }
-        let lines: [String] = Dictionary(grouping: r.speeds) { $0.key.driver }.compactMap { d, list -> (Double, String)? in
+        // Gli stessi giri del pannello
+        let wanted: Set<LapRef>? = AnalysisStore.shared.ready[sk]?.source.speedLaps
+        let lines: [String] = Dictionary(grouping: r.speeds.filter { wanted?.contains($0.key) ?? true }) { $0.key.driver }.compactMap { d, list -> (Double, String)? in
             let v: [Double] = list.map { $0.value }
             guard let who = vm.drivers.first(where: { $0.driver_number == d }), let m = RobustStats.median(v), let hi = v.max() else { return nil }
             return (m, String(format: "%@: median %.0f km/h, highest %.0f km/h, %d laps", who.label, m, hi, v.count))
         }.sorted { $0.0 > $1.0 }.map { $0.1 }
-        return "Highest telemetry sample of every lap (about 4 per second, all laps that reached \(r.floor) km/h; not the speed trap):\n" + lines.joined(separator: "\n")
+        return "Highest telemetry sample of every lap (about 4 per second, \(vm.isRace ? "clean laps" : "laps within 107% of each driver's best") that reached \(r.floor) km/h; not the speed trap):\n" + lines.joined(separator: "\n")
     }
 
     private func section(_ from: Double, _ to: Double) -> ToolOutcome {

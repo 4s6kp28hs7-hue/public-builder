@@ -83,10 +83,16 @@ struct MapLayout {
         dy /= len
         let n1 = CGPoint(x: p.x - dy * 13, y: p.y + dx * 13)
         let n2 = CGPoint(x: p.x + dy * 13, y: p.y - dx * 13)
-        let d1 = (n1.x - center.x) * (n1.x - center.x) + (n1.y - center.y) * (n1.y - center.y)
-        let d2 = (n2.x - center.x) * (n2.x - center.x) + (n2.y - center.y) * (n2.y - center.y)
+        // Il lato con più spazio: verso l'esterno del disegno il numero può finire sopra un altro tratto
+        let r1 = room(n1), r2 = room(n2)
+        if abs(r1 - r2) > 2 { return r1 > r2 ? n1 : n2 }
+        let d1 = hypot(n1.x - center.x, n1.y - center.y)
+        let d2 = hypot(n2.x - center.x, n2.y - center.y)
         return d1 >= d2 ? n1 : n2
     }
+
+    /// Quanto è lontana la pista da un punto.
+    private func room(_ p: CGPoint) -> CGFloat { pts.map { hypot($0.x - p.x, $0.y - p.y) }.min() ?? 0 }
 }
 
 /// Livello dei marcatori del cursore: ridisegna solo questo, non la pista.

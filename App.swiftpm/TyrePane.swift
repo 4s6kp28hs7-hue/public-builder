@@ -103,7 +103,7 @@ private struct AgePlot: View {
         a.draw(ctx, xTitle: "tyre age · laps", yTitle: "fuel-corrected lap time", xText: { String(format: "%.0f", $0) }, yText: fmtLap)
         var inside = ctx
         inside.clip(to: Path(a.rect.insetBy(dx: -3, dy: -1)))
-        var labels: [CGFloat] = []
+        var labels: [(text: String, color: Color, x: Double, y: Double)] = []
         for r in runs {
             guard let f = r.fit, let first = f.points.first?.x, let last = f.points.last?.x else { continue }
             let c: Color = color(r.stint.driver)
@@ -118,11 +118,10 @@ private struct AgePlot: View {
             line.addLine(to: end)
             // Tratteggiata: l'intervallo tocca lo zero, la gomma potrebbe non calare affatto
             inside.stroke(line, with: .color(c), style: StrokeStyle(lineWidth: 1.6, dash: f.isClear ? [] : [4, 3]))
-            guard !labels.contains(where: { abs($0 - end.y) < 10 }) else { continue }
-            labels.append(end.y)
             let name: String = "\(names[r.stint.driver]?.label ?? "") \(r.stint.compound.map { String($0.prefix(1)) } ?? "?")"
-            ctx.draw(Text(name).font(.system(size: 9, weight: .bold)).foregroundStyle(c), at: CGPoint(x: end.x + 4, y: end.y), anchor: .leading)
+            labels.append((name, c, Double(end.x), Double(end.y)))
         }
+        ctx.lineLabels(labels)
     }
 }
 

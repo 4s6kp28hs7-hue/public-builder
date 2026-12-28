@@ -224,6 +224,7 @@ struct DegradationPlot: View {
 
     private func draw(_ ctx: GraphicsContext, _ a: GraphAxes) {
         a.draw(ctx, xTitle: "tyre age, laps", yTitle: "lap time", xText: { String(format: "%.0f", $0) }, yText: fmtLap)
+        var labels: [(text: String, color: Color, x: Double, y: Double)] = []
         for s in stints {
             for l in s.laps {
                 let p = CGPoint(x: a.px(Double(l.tyreAge)), y: a.py(s.corrected(l, fuel: fuel)))
@@ -235,9 +236,9 @@ struct DegradationPlot: View {
             line.move(to: CGPoint(x: a.px(Double(from)), y: a.py(r.intercept + r.slope * Double(from))))
             line.addLine(to: end)
             ctx.stroke(line, with: .color(s.color), lineWidth: 1.6)
-            ctx.draw(Text("\(s.name) \(String(s.compound.prefix(1)))").font(.system(size: 9, weight: .bold)).foregroundStyle(s.color),
-                     at: CGPoint(x: end.x + 4, y: end.y), anchor: .leading)
+            labels.append(("\(s.name) \(String(s.compound.prefix(1)))", s.color, Double(end.x), Double(end.y)))
         }
+        ctx.lineLabels(labels)
     }
 }
 

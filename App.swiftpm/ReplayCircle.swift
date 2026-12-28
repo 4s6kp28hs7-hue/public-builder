@@ -76,7 +76,8 @@ private struct GapCircle: View {
             if let l = replay.lapTime { Text("typical lap \(fmtLap(l))") }
             if let p = replay.pitLoss {
                 Text(String(format: "pit loss %.1f s*", p))
-                Text(hover == nil && vm.selected.isEmpty ? "choose a driver to see the pit exit position" : "○ pit exit position, estimated")
+                // Le sigle dei rientri stanno dentro il cerchio: qui solo quando non ce ne sono
+                if !cars.contains(where: { showsRejoin($0.driver) && $0.rejoin != nil }) { Text("choose a driver to see the pit exit") }
             } else {
                 Text("pit loss cannot be estimated yet")
             }
@@ -84,7 +85,7 @@ private struct GapCircle: View {
         .font(Theme.small.monospacedDigit())
         .foregroundStyle(.secondary)
         .multilineTextAlignment(.center)
-        .help("* Estimated: median of the pit stops seen so far, or the circuit value (MultiViewer), also under the safety car")
+        .help("Dashed circle: position after a pit stop now. * Estimated: median of the pit stops seen so far, or the circuit value (MultiViewer), also under the safety car")
     }
 
     private func nearest(_ p: CGPoint, _ l: CircleLayout) -> Int? {

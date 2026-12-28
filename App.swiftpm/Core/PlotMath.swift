@@ -37,4 +37,17 @@ enum PlotMath {
         guard first <= last else { return [] }
         return (first...last).map { Double($0) * step }
     }
+
+    /// Scritte in fondo alle linee: quelle che si coprirebbero scendono quanto basta, nell'ordine in cui stanno.
+    /// Riceve i punti (x, y) e restituisce la nuova y di ognuno.
+    static func unstack(_ points: [(x: Double, y: Double)], width: Double, height: Double) -> [Double] {
+        var out = points.map { $0.y }
+        var placed: [Int] = []
+        for i in points.indices.sorted(by: { points[$0].y < points[$1].y }) {
+            for j in placed.sorted(by: { out[$0] < out[$1] })
+            where abs(points[j].x - points[i].x) < width && abs(out[j] - out[i]) < height { out[i] = out[j] + height }
+            placed.append(i)
+        }
+        return out
+    }
 }

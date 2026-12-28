@@ -188,7 +188,20 @@ struct AeroPlot: View {
             let dot = Path(ellipseIn: CGRect(x: p.x - s, y: p.y - s, width: 2 * s, height: 2 * s))
             ctx.fill(dot, with: .color(i.color))
             if on { ctx.stroke(dot, with: .color(.white), lineWidth: 1.4) }
-            ctx.draw(Text(i.name).font(.system(size: 10, weight: .semibold)).foregroundStyle(i.color), at: CGPoint(x: p.x, y: p.y - s - 7))
+        }
+        // Le squadre vicine non si scrivono una sull'altra: dove non c'è posto sopra il punto, il nome va a destra o sotto
+        let dots: [CGPoint] = items.map { CGPoint(x: a.px($0.mean), y: a.py($0.top)) }
+        var taken: [CGRect] = dots.map { CGRect(x: $0.x - 5, y: $0.y - 5, width: 10, height: 10) }
+        for (n, i) in items.enumerated() {
+            let p = dots[n], s: CGFloat = selected.contains(i.id) ? 6 : 4
+            let text = Text(i.name).font(.system(size: 10, weight: .semibold)).foregroundStyle(i.color)
+            let w: CGFloat = ctx.resolve(text).measure(in: CGSize(width: 200, height: 20)).width
+            let spots: [CGPoint] = [CGPoint(x: p.x, y: p.y - s - 7), CGPoint(x: p.x + s + 4 + w / 2, y: p.y), CGPoint(x: p.x - s - 4 - w / 2, y: p.y),
+                                    CGPoint(x: p.x, y: p.y + s + 7), CGPoint(x: p.x, y: p.y - s - 19), CGPoint(x: p.x, y: p.y + s + 19)]
+            let boxes: [CGRect] = spots.map { CGRect(x: $0.x - w / 2, y: $0.y - 5.5, width: w, height: 11) }
+            let k: Int = boxes.firstIndex { b in r.contains(b) && !taken.contains { $0.intersects(b) } } ?? 0
+            taken.append(boxes[k])
+            ctx.draw(text, at: spots[k])
         }
     }
 }

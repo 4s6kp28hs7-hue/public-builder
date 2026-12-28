@@ -31,6 +31,14 @@ enum TopSpeeds {
         return out
     }
 
+    /// In prova e qualifica si guardano i soli giri tirati, entro il 107% del migliore dello stesso pilota: con quelli di
+    /// raffreddamento la mediana diceva chi aveva passeggiato di più, non chi era veloce.
+    static func pushLaps(_ laps: [(ref: LapRef, time: Double)]) -> Set<LapRef> {
+        let valid = laps.filter { $0.time > 0 }
+        let best = Dictionary(valid.map { ($0.ref.driver, $0.time) }, uniquingKeysWith: min)
+        return Set(valid.filter { $0.time <= (best[$0.ref.driver] ?? 0) * AnalysisTuning.slowLap }.map { $0.ref })
+    }
+
     /// Bastano le letture? Pilota per pilota: togliere i giri sotto soglia a un'auto lenta ne alza la mediana, e la fa salire di posto.
     static func isEnough(_ found: [LapRef: Double], of wanted: Set<LapRef>) -> Bool {
         Dictionary(grouping: wanted) { $0.driver }.values.allSatisfy { laps in
