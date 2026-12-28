@@ -75,7 +75,9 @@ actor DataStore {
     init() {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        folder = caches.appendingPathComponent("openf1", isDirectory: true)
+        // Con il finto OpenF1 una cartella a parte, vuota a ogni avvio: le copie vere farebbero sembrare finita la sessione
+        folder = caches.appendingPathComponent(OpenF1Host.test == nil ? "openf1" : "openf1-test", isDirectory: true)
+        if OpenF1Host.test != nil { try? FileManager.default.removeItem(at: folder) }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 

@@ -145,7 +145,7 @@ jobs:
           # La diretta contro un finto OpenF1 che ritrasmette Abu Dhabi: tools/finta.py
           python3 -u tools/finta.py 8765 11436 1800 >"$RUNNER_TEMP/finta.log" 2>&1 & FINTA=$!
           for i in $(seq 60); do grep -q pronto "$RUNNER_TEMP/finta.log" && break; sleep 1; done
-          shoot diretta 100 "$BIG" 28-diretta "-finta-diretta localhost:8765"
+          shoot diretta 140 "$BIG" 28-diretta "-finta-diretta localhost:8765"
           shoot account 15 "$BIG" 29-account
           kill $FINTA || true; grep LIVE "$RUNNER_TEMP/voce-diretta.txt" || true; tail -40 "$RUNNER_TEMP/finta.log"
           shoot replayq 70 "$BIG" 25-replay-qualifica

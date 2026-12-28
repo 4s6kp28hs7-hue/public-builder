@@ -54,10 +54,16 @@ private struct GapCircle: View {
 
     var body: some View {
         GeometryReader { g in
-            let layout = CircleLayout(size: g.size)
-            ZStack {
+            // In un riquadro piccolo le scritte non stanno nel cerchio: una riga sotto
+            let small: Bool = CircleLayout(size: g.size).radius < 95
+            let layout = CircleLayout(size: CGSize(width: g.size.width, height: max(g.size.height - (small ? 20 : 0), 1)))
+            ZStack(alignment: small ? .bottom : .center) {
                 Canvas { ctx, _ in draw(ctx, layout) }
-                centre.frame(width: max(layout.radius * 1.3, 60)).allowsHitTesting(false)
+                if small {
+                    footer.padding(.bottom, 4).allowsHitTesting(false)
+                } else {
+                    centre.frame(width: layout.radius * 1.3).allowsHitTesting(false)
+                }
             }
             .contentShape(Rectangle())
             .onContinuousHover { phase in
@@ -77,6 +83,16 @@ private struct GapCircle: View {
 
     /// Un rientro per volta con il puntatore; altrimenti quelli dei piloti selezionati.
     private func showsRejoin(_ d: Int) -> Bool { hover.map { $0 == d } ?? front(d) }
+
+    private var footer: some View {
+        let lap: String? = replay.lapTime.map { "typical lap " + fmtLap($0) }
+        let stop: String = replay.pitLoss.map { String(format: "a stop costs %.1f s*", $0) } ?? "stop cost not known yet"
+        return Text([lap, stop].compactMap { $0 }.joined(separator: " · "))
+            .font(Theme.small.monospacedDigit())
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+    }
 
     private var centre: some View {
         VStack(spacing: 3) {
