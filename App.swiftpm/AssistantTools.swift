@@ -325,7 +325,7 @@ struct AssistantTools {
         var out: [String] = []
         for (i, list) in c.energy.enumerated() where i < c.count {
             for e in list {
-                out.append("\(c.traces[i].name): \(e.kind == .clipping ? "likely clipping" : "likely lift and coast")"
+                out.append("\(c.traces[i].name): \(e.kind == .clipping ? "speed loss at full throttle (clipping is one possible cause)" : "likely lift and coast")"
                            + String(format: " at %.0f–%.0f m, %.0f km/h lost in %.1f s", e.start, e.end, e.speedLost, e.duration)
                            + (e.inCorner ? ", overlaps a corner: weak clue" : ""))
             }
@@ -371,7 +371,7 @@ struct AssistantTools {
         }
         let clues = energy(c)
         switch kind {
-        case .energia: out += (clues.isEmpty ? ["No sign of clipping or lift and coast."] : clues) + straights(c)
+        case .energia: out += (clues.isEmpty ? ["No speed loss at full throttle and no lift and coast."] : clues) + straights(c)
         case .spinta: out += push(c) + clues
         default: out += corners(c) + straights(c) + clues
         }
@@ -380,7 +380,7 @@ struct AssistantTools {
 
     private func push(_ c: Comparison) -> [String] {
         ["Net acceleration at full throttle, estimated (drag, slope, wind and tow included; not engine power):"] + c.traces.map { t in
-            let p = PowerCurve.compute(time: t.time, speed: t.speed, throttle: t.throttle, brake: t.brake, full: Tune.fullThrottle)
+            let p = PushStore.shared.curve(vm.session, t)
             return "\(t.name): " + p.bands.map { String(format: "%.0f km/h %+.2f g", $0.speed, $0.median) }.joined(separator: ", ")
         }
     }
@@ -413,10 +413,10 @@ struct AssistantTools {
         await vm.load(.aero)
         guard let a = vm.aeroResult, !a.points.isEmpty else { return missing(.aero, "No speed data.") }
         let lines = a.points.sorted { $0.time < $1.time }.map { p in
-            String(format: "%@ (%@): lap %@, speed trap on the lap %.0f km/h, best speed trap of the session %.0f km/h, estimated average %.1f km/h",
+            String(format: "%@ (%@): lap %@, median speed trap of the push laps %.0f km/h, highest speed trap of the session %.0f km/h, estimated average %.1f km/h",
                    p.driver.label, p.team, fmtLap(p.time), p.topLap, p.topSession, a.length / max(p.time, 1) * 3.6)
         }
-        return ToolOutcome(text: "Speed trap and lap average: a high speed trap with a low average suggests low downforce (hypothesis). \(a.note)\n" + lines.joined(separator: "\n"))
+        return ToolOutcome(text: "Speed trap against the lap. It does not measure downforce: engine, energy, tow and active aero are inside both numbers. \(a.note)\n" + lines.joined(separator: "\n"))
     }
 
     /// Le massime della telemetria, se il pannello le ha già scaricate.
@@ -463,7 +463,7 @@ struct AssistantTools {
         a.source.missing.isEmpty ? "" : "WARNING, not downloaded: \(a.source.missing.joined(separator: ", ")). Say so.\n"
     }
 
-    /// Il pannello "Pace and degradation" mostra le mediane come misurate: gli stessi numeri, non quelli corretti.
+    /// Il pannello "Stints" mostra le mediane come misurate: gli stessi numeri, non quelli corretti.
     private func rawPace() async -> ToolOutcome {
         await vm.load(.passo)
         guard let p = vm.paceResult, !p.drivers.isEmpty else { return missing(.passo, "No pace can be worked out.") }
@@ -497,7 +497,7 @@ struct AssistantTools {
         let how = race
             ? "Pace, fastest first, corrected to the fuel of lap 1 with an assumed \(f3(a.source.fuel.low))–\(f3(a.source.fuel.high)) s/lap. Out: lap 1, in and out laps, safety car, yellow flags, deleted laps and laps within \(f1(AnalysisTuning.trafficGap)) s of the car ahead."
             : "Pace, fastest first. Not corrected for fuel, which is unknown in this session."
-        return ToolOutcome(text: warning(a) + how + "\n" + lines.joined(separator: "\n"), label: "Pace and degradation", again: { window.show(.ritmo) })
+        return ToolOutcome(text: warning(a) + how + "\n" + lines.joined(separator: "\n"), label: "Race pace", again: { window.show(.ritmo) })
     }
 
     private func stops() async -> ToolOutcome {

@@ -641,7 +641,8 @@ final class ViewModel: ObservableObject {
         await part(.aero) { sk in
             let drivers: [Driver] = try await API.get("/drivers?session_key=\(sk)")
             let laps: [Lap] = try await API.get("/laps?session_key=\(sk)")
-            let pts = Analyzer.aero(laps: laps, drivers: drivers)
+            let rc: [RaceControl] = try await API.get("/race_control?session_key=\(sk)")     // senza, i cancellati varrebbero
+            let pts = Analyzer.aero(laps: laps, rc: rc, drivers: drivers)
             var length = 5000.0
             var note = "Circuit length assumed to be 5.0 km because telemetry was not available: average speeds are indicative only."
             if let best = pts.min(by: { $0.time < $1.time }),

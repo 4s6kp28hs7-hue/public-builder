@@ -321,6 +321,10 @@ struct PlotPainter {
         guard hi > lo else { return }
         var inside = ctx
         inside.clip(to: Path(r.insetBy(dx: 0, dy: -2)))
+        if lane.kind == .delta {        // sotto un decimo il distacco dentro un settore è nell'errore dei dati
+            let a: CGFloat = max(geo.y(Tune.minGap, lane.domain, r), r.minY), b: CGFloat = min(geo.y(-Tune.minGap, lane.domain, r), r.maxY)
+            if b > a { inside.fill(Path(CGRect(x: r.minX, y: a, width: r.width, height: b - a)), with: .color(.white.opacity(0.05))) }
+        }
         if lane.kind == .delta, lane.series.count == 2 { ahead(inside, lane, r, lo, hi) }
         // Il riferimento si disegna per ultimo: resta sopra gli altri
         for i in lane.series.indices.reversed() {
@@ -376,7 +380,7 @@ struct PlotPainter {
             let x = geo.x(c.distance)
             line(ctx, CGPoint(x: x, y: 0), CGPoint(x: x, y: bottom), Theme.grid)
             if x - last >= 20 {
-                ctx.draw(Text(c.label).font(.system(size: 10, weight: .semibold)).foregroundStyle(c.kind.color),
+                ctx.draw(Text(c.label).font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.dim),
                          at: CGPoint(x: x, y: bottom + 6))
                 last = x
             }

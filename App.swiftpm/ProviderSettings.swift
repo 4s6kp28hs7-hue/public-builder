@@ -66,7 +66,7 @@ private struct ProviderRow: View {
         HStack(spacing: 6) {
             Image(systemName: active ? "largecircle.fill.circle" : ready ? "checkmark" : "circle")
                 .font(.system(size: 9))
-                .foregroundStyle(active ? Color.accentColor : Color.secondary)
+                .foregroundStyle(active ? Theme.accent : Color.secondary)
                 .opacity(active || ready ? 1 : 0.35)
                 .frame(width: 12)
             Text(provider.title).lineLimit(1)
@@ -166,7 +166,7 @@ private struct ProviderForm: View {
         if let page = provider.keyPage, let url = URL(string: "https://" + page) {
             HStack(spacing: 4) {
                 Text("Create the key at")
-                Link(page, destination: url).foregroundStyle(Color.accentColor)
+                Link(page, destination: url).foregroundStyle(Theme.accent)
             }
         }
         if provider.hasOwnAddress {

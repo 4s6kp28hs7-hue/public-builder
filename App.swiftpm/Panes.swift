@@ -19,8 +19,8 @@ extension PaneKind {
         case .energia: return "Energy"
         case .sintesi: return "Summary"
         case .qualifica: return "Qualifying"
-        case .passo: return "Pace and degradation"
-        case .aero: return "Aero balance"
+        case .passo: return "Stints"
+        case .aero: return "Speed trap vs lap"
         case .contesto: return "Weather and race control"
         case .classifica: return "Live timing"
         case .auto: return "Cars on track"
@@ -109,7 +109,7 @@ private struct DividerHandle: View {
         let r = divider.rect
         let row = divider.axis == .row
         Rectangle()
-            .fill(hover || dragging ? Color.accentColor : .clear)
+            .fill(hover || dragging ? Theme.accent : .clear)
             .frame(width: row ? 2 : r.width, height: row ? r.height : 2)
             .frame(width: row ? 10 : r.width, height: row ? r.height : 10)
             .contentShape(Rectangle())
@@ -156,7 +156,7 @@ private struct PaneView: View {
         .background(Theme.panel)
         .onHover { hover.on = $0 }
         .overlay { if let drop { DropHint(edge: drop) } }
-        .overlay { if window.active == pane.id { Rectangle().strokeBorder(Color.accentColor.opacity(0.6)).allowsHitTesting(false) } }
+        .overlay { if window.active == pane.id { Rectangle().strokeBorder(Theme.accent.opacity(0.6)).allowsHitTesting(false) } }
         .simultaneousGesture(TapGesture().onEnded { if window.active != pane.id { window.active = pane.id } })
         .onDrop(of: [UTType.text], delegate: PaneDrop(window: window, pane: pane.id, size: size, edge: $drop))
         .accessibilityElement(children: .contain)
@@ -179,7 +179,7 @@ private struct DropHint: View {
             case .bottom: CGRect(x: 0, y: h / 2, width: w, height: h / 2)
             case .center: CGRect(x: 0, y: 0, width: w, height: h)
             }
-            Rectangle().fill(Color.accentColor.opacity(0.28)).frame(width: r.width, height: r.height).offset(x: r.minX, y: r.minY)
+            Rectangle().fill(Theme.accent.opacity(0.28)).frame(width: r.width, height: r.height).offset(x: r.minX, y: r.minY)
         }
         .allowsHitTesting(false)
     }
@@ -259,7 +259,7 @@ private struct PaneContent: View {
             ScatterPlot(cmp: cmp, x: Channel(rawValue: pane.x) ?? .speed, y: Channel(rawValue: pane.y) ?? .accel, cursor: vm.cursor, focus: vm.focus)
         case .istogramma:
             HistogramPlot(cmp: cmp, channel: Channel(rawValue: pane.channels.first ?? "") ?? .speed, focus: vm.focus)
-        case .spinta: PowerPane(cmp: cmp, options: options)
+        case .spinta: PowerPane(vm: vm, cmp: cmp)
         default: ScrollView { table(cmp) }
         }
     }

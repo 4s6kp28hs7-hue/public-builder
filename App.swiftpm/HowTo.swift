@@ -71,7 +71,7 @@ private enum Guide {
             ("When it arrives", "Sessions are available about 30 minutes after they end."),
             ("How dense it is", "About 3.7 readings a second: one every 22 metres at 300 km/h. A braking point is not accurate to the metre."),
             ("What is official", "Lap times and sectors, to the thousandth. Inside a sector the delta is reconstructed: under a tenth it is not a fact."),
-            ("What is estimated", "Degradation, fuel, drops in electrical power, and the efficiency and downforce indices: the app derives them, nobody publishes them."),
+            ("What is estimated", "Degradation, fuel, and what lies behind a loss of speed at full throttle: the app derives them, nobody publishes them."),
             ("What is missing", "Battery, active aerodynamics and tyre temperatures are not public. DRS no longer exists from 2026."),
         ]),
     ]

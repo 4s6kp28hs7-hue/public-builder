@@ -28,6 +28,7 @@ enum AnalysisTuning {
     static let fuelKgHigh = 100.0           // kg al via, ipotesi di TracingInsights
 
     // Passo
+    static let sameTyreLaps = 6             // giri puliti nella stessa fascia d'età: meno, perché il confronto è più stretto
     static let paceLaps = 10                // giri puliti. Sotto, mediana e costanza valgono poco
     static let longRunLaps = 5              // giri consecutivi
     static let longRunBand = 0.03           // ± frazione della mediana: toglie i giri lanciati e quelli di raffreddamento

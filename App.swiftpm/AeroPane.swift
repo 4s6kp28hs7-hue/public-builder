@@ -1,6 +1,7 @@
 import SwiftUI
 
-// MARK: - Aerodinamica: velocità di punta contro velocità media
+// MARK: - Fotocellula contro giro: chi fa il tempo sui rettilinei e chi in curva
+// Non misura il carico: dentro ci sono motore, energia, scia e aerodinamica attiva.
 
 struct AeroItem: Identifiable {
     let id: Int
@@ -8,13 +9,10 @@ struct AeroItem: Identifiable {
     let color: Color
     let mean: Double                    // km/h
     let top: Double                     // km/h
-    let efficiency: Double              // -1...1, rispetto al gruppo
-    let downforce: Double
     let point: AeroPoint
 }
 
 extension AeroResult {
-    /// Indici rispetto alla media del gruppo: non sono misure aerodinamiche.
     func items(teams: Bool, session: Bool) -> [AeroItem] {
         var src: [AeroPoint] = points
         if teams {
@@ -24,17 +22,10 @@ extension AeroResult {
         }
         let means: [Double] = src.map { length / $0.time * 3.6 }
         let tops: [Double] = src.map { session ? $0.topSession : $0.topLap }
-        let n = Double(max(src.count, 1))
-        let cx: Double = means.reduce(0, +) / n
-        let cy: Double = tops.reduce(0, +) / n
-        let hx: Double = max(means.map { abs($0 - cx) }.max() ?? 1, 0.4)
-        let hy: Double = max(tops.map { abs($0 - cy) }.max() ?? 1, 0.8)
         return src.indices.map { i in
             let p: AeroPoint = src[i]
-            let u: Double = (means[i] - cx) / hx, v: Double = (tops[i] - cy) / hy
             return AeroItem(id: p.driver.driver_number, name: teams ? teamShort(p.team) : p.driver.label,
-                            color: teams ? Color(hex: p.driver.team_colour) : p.color, mean: means[i], top: tops[i],
-                            efficiency: (u + v) / 2, downforce: (u - v) / 2, point: p)
+                            color: teams ? Color(hex: p.driver.team_colour) : p.color, mean: means[i], top: tops[i], point: p)
         }
     }
 }
@@ -71,8 +62,8 @@ struct AeroPane: View {
             Button("Drivers") { teams = false }.buttonStyle(BarButtonStyle(on: !teams)).accessibilityIdentifier("aero.drivers")
             VLine().frame(height: 14)
             Text("Speed trap").foregroundStyle(Theme.dim)
-            Button("on best lap") { session = false }.buttonStyle(BarButtonStyle(on: !session)).accessibilityIdentifier("aero.lap")
-            Button("in session") { session = true }.buttonStyle(BarButtonStyle(on: session)).accessibilityIdentifier("aero.session")
+            Button("push lap median") { session = false }.buttonStyle(BarButtonStyle(on: !session)).accessibilityIdentifier("aero.lap")
+            Button("highest") { session = true }.buttonStyle(BarButtonStyle(on: session)).accessibilityIdentifier("aero.session")
         }
     }
 
@@ -99,7 +90,7 @@ struct AeroPane: View {
     private func table(_ r: AeroResult, _ items: [AeroItem], _ width: CGFloat) -> some View {
         VStack(spacing: 0) {
             AeroTable(vm: vm, items: items, width: width)
-            PaneNote(text: r.note + " The indices are relative to the field, not measurements.")
+            PaneNote(text: r.note + " Not a measure of downforce: engine, energy, tow and active aero are inside both numbers.")
         }
     }
 }
@@ -113,20 +104,20 @@ struct AeroTable: View {
         DeskColumn(title: "", width: 88, leading: true),
         DeskColumn(title: "Average", width: 46, term: .meanSpeed),
         DeskColumn(title: "Trap", width: 34, term: .trap),
-        DeskColumn(title: "Effic.", width: 38, term: .efficiency),
-        DeskColumn(title: "Downforce", width: 56, term: .downforce),
-        DeskColumn(title: "Lap", width: 54, term: .lapTime, rank: 1),
+        DeskColumn(title: "Lap", width: 54, term: .lapTime),
+        DeskColumn(title: "Gap", width: 48, term: .paceGap, rank: 1),
     ]
 
     var body: some View { DeskTable(columns: columns, rows: rows, width: width, id: "aero.table") }
 
     private var rows: [DeskRow] {
         let vm = vm
-        return items.sorted { $0.efficiency > $1.efficiency }.map { it in
+        let list: [AeroItem] = items.sorted { $0.point.time < $1.point.time }
+        let best: Double = list.first?.point.time ?? 0
+        return list.map { it in
             let cells: [DeskCell] = [
-                DeskCell(text: it.name, bold: true, mark: it.color), DeskCell(text: f1(it.mean)), DeskCell(text: "\(Int(it.top))"),
-                DeskCell(text: String(format: "%+.2f", it.efficiency)), DeskCell(text: String(format: "%+.2f", it.downforce)),
-                .dim(fmtLap(it.point.time)),
+                DeskCell(text: it.name, bold: true, mark: it.color), DeskCell(text: f1(it.mean)), DeskCell(text: String(format: "%.0f", it.top)),
+                DeskCell(text: fmtLap(it.point.time)), .dim(it.point.time > best ? fmtSigned(it.point.time - best) : "–"),
             ]
             let d: Driver = it.point.driver
             return DeskRow(id: it.id, cells: cells, on: vm.selected.contains(d), tint: it.color,
@@ -177,8 +168,8 @@ struct AeroPlot: View {
         ctx.fill(Path(CGRect(x: r.midX, y: r.minY, width: 1, height: r.height)), with: .color(.white.opacity(0.28)))
         ctx.fill(Path(CGRect(x: r.minX, y: r.midY, width: r.width, height: 1)), with: .color(.white.opacity(0.28)))
         let corners: [(String, CGPoint, UnitPoint)] = [
-            ("low downforce", CGPoint(x: r.minX + 6, y: r.minY + 8), .leading), ("fast everywhere", CGPoint(x: r.maxX - 6, y: r.minY + 8), .trailing),
-            ("slow everywhere", CGPoint(x: r.minX + 6, y: r.maxY - 8), .leading), ("high downforce", CGPoint(x: r.maxX - 6, y: r.maxY - 8), .trailing),
+            ("time on the straights", CGPoint(x: r.minX + 6, y: r.minY + 8), .leading), ("quick in both", CGPoint(x: r.maxX - 6, y: r.minY + 8), .trailing),
+            ("slow in both", CGPoint(x: r.minX + 6, y: r.maxY - 8), .leading), ("time in the corners", CGPoint(x: r.maxX - 6, y: r.maxY - 8), .trailing),
         ]
         for c in corners { ctx.draw(Text(c.0).font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.dim), at: c.1, anchor: c.2) }
         for i in items {

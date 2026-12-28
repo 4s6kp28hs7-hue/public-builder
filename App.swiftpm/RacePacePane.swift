@@ -11,7 +11,8 @@ struct RacePacePane: View {
     var still = false
     private var teams: Bool { options.has("teams") }
     private var clear: Bool { options.has("clear") }
-    private var stops: Bool { options.has("stops") }
+    private var same: Bool { options.has("same") }
+    private var stops: Bool { options.has("stops") && !same }      // a pari gomma la sosta non c'entra
     private var excluded: Bool { options.has("excluded") }
 
     var body: some View {
@@ -21,7 +22,7 @@ struct RacePacePane: View {
                 let c: [PaceColumn] = columns(a)
                 DeskHeading(title: a.source.kind == .race ? "Race pace" : "Pace", term: .median, detail: scope(a))
                 if c.isEmpty {
-                    PaneNote(text: "Not enough clean laps: at least \(AnalysisTuning.paceLaps) per driver are needed.")
+                    PaneNote(text: same ? "No tyre and age that two drivers share for at least \(AnalysisTuning.sameTyreLaps) clean laps." : "Not enough clean laps: at least \(AnalysisTuning.paceLaps) per driver are needed.")
                 } else {
                     PaceViolin(columns: c, showExcluded: excluded, selected: Set(vm.selected.map { $0.driver_number }), still: still) { driver, lap in pick(driver, lap) }
                         .frame(minHeight: 120, maxHeight: .infinity)
@@ -38,22 +39,29 @@ struct RacePacePane: View {
             Button("Teams") { options.pick("teams", off: []) }.buttonStyle(BarButtonStyle(on: teams)).accessibilityIdentifier("racepace.teams")
             VLine().frame(height: 14)
             if a.source.kind == .race {
-                BarCheck(title: "Clear air only", id: "racepace.clear", on: options.binding("clear"))
-                BarCheck(title: "Include pit stops", id: "racepace.stops", on: options.binding("stops")).disabled(a.greenLoss == nil)
+                BarCheck(title: "Same tyre and age", id: "racepace.same", on: options.binding("same"))
+                BarCheck(title: "Clear air only", id: "racepace.clear", on: options.binding("clear")).disabled(same)
+                BarCheck(title: "Include pit stops", id: "racepace.stops", on: options.binding("stops")).disabled(a.greenLoss == nil || same)
             }
             BarCheck(title: "Show excluded laps", id: "racepace.excluded", on: options.binding("excluded"))
         }
     }
 
-    /// Che cosa contengono i tempi, accanto al titolo: la tabella del pannello Pace è invece senza correzioni.
+    /// Che cosa contengono i tempi, accanto al titolo.
     private func scope(_ a: SessionAnalysis) -> String {
         guard a.source.kind == .race else { return "as driven" }
+        if same, let w = a.same { return "\(w.compound.lowercased()), \(w.ages.lowerBound)–\(w.ages.upperBound) laps old, fuel-corrected, clear air" }
         return "fuel-corrected, " + (clear ? "clear air" : "traffic included") + (stops && a.greenLoss != nil ? ", with pit stops" : "")
     }
 
     private func note(_ a: SessionAnalysis) -> String {
         guard a.source.kind == .race else { return "Fuel load and engine modes in this session are unknown: compare with care." }
         var out = "Clean laps, corrected to lap 1 fuel (assumed \(f3(a.source.fuel.low))–\(f3(a.source.fuel.high)) s/lap)."
+        if same {
+            out += " Only the tyre and age most drivers share, so strategy does not count. Fewer laps, so more uncertainty; drivers who never ran it are missing."
+            return out
+        }
+        out += " Tyre age is not removed: long stints look slower, so read the age under each name."
         if clear { out += " Laps within \(f1(AnalysisTuning.trafficGap)) s of the car ahead are out." }
         if excluded { out += " ▴ laps above the scale." }
         if stops, let l = a.greenLoss { out += " Pit stops add what each one cost: \(f1(l)) s is the median under green." }
@@ -61,7 +69,7 @@ struct RacePacePane: View {
     }
 
     private func columns(_ a: SessionAnalysis) -> [PaceColumn] {
-        let list: [PaceResult] = teams ? (clear ? a.teamPace : a.teamPaceAll) : (clear ? a.pace : a.paceAll)
+        let list: [PaceResult] = same ? (teams ? a.sameTeams : a.samePace) : teams ? (clear ? a.teamPace : a.teamPaceAll) : (clear ? a.pace : a.paceAll)
         let laps: [Int: [JudgedLap]] = Dictionary(grouping: a.source.judged) { $0.input.driver }
         var out: [PaceColumn] = []
         for r in list {
@@ -72,17 +80,25 @@ struct RacePacePane: View {
             for n in r.drivers {
                 for l in laps[n] ?? [] {
                     guard let t = l.input.time else { continue }
-                    let slow: Bool = clear && a.traffic.contains(l.ref)
+                    let slow: Bool = (clear || same) && a.traffic.contains(l.ref)
                     var why: [String] = l.isClean ? [] : l.reasons.map { $0.title }
                     if slow { why.append("Traffic") }
+                    if same, let w = a.same, l.compound != w.compound || !(l.age.map(w.ages.contains) ?? false) { why.append("Other tyre or age") }
                     dots.append(PaceColumn.Dot(driver: n, name: a.names[n]?.label ?? "\(n)", lap: l.input.lap, raw: t,
                                                time: t + a.source.fuel.mid * Double(l.input.lap - 1) + tax, compound: l.compound, age: l.age, why: why))
                 }
             }
+            let ages: [Double] = dots.filter { $0.why.isEmpty }.compactMap { $0.age.map(Double.init) }
+            var notes: [String] = []
+            if a.source.kind == .race {
+                notes.append(ages.isEmpty ? "age –" : String(format: "age %.0f", ages.reduce(0, +) / Double(ages.count)))
+                let n: Int = r.drivers.reduce(0) { $0 + a.stopCount($1) }
+                if !same { notes.append(n == 1 ? "1 stop" : "\(n) stops") }
+            }
             out.append(PaceColumn(id: first, drivers: r.drivers, name: teams ? teamShort(r.team ?? "") : d.label,
                                   color: teams ? Color(hex: d.team_colour) : vm.color(for: d), median: m + tax,
                                   low: r.low.map { $0 + tax }, high: r.high.map { $0 + tax }, quartiles: r.quartiles.map { $0 + tax },
-                                  laps: r.laps, dots: dots))
+                                  laps: r.laps, dots: dots, notes: notes))
         }
         return out.sorted { $0.median < $1.median }
     }
@@ -118,6 +134,7 @@ struct PaceColumn: Identifiable {
     let quartiles: [Double]
     let laps: Int
     let dots: [Dot]
+    var notes: [String] = []                // righe sotto il numero di giri
 }
 
 /// Che cosa misura il grafico a colonne: tempi o velocità.
@@ -211,6 +228,9 @@ struct PaceViolin: View {
         ctx.draw(Text(i == 0 ? style.value(c.median) : style.gap(c.median - best)).font(.system(size: 9)).monospacedDigit().foregroundStyle(Theme.text),
                  at: CGPoint(x: x, y: y + 25))
         ctx.draw(Text(l.step < 32 ? "\(c.laps)" : "\(c.laps) laps").font(.system(size: 9)).monospacedDigit().foregroundStyle(Theme.faint), at: CGPoint(x: x, y: y + 37))
+        for (n, t) in c.notes.enumerated() {
+            ctx.draw(Text(t).font(.system(size: 9)).monospacedDigit().foregroundStyle(Theme.dim), at: CGPoint(x: x, y: y + 49 + CGFloat(n) * 12))
+        }
     }
 }
 
@@ -221,7 +241,7 @@ private struct PaceLayout {
     let values: ClosedRange<Double>
 
     init(columns: [PaceColumn], size: CGSize) {
-        rect = CGRect(x: 52, y: 20, width: max(size.width - 58, 1), height: max(size.height - 66, 1))
+        rect = CGRect(x: 52, y: 20, width: max(size.width - 58, 1), height: max(size.height - 66 - 12 * CGFloat(columns.map { $0.notes.count }.max() ?? 0), 1))
         step = rect.width / CGFloat(max(columns.count, 1))
         // La scala segue i giri che contano, senza farsi schiacciare da uno solo
         let all: [Double] = columns.flatMap { $0.dots }.filter { $0.why.isEmpty }.map { $0.time }.sorted()

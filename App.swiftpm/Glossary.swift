@@ -4,7 +4,7 @@ import SwiftUI
 // Un clic sul nome apre la scheda. Limiti e precisione vengono da docs/DATI.md: se cambia lì, cambia qui.
 
 enum Term: String, CaseIterable, Identifiable {
-    case speed, throttle, brake, gear, rpm, accel, netPower, drs, delta, distance
+    case speed, throttle, brake, gear, rpm, accel, drs, delta, distance
     case lapTime, sector, miniSector, deletedLap, outLap, idealLap, segment
     case raceGap, neutral, position, pitStop, pitLoss, undercut
     case compound, tyreAge, stint, cleanLaps, median, paceGap, sigma, spread, degradation, fuel
@@ -12,7 +12,7 @@ enum Term: String, CaseIterable, Identifiable {
     case fullThrottle, partial, lift, braking, liftCount, brakeCount, exitThrottle
     case clipping, liftAndCoast
     case corner, zone, zoneWins, dominance, timeShare
-    case efficiency, downforce, aeroMap
+    case aeroMap
     case trackTemp, airTemp, humidity, wind, rain, raceControl
 
     var id: String { rawValue }
@@ -70,9 +70,6 @@ enum Glossary {
         .accel: TermInfo(name: "Longitudinal acceleration", what: "How much the car speeds up or slows down, derived from its speed.",
                          how: "Above zero it is accelerating, below zero it is braking.", unit: "g", source: .estimated,
                          limit: "Worked out over about a second: braking peaks come out lower than they really are."),
-        .netPower: TermInfo(name: "Net power per kg", what: "Speed times acceleration: the push that is left after everything that holds the car back.",
-                            how: "Compare cars at the same speed. Below zero the car slows down even at full throttle.", unit: "kW/kg", source: .estimated,
-                            limit: "It is not engine power: drag, slope, wind, tow, fuel load, active aero and Overtake Mode are inside it."),
         .drs: TermInfo(name: "DRS", what: "The movable rear wing flap, used until 2025.", how: "The DRS label appears when it was open.",
                        limit: "It no longer exists from 2026 and the channel is empty."),
         .delta: TermInfo(name: "Delta along the lap", what: "How much time a driver has lost or gained against the reference, metre by metre.",
@@ -182,10 +179,10 @@ enum Glossary {
                               unit: "n, m", source: .computed, limit: rate),
         .exitThrottle: TermInfo(name: "Exit throttle", what: "Average throttle over the 150 m after the middle of each corner.", how: "The higher it is, the earlier the driver gets back on the power.",
                                 unit: "%", source: .computed),
-        .clipping: TermInfo(name: "Clipping", what: "Full throttle but falling speed: the electrical power has stopped pushing.",
+        .clipping: TermInfo(name: "Speed loss at full throttle", what: "Full throttle, no brake, and the speed still falls. Clipping, the electrical power fading, is one possible cause.",
                             how: "The bars below the speed trace show where. The lighter ones overlap a corner and count for less.",
                             unit: "km/h lost", source: .estimated,
-                            limit: "Battery charge is not public. A climb or the wind also bring speed down: it is a clue, tested on only a few tracks."),
+                            limit: "Battery charge is not public. Recharging at full throttle, active aero, a climb or the wind look the same. Under 5 km/h, two cars are equal."),
         .liftAndCoast: TermInfo(name: "Lift and coast", what: "Throttle closed at high speed before braking.", how: "Used to save fuel or to recharge the battery.",
                                 unit: "s", source: .estimated, limit: "The data does not show the reason."),
     ]
@@ -194,22 +191,18 @@ enum Glossary {
         .corner: TermInfo(name: "Corner", what: "Corner number. Slow is under 130 km/h minimum speed, fast is 210 or more, medium is in between.",
                           how: "Click the row to take the cursor and zoom there.", source: .computed,
                           limit: "The numbering comes from MultiViewer; if it is missing, corners are recognised from speed and the numbers are not official."),
-        .zone: TermInfo(name: "Time by zone type", what: "Total time in all corners of one type, or on full-throttle straights over 300 m.",
-                        how: "Shows whether a car gains in slow corners, fast corners or on the straights.", unit: "s", source: .estimated,
+        .zone: TermInfo(name: "Time by zone type", what: "Total time in all corners of one type, and in everything between them. Added up they make the whole lap.",
+                        how: "Shows whether a car gains in slow corners, fast corners or between them.", unit: "s", source: .estimated,
                         limit: "Corners are stretches of fixed length around their middle point."),
         .zoneWins: TermInfo(name: "Zones won", what: "In how many zones of that type the driver is quickest.", how: "Read it with the time: winning by a little is worth little.",
                             source: .estimated),
         .dominance: TermInfo(name: "Track dominance", what: "The track coloured by who is quickest in each of the 40 stretches.", how: "Long runs of one colour matter, an isolated one does not.",
-                             source: .estimated, limit: "Under 0.1 s over a stretch the colour can be wrong."),
+                             source: .estimated, limit: "The fainter the colour, the closer it is: at a few hundredths or less it can be wrong."),
         .timeShare: TermInfo(name: "Share of time", what: "How much of the stretch's time was spent at each value.", how: "One driver's bars add up to 100.",
                              unit: "%", source: .computed),
-        .efficiency: TermInfo(name: "Efficiency", what: "Index: high if the car is fast both on average and at top speed.", how: "Zero is the average of the field.",
-                              unit: "-1 to +1", source: .estimated, limit: "Not an aerodynamic measurement: slipstream, engine, fuel and run plan all weigh in."),
-        .downforce: TermInfo(name: "Downforce", what: "Index: high if the car is fast over the lap but not at top speed.", how: "It usually means more wing.",
-                             unit: "-1 to +1", source: .estimated, limit: "It is a clue, not a measurement of downforce."),
-        .aeroMap: TermInfo(name: "Speed trap vs average speed", what: "Each point is a best lap: average speed across, speed trap up.",
-                           how: "Top right is fast everywhere, bottom right is high downforce, top left is low downforce.", unit: "km/h",
-                           source: .estimated, limit: "It reads well in qualifying. In practice, fuel and engine modes blur it."),
+        .aeroMap: TermInfo(name: "Speed trap vs average speed", what: "Average speed of the best lap across, median speed trap of the push laps up.",
+                           how: "Top right is quick in both. Bottom right makes its lap time in the corners, top left on the straights.", unit: "km/h",
+                           source: .estimated, limit: "Not a measure of wing or downforce: engine, energy, tow and active aero are inside it."),
     ]
 
     private static let session: [Term: TermInfo] = [
@@ -402,11 +395,11 @@ extension PaneKind {
         case .distacchi: return "The gap at the end of each lap, to the leader or to the reference driver."
         case .confronto: return "The numbers of the lap and of the visible stretch, driver by driver."
         case .curve: return "Every corner, with each driver's minimum speed and who is quickest through it."
-        case .energia: return "Where the car seems to run out of electrical power or the driver lifts before braking."
+        case .energia: return "Where the car slows down at full throttle, or the driver lifts before braking."
         case .sintesi: return "What sets the compared laps apart, in words, and how the throttle is used."
         case .qualifica: return "Times, sectors and ideal lap in each part of qualifying."
-        case .passo: return "Race or long run pace: clean laps, stints, consistency and degradation."
-        case .aero: return "Top speed against average speed: a clue to how much wing each car runs."
+        case .passo: return "Who ran which tyre and for how long, with the average and the spread of every stint."
+        case .aero: return "The speed trap against the lap: who makes the time on the straights and who in the corners."
         case .contesto: return "Weather, circuit and race control messages."
         case .classifica: return "The order at this moment of the replay. In qualifying it is rebuilt from lap data: the official result can differ."
         case .auto: return "Where the cars are on track at this moment of the replay."
@@ -437,14 +430,14 @@ extension PaneKind {
         case .energia: return [.clipping, .liftAndCoast]
         case .sintesi: return [.zone, .zoneWins, .fullThrottle, .partial, .lift, .braking, .exitThrottle]
         case .qualifica: return [.segment, .lapTime, .sector, .idealLap, .compound]
-        case .passo: return [.median, .paceGap, .cleanLaps, .stint, .degradation, .fuel, .sigma, .spread]
-        case .aero: return [.aeroMap, .efficiency, .downforce, .topSpeed, .meanSpeed]
+        case .passo: return [.stint, .compound, .cleanLaps, .sigma, .spread]
+        case .aero: return [.aeroMap, .trap, .meanSpeed, .lapTime]
         case .contesto: return [.trackTemp, .airTemp, .humidity, .wind, .rain, .raceControl]
         case .ritmo: return [.median, .paceGap, .cleanLaps, .spread, .fuel, .compound]
         case .gomme: return [.degradation, .tyreAge, .stint, .cleanLaps, .fuel, .sigma]
         case .soste: return [.pitLoss, .undercut, .pitStop, .neutral]
         case .settori: return [.sector, .idealLap, .segment]
-        case .spinta: return [.accel, .netPower, .speed, .clipping, .fullThrottle]
+        case .spinta: return [.accel, .speed, .clipping, .fullThrottle]
         case .velocita: return [.trap, .topSpeed, .medianSpeed]
         case .previsione: return [.position]
         case .classifica, .auto, .cerchio, .cronaca: return [.raceGap, .pitStop, .tyreAge, .neutral]

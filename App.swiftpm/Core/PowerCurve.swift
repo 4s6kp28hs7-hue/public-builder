@@ -13,9 +13,6 @@ struct PowerCurve: Equatable {
         let low: Double             // g: un quarto del tempo sta sotto
         let median: Double          // g
         let high: Double            // g: un quarto del tempo sta sopra
-
-        /// Potenza netta per chilo, kW/kg: velocità per accelerazione.
-        func power(_ g: Double) -> Double { speed / 3.6 * g * 9.80665 / 1000 }
     }
 
     let bands: [Band]
@@ -23,14 +20,34 @@ struct PowerCurve: Equatable {
     static let half = 0.5           // s: mezza finestra della derivata
     static let step = 20.0          // km/h
     static let leastSeconds = 0.6   // sotto, la fascia non si mostra
+    static let from = 200.0         // km/h: sotto, due giri dello stesso pilota differiscono anche di 0,25 g
 
-    static func compute(time: [Double], speed: [Double], throttle: [Double], brake: [Double], full: Double = 98) -> PowerCurve {
+    /// Un giro: canali della stessa lunghezza.
+    struct Run {
+        let time: [Double]
+        let speed: [Double]
+        let throttle: [Double]
+        let brake: [Double]
+    }
+
+    static func compute(time: [Double], speed: [Double], throttle: [Double], brake: [Double], full: Double = 98, from: Double = 0) -> PowerCurve {
+        compute([Run(time: time, speed: speed, throttle: throttle, brake: brake)], full: full, from: from)
+    }
+
+    /// Più giri dello stesso pilota insieme: ogni fascia ha più secondi e balla meno.
+    static func compute(_ laps: [Run], full: Double = 98, from: Double = PowerCurve.from) -> PowerCurve {
+        var groups: [Int: [(g: Double, dt: Double)]] = [:]
+        for l in laps { collect(l, full, &groups) }
+        return PowerCurve(bands: bands(groups).filter { $0.speed - step / 2 >= from })
+    }
+
+    private static func collect(_ lap: Run, _ full: Double, _ groups: inout [Int: [(g: Double, dt: Double)]]) {
+        let time = lap.time, speed = lap.speed, throttle = lap.throttle, brake = lap.brake
         let n = min(time.count, speed.count, throttle.count, brake.count)
-        guard n > 2 else { return PowerCurve(bands: []) }
+        guard n > 2 else { return }
         // Tutta la finestra della derivata deve essere a gas pieno: altrimenti ci entrano frenate e uscite di curva
         var bad = [Int](repeating: 0, count: n + 1)
         for i in 0..<n { bad[i + 1] = bad[i] + (throttle[i] < full || brake[i] > 0 ? 1 : 0) }
-        var groups: [Int: [(g: Double, dt: Double)]] = [:]
         var a = 0, b = 0
         for i in 0..<(n - 1) {
             while time[i] - time[a] > half { a += 1 }
@@ -41,7 +58,10 @@ struct PowerCurve: Equatable {
             let dt = time[i + 1] - time[i]
             if dt > 0 { groups[Int(speed[i] / step), default: []].append((g, dt)) }
         }
-        let bands = groups.keys.sorted().compactMap { k -> Band? in
+    }
+
+    private static func bands(_ groups: [Int: [(g: Double, dt: Double)]]) -> [Band] {
+        groups.keys.sorted().compactMap { k -> Band? in
             let list = (groups[k] ?? []).sorted { $0.g < $1.g }
             let total = list.reduce(0) { $0 + $1.dt }
             guard total >= leastSeconds else { return nil }
@@ -55,7 +75,6 @@ struct PowerCurve: Equatable {
             }
             return Band(speed: (Double(k) + 0.5) * step, seconds: total, low: at(0.25), median: at(0.5), high: at(0.75))
         }
-        return PowerCurve(bands: bands)
     }
 
     /// Pendenza della retta migliore, km/h al secondo.

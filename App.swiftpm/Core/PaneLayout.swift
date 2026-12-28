@@ -133,6 +133,8 @@ struct Workbook: Codable, Equatable {
     private(set) var current: Int               // id del foglio
     private var next: Int                       // prossimo id, mai riusato
     private var language = "en"                 // dei nomi di serie: manca nei file di quando l'app era in italiano
+    private var edition: Int? = Workbook.lastEdition   // dei fogli di partenza: chi non li ha cambiati riceve i nuovi
+    static let lastEdition = 2
 
     var sheet: Sheet { sheets.first { $0.id == current } ?? sheets[0] }
 
@@ -263,8 +265,8 @@ struct Workbook: Codable, Equatable {
             ("Driving", row(0.55, col(0.62, p(.tracce, ["speed", "accel", "throttle"]), p(.confronto)),
                           col(0.5, p(.dispersione, x: "speed", y: "accel"), p(.istogramma, ["throttle"])))),
             ("Energy", col(0.62, p(.tracce, ["speed", "throttle", "rpm", "gear"]), row(0.5, p(.energia), p(.spinta)))),
-            ("Race", row(0.6, col(0.55, p(.distacchi), p(.andamento)), p(.passo))),
-            ("Strategy", row(0.58, col(0.58, p(.ritmo, ["clear"]), p(.soste)), col(0.72, p(.gomme), p(.previsione)))),
+            ("Race", row(0.6, col(0.55, p(.distacchi), p(.andamento)), col(0.6, p(.ritmo, ["clear", "stops"]), p(.passo)))),
+            ("Strategy", row(0.58, col(0.58, p(.ritmo, ["clear", "stops"]), p(.soste)), col(0.66, p(.gomme), p(.passo)))),
             ("Qualifying", row(0.6, p(.qualifica), col(0.5, p(.settori), p(.sintesi)))),
             ("Setup", row(0.5, p(.aero), p(.velocita))),
             ("Session", p(.contesto)),
@@ -284,8 +286,21 @@ extension Workbook {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(sheets: try c.decode([Sheet].self, forKey: .sheets), current: try c.decode(Int.self, forKey: .current),
                   next: try c.decode(Int.self, forKey: .next))
-        guard try c.decodeIfPresent(String.self, forKey: .language) == nil else { return }
-        for i in sheets.indices { sheets[i].name = Self.english(sheets[i].name) }
+        if try c.decodeIfPresent(String.self, forKey: .language) == nil {
+            for i in sheets.indices { sheets[i].name = Self.english(sheets[i].name) }
+        }
+        if (try c.decodeIfPresent(Int.self, forKey: .edition) ?? 1) < 2 { renewSheets() }
+    }
+
+    /// Edizione 2: "Pace and degradation" era un doppione e la previsione di gara non dipendeva dalla pista. Si rifanno solo
+    /// Race e Strategy, e solo se hanno ancora i pannelli di serie: un foglio cambiato dall'utente non si tocca.
+    private mutating func renewSheets() {
+        let old: [String: [[PaneKind]]] = ["Race": [[.distacchi, .andamento, .passo]], "Strategy": [[.ritmo, .soste, .gomme, .previsione]]]
+        for i in sheets.indices {
+            guard let shapes = old[sheets[i].name], shapes.contains(sheets[i].root.panes.map { $0.kind }),
+                  let new = Self.standard.sheets.first(where: { $0.name == sheets[i].name }) else { continue }
+            sheets[i].root = renumber(new.root)
+        }
     }
 
     /// Fogli di partenza, disposizioni pronte (PaneMenus) e pannelli aperti in un foglio loro (PaneKind.title).

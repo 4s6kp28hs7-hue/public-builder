@@ -26,7 +26,7 @@ enum Probe {
         case "cerca": window.showPalette = true
         case "sessioni": window.showSessions = true
         case "guida", "energia", "qualifica", "assetto", "sessione": sheet(sheets[scene] ?? "")
-        case "gara", "strategia", "duelli":
+        case "gara", "strategia", "duelli", "pari":
             sheet(sheets[scene] ?? "Strategy")
             let catalog = Catalog.shared
             if let y = vm.meeting?.year { await catalog.load(y) }
@@ -37,6 +37,10 @@ enum Probe {
                 try? await Task.sleep(for: .seconds(3))
                 vm.lapCursor.lap = 20
                 print("CURSORE: giro \(vm.lapCursor.lap ?? 0), distacchi di \(vm.gaps.count) piloti")
+            }
+            if scene == "pari", let p = window.book.sheet.root.panes.first(where: { $0.kind == .ritmo }) {
+                window.change(p.id) { $0.channels = ["same", "clear"] }
+                window.maximised = p.id
             }
             if scene == "duelli", let p = window.book.sheet.root.panes.first(where: { $0.kind == .soste }) {
                 window.change(p.id) { $0.channels = ["duels"] }

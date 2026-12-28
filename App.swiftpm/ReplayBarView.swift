@@ -343,9 +343,9 @@ private struct TimelineCursor: View {
         let x = scale.x(now)
         let future = CGRect(x: x, y: 0, width: max(size.width - x, 0), height: size.height)
         ctx.fill(Path(future), with: .color(hides ? Theme.window : Theme.window.opacity(0.55)))
-        ctx.fill(Path(CGRect(x: 0, y: size.height - 1, width: x, height: 1)), with: .color(.accentColor))
+        ctx.fill(Path(CGRect(x: 0, y: size.height - 1, width: x, height: 1)), with: .color(Theme.accent))
         line(ctx, x, size, .white)
-        if let drag { line(ctx, scale.x(drag), size, .accentColor) }
+        if let drag { line(ctx, scale.x(drag), size, Theme.accent) }
     }
 
     private func line(_ ctx: GraphicsContext, _ x: CGFloat, _ size: CGSize, _ c: Color) {

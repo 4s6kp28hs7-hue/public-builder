@@ -127,7 +127,7 @@ struct EnergyPane: View {
 
     private let columns: [DeskColumn] = [
         DeskColumn(title: "Driver", width: 36, leading: true),
-        DeskColumn(title: "Likely clue", width: 88, term: .clipping, leading: true),
+        DeskColumn(title: "Clue", width: 88, term: .clipping, leading: true),
         DeskColumn(title: "Metres", width: 70, term: .distance),
         DeskColumn(title: "km/h", width: 30, term: .clipping),
         DeskColumn(title: "s", width: 24, rank: 1),
@@ -147,7 +147,7 @@ struct EnergyPane: View {
                 PaneNote(text: "No clues in the laps being compared.")
             } else {
                 DeskTable(columns: columns, rows: list.map(row), width: width, id: "energy")
-                PaneNote(text: "Estimates: battery charge is not public data. A clue that overlaps a corner is a weak one.")
+                PaneNote(text: "Speed loss: full throttle, yet slowing down. Clipping is a possible cause, not a certain one: recharging, active aero, wind or a climb look the same. Over a corner the clue is weak, and under 5 km/h apart two cars are equal.")
             }
         }
     }
@@ -157,7 +157,7 @@ struct EnergyPane: View {
         let t: Trace = cmp.traces[r.driver]
         let cells: [DeskCell] = [
             DeskCell(text: t.name, color: t.color, bold: true),
-            DeskCell(text: e.kind == .clipping ? "Clipping" : "Lift and coast"),
+            DeskCell(text: e.kind == .clipping ? "Speed loss" : "Lift and coast"),
             .dim(String(format: "%.0f–%.0f", e.start, e.end)),
             DeskCell(text: String(format: "%.0f", -e.speedLost)),
             .dim(f1(e.duration)),
@@ -181,31 +181,29 @@ struct CursorTable: View {
         VStack(spacing: 0) {
             if let d = cursor.value {
                 let i: Int = cmp.index(at: d)
-                head(i)
+                head(i, clipping(at: d))
                 CursorValues(cmp: cmp, index: i, width: width)
-                let clips: [Int] = clipping(at: d)
-                if !clips.isEmpty {
-                    // Una riga sola: con cinque piloti una per uno finirebbe fuori dal pannello
-                    HStack(spacing: 5) {
-                        Text("Likely clipping").foregroundStyle(Theme.dim)
-                        ForEach(clips, id: \.self) { k in Text(cmp.traces[k].name).fontWeight(.semibold).foregroundStyle(cmp.traces[k].color) }
-                    }
-                    .font(Theme.small).lineLimit(1)
-                    .padding(.horizontal, 7).frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
-                }
             } else {
                 PaneNote(text: "Point at a chart or the track to read the values.")
             }
         }
     }
 
-    private func head(_ i: Int) -> some View {
+    private func head(_ i: Int, _ slowing: [Int]) -> some View {
         let near: Corner? = cmp.corners.first { ($0.lo...$0.hi).contains(i) }
         return HStack {
             Text(String(format: "%.0f m", cmp.grid[i])).fontWeight(.semibold).foregroundStyle(Theme.text)
             Text(fmtLap(cmp.traces[0].time[i])).foregroundStyle(Theme.dim)
             Spacer(minLength: 4)
-            if let near { Text("T\(near.label)").fontWeight(.semibold).foregroundStyle(near.kind.color) }
+            // Nella riga in alto: sotto la tabella, con cinque piloti, finiva fuori dal pannello
+            if !slowing.isEmpty {
+                HStack(spacing: 4) {
+                    Text("Speed loss").foregroundStyle(Theme.dim)
+                    ForEach(slowing, id: \.self) { k in Text(cmp.traces[k].name).fontWeight(.semibold).foregroundStyle(cmp.traces[k].color) }
+                }
+                .lineLimit(1)
+            }
+            if let near { Text("T\(near.label)").fontWeight(.semibold).foregroundStyle(Theme.dim) }
         }
         .font(Theme.small.monospacedDigit())
         .padding(.horizontal, 7)

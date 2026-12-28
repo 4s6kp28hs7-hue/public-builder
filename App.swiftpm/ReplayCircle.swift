@@ -82,17 +82,17 @@ private struct GapCircle: View {
         VStack(spacing: 3) {
             if let l = replay.lapTime { Text("typical lap \(fmtLap(l))") }
             if let p = replay.pitLoss {
-                Text(String(format: "pit loss %.1f s*", p))
+                Text(String(format: "a stop costs %.1f s*", p))
                 // Le sigle dei rientri stanno dentro il cerchio: qui solo quando non ce ne sono
                 if hover == nil && vm.selected.isEmpty { Text("choose a driver to see the pit exit") }
             } else {
-                Text("pit loss cannot be estimated yet")
+                Text("stop cost not known yet")
             }
         }
         .font(Theme.small.monospacedDigit())
         .foregroundStyle(.secondary)
         .multilineTextAlignment(.center)
-        .help("Dashed circle: position after a pit stop now. * Estimated: median of the pit stops seen so far, or the circuit value (MultiViewer), also under the safety car")
+        .help("Dashed circle: position after a pit stop now. * Track time lost, against the laps before the stop: the median of the stops seen so far, or the circuit value (MultiViewer), also under the safety car. The Pit stops panel reads higher because it also counts the quicker laps on new tyres")
     }
 
     private func nearest(_ p: CGPoint, _ l: CircleLayout) -> Int? {

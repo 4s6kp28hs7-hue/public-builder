@@ -33,7 +33,7 @@ struct DeskRow: Identifiable {
     let id: Int
     let cells: [DeskCell]
     var on = false
-    var tint = Color.accentColor
+    var tint = Theme.accent
     var near = false                    // sotto il cursore comune
     var cut = false                     // linea rossa sopra: da qui in giù eliminati
     var spoken: String?                 // per VoiceOver, se le celle non bastano

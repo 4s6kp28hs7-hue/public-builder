@@ -60,7 +60,7 @@ struct SpeedPane: View {
     }
 
     private func marks(_ a: SessionAnalysis) -> String {
-        a.source.kind != .race ? "White: the driver's fastest lap." : "Red: a car within \(f1(AnalysisTuning.towGap)) s ahead at the line, so a tow or Overtake Mode is possible."
+        (a.source.kind != .race ? "White: the driver's fastest lap. " : "") + "Red: a car within \(f1(AnalysisTuning.towGap)) s ahead at the line, so a tow or Overtake Mode is possible."
     }
 
     private func pick(_ driver: Int, _ lap: Int) {
@@ -90,11 +90,11 @@ struct SpeedPane: View {
             let ref = LapRef(driver: d, lap: l.lap_number)
             guard let v: Double = top == nil ? l.st_speed : top?[ref], v > 0 else { continue }
             guard wanted.contains(ref) else { continue }
-            let near: Bool = race && a.tow.contains(ref)
+            let near: Bool = a.tow.contains(ref)
             let fastest: Bool = best[d]?.lap == l.lap_number
             let j: JudgedLap? = info[ref]
             dots[d, default: []].append(PaceColumn.Dot(driver: d, name: a.names[d]?.label ?? "\(d)", lap: l.lap_number, raw: v, time: v, compound: j?.compound,
-                                                       age: j?.age, why: [], tint: near ? .red : Color(white: fastest ? 1 : 0.6), note: near ? "car ahead" : fastest ? "fastest lap" : nil))
+                                                       age: j?.age, why: [], tint: near ? .red : Color(white: fastest ? 1 : 0.6), note: near ? (fastest ? "fastest lap, car ahead" : "car ahead") : fastest ? "fastest lap" : nil))
         }
         var out: [PaceColumn] = []
         for (d, list) in dots {

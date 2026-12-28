@@ -251,7 +251,7 @@ private struct ShareContent: View {
     private func lap(_ cmp: Comparison) -> some View {
         switch pane.kind {
         case .tracce: TraceImage(cmp: cmp, lanes: PlotLane.shown(pane, cmp), range: vm.focus.range, kind: vm.focus.kind)
-        case .spinta: PowerPane(cmp: cmp, options: options, still: true)
+        case .spinta: PowerPane(vm: vm, cmp: cmp, still: true)
         case .mappa: map(cmp)
         case .dispersione:
             ScatterPlot(cmp: cmp, x: Channel(rawValue: pane.x) ?? .speed, y: Channel(rawValue: pane.y) ?? .accel, cursor: vm.cursor, focus: vm.focus, still: true)
@@ -312,12 +312,8 @@ private struct ShareContent: View {
     private var options: PaneOptions { PaneOptions(on: pane.channels) { _ in } }
 
     private func pace(_ p: PaceAnalysis) -> some View {
-        let rows: Int = max(Int(size.height * 0.45 / Theme.row) - 1, 4)
-        let stints: [StintInfo] = PacePane.shown(vm, p).flatMap { $0.stints }.filter { $0.laps.count >= 5 }
-        return VStack(spacing: 6) {
-            DegradationPlot(stints: stints, fuel: p.fuel, still: true)
-            PaceTable(vm: vm, pace: p, width: size.width, limit: rows)
-        }
+        let shown: [DriverPace] = Array(PacePane.shown(vm, p, everyone: true).prefix(22))
+        return StrategyPlot(drivers: shown, laps: p.totalLaps)
     }
 
     /// Una gara ha fino a 78 giri: si mostrano quelli attorno al giro scelto.

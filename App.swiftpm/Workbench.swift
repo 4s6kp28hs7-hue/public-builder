@@ -323,7 +323,7 @@ private struct EdgeHandle: View {
         VLine()
             .overlay {
                 Rectangle()
-                    .fill(hover || from != nil ? Color.accentColor : Color.clear)
+                    .fill(hover || from != nil ? Theme.accent : Color.clear)
                     .frame(width: 2)
                     .frame(width: 11)
                     .contentShape(Rectangle())
@@ -440,7 +440,7 @@ private struct SheetTab: View {
                 Button { window.select(sheet.id) } label: { Text(sheet.name).lineLimit(1) }
                     .buttonStyle(BarButtonStyle(on: on))
                     .foregroundStyle(on ? Theme.text : Theme.dim)
-                    .overlay(alignment: .bottom) { if on { Rectangle().fill(Color.accentColor).frame(height: 2) } }
+                    .overlay(alignment: .bottom) { if on { Rectangle().fill(Theme.accent).frame(height: 2) } }
                     .deskContext(menu)
                     .accessibilityIdentifier("sheet.\(sheet.name)")
             }

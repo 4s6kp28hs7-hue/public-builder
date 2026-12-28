@@ -17,10 +17,11 @@ enum Theme {
     static let text = Color(white: 0.92)
     static let dim = Color(white: 0.64)
     static let faint = Color(white: 0.54)
-    static let pick = Color(red: 0.09, green: 0.29, blue: 0.62)     // voce evidenziata, testo bianco sopra
+    static let pick = Color(red: 0.24, green: 0.34, blue: 0.07)     // voce evidenziata, testo bianco sopra (circa 8:1)
     static let best = Color(red: 0.80, green: 0.52, blue: 1)        // il migliore di una colonna, sempre anche in grassetto
 
-    static let brand = Color(red: 180 / 255, green: 1, blue: 43 / 255)              // #B4FF2B, solo per il marchio
+    static let brand = Color(red: 180 / 255, green: 1, blue: 43 / 255)              // #B4FF2B
+    static let accent = brand                       // comandi, selezioni, bordi attivi (decisione 22)
     static let brandBack = Color(red: 105 / 255, green: 113 / 255, blue: 123 / 255) // #69717B
 
     static let small = Font.system(size: 11)
@@ -98,7 +99,7 @@ struct IconButtonStyle: ButtonStyle {
 /// Riga di un elenco o di una tabella.
 struct RowButtonStyle: ButtonStyle {
     var on = false
-    var tint = Color.accentColor
+    var tint = Theme.accent
 
     func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, on: on, tint: tint) }
 

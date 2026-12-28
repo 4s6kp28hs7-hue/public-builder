@@ -132,7 +132,9 @@ struct TrackPainter {
     func color(at k: Int) -> Color {
         switch mode {
         case .dominance:
-            return cmp.traces[min(cmp.mini[k], cmp.count - 1)].color
+            // Il colore dice chi, la forza quanto: pochi millesimi sono dentro l'errore dei dati e quasi si spengono
+            let sure: Double = min((cmp.lead.indices.contains(k) ? cmp.lead[k] : 0) / (Tune.minGap / 2), 1)
+            return cmp.traces[min(cmp.mini[k], cmp.count - 1)].color.opacity(0.35 + 0.65 * sure)
         case .speed:
             let sp = trace.speed
             let lo = sp.min() ?? 0
@@ -205,7 +207,7 @@ struct TrackPainter {
             let lp = layout.labelPoint(c.index)
             guard !placed.contains(where: { hypot($0.x - lp.x, $0.y - lp.y) < 12 }) else { continue }
             placed.append(lp)
-            ctx.draw(Text(c.label).font(.system(size: 9, weight: .semibold)).foregroundStyle(c.kind.color), at: lp)
+            ctx.draw(Text(c.label).font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.dim), at: lp)
         }
     }
 }
@@ -297,7 +299,7 @@ struct TrackLegend: View {
                     ForEach(0..<cmp.count, id: \.self) { i in
                         Text(cmp.traces[i].name).fontWeight(.semibold).foregroundStyle(cmp.traces[i].color)
                     }
-                    if cmp.count < 4 { Text("fastest").foregroundStyle(Theme.dim) }      // con cinque sigle uscirebbe dal pannello
+                    if cmp.count < 3 { Text("faint: too close to call").foregroundStyle(Theme.dim) }      // con cinque sigle uscirebbe dal pannello
                 }
             case .speed:
                 HStack {

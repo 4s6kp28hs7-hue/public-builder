@@ -112,11 +112,14 @@ struct SessionAnalysis {
 
     let source: SessionLaps
     let traffic: Set<LapRef>
-    let tow: Set<LapRef>                    // un'auto davanti entro `towGap` al traguardo
+    let tow: Set<LapRef>                    // un'auto davanti entro `towGap` al traguardo; vale anche in prova e qualifica
     let pace: [PaceResult]                  // senza i giri in traffico
     let paceAll: [PaceResult]
     let teamPace: [PaceResult]
     let teamPaceAll: [PaceResult]
+    let same: RacePace.SameTyre?            // mescola ed età che più piloti hanno in comune
+    let samePace: [PaceResult]
+    let sameTeams: [PaceResult]
     let runs: [Run]
     let costs: [PitCost]
     let conditions: [(condition: PitCost.Condition, median: Double, count: Int)]
@@ -126,6 +129,9 @@ struct SessionAnalysis {
 
     /// Quanto è costata una sosta in verde in questa gara: mediana, s.
     var greenLoss: Double? { conditions.first { $0.condition == .green }?.median }
+
+    /// Soste fatte, senza i cambi sotto bandiera rossa.
+    func stopCount(_ driver: Int) -> Int { costs.filter { $0.driver == driver && $0.condition != .red }.count }
 
     /// Secondi al giro da aggiungere al passo per il tempo perso ai box. Ogni sosta vale ciò che è costata; se non si è potuto
     /// misurare, la mediana di quelle nella stessa condizione, o in verde.
@@ -144,13 +150,17 @@ struct SessionAnalysis {
         names = Dictionary(s.drivers.map { ($0.driver_number, $0) }, uniquingKeysWith: { a, _ in a })
         let team: [Int: String] = Dictionary(s.drivers.compactMap { d in d.team_name.map { (d.driver_number, $0) } }, uniquingKeysWith: { a, _ in a })
         let isRace: Bool = s.kind == .race
-        let near: [LapRef: TrafficLap] = isRace ? TrafficLaps.find(s.judged.map { $0.input }, pits: s.pits) : [:]
-        traffic = TrafficLaps.refs(near)
+        let near: [LapRef: TrafficLap] = TrafficLaps.find(s.judged.map { $0.input }, pits: s.pits)
+        traffic = isRace ? TrafficLaps.refs(near) : []
         tow = Set(near.values.filter { min($0.gapAtStart ?? .infinity, $0.gapAtEnd ?? .infinity) < AnalysisTuning.towGap }.map { $0.ref })
         pace = RacePace.drivers(s.judged, fuel: s.fuel, traffic: traffic, teams: team)
         paceAll = RacePace.drivers(s.judged, fuel: s.fuel, teams: team)
         teamPace = RacePace.teams(s.judged, fuel: s.fuel, traffic: traffic, teams: team)
         teamPaceAll = RacePace.teams(s.judged, fuel: s.fuel, teams: team)
+        same = isRace ? RacePace.sameTyre(s.judged, traffic: traffic) : nil
+        let least: Int = AnalysisTuning.sameTyreLaps
+        samePace = same.map { RacePace.drivers(s.judged, fuel: s.fuel, traffic: traffic, teams: team, compound: $0.compound, ages: $0.ages, least: least) } ?? []
+        sameTeams = same.map { RacePace.teams(s.judged, fuel: s.fuel, traffic: traffic, teams: team, compound: $0.compound, ages: $0.ages, least: least) } ?? []
         runs = TyreDegradation.all(s.judged, fuel: s.fuel).enumerated().map { i, r in
             let n: Int = s.judged.filter { $0.stint == r.stint && $0.isClean }.count
             return Run(id: i, stint: r.stint, clean: n, fit: r.result.fit)

@@ -172,7 +172,7 @@ private struct ItemView: View {
                     Text(item.text).lineLimit(1)
                 }
                 .font(Theme.small)
-                .foregroundStyle(item.again == nil ? Theme.dim : Color.accentColor)
+                .foregroundStyle(item.again == nil ? Theme.dim : Theme.accent)
             }
             .buttonStyle(.plain)
             .disabled(item.again == nil)

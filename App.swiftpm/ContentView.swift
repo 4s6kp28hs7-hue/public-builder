@@ -362,14 +362,14 @@ enum ZoneKind: String, CaseIterable, Identifiable {
         case .slow: return "Slow corners"
         case .medium: return "Medium corners"
         case .fast: return "Fast corners"
-        case .straight: return "Straights"
+        case .straight: return "Between corners"
         }
     }
     var short: String {
         switch self {
-        case .slow: return "S"
-        case .medium: return "M"
-        case .fast: return "F"
+        case .slow: return "Slow"
+        case .medium: return "Med"
+        case .fast: return "Fast"
         case .straight: return "–"
         }
     }
@@ -476,6 +476,7 @@ struct Comparison {
     var traces: [Trace]
     let sectorMarks: [Double]
     let mini: [Int]              // indice del pilota più veloce in ogni punto
+    let lead: [Double]           // s: di quanto, sul secondo, nello stesso tratto
     let hasLocation: Bool
     let stats: [LapStats]
     let insights: [Insight]
@@ -483,6 +484,7 @@ struct Comparison {
     let cornerCount: Int
     let officialCorners: Bool
     let straights: [Straight]
+    let links: [ClosedRange<Int>]        // tutto ciò che sta tra una curva e l'altra: con le curve fa il giro intero
     let classes: [ClassStat]
     let thr: [ThrottleStats]
     let weatherNote: String?
@@ -513,7 +515,7 @@ struct Comparison {
     
     /// Intervalli di indici delle zone di un certo tipo (curve lente/medie/veloci o rettilinei)
     func zones(_ kind: ZoneKind) -> [ClosedRange<Int>] {
-        if kind == .straight { return straights.map { $0.lo...$0.hi } }
+        if kind == .straight { return links }
         return corners.filter { $0.kind == kind }.map { $0.lo...$0.hi }
     }
     
@@ -673,7 +675,7 @@ struct AeroPoint: Identifiable {
     let team: String
     let lap: Int
     let time: Double
-    let topLap: Double
+    let topLap: Double                  // mediana dei giri tirati: un giro solo può avere una scia
     let topSession: Double
     var id: Int { driver.driver_number }
 }
@@ -913,18 +915,17 @@ enum Analyzer {
         // Mini-settori: chi è più veloce in ogni tratto
         let N = 40
         var winners = [Int](repeating: 0, count: N)
+        var leads = [Double](repeating: 0, count: N)
         for m in 0..<N {
             let s = m * (n - 1) / N
             let e = (m + 1) * (n - 1) / N
-            var bestI = 0
-            var bestT = Double.infinity
-            for i in 0..<n0 {
-                let t = traces[i].time[e] - traces[i].time[s]
-                if t < bestT { bestT = t; bestI = i }
-            }
-            winners[m] = bestI
+            let t = traces.map { $0.time[e] - $0.time[s] }
+            winners[m] = t.indices.min(by: { t[$0] < t[$1] }) ?? 0
+            let order = t.sorted()
+            if order.count > 1 { leads[m] = order[1] - order[0] }
         }
         let mini = (0..<n).map { winners[min(N - 1, $0 * N / max(n - 1, 1))] }
+        let lead = (0..<n).map { leads[min(N - 1, $0 * N / max(n - 1, 1))] }
         
         // Confini dei settori: comuni a tutti, oppure dal giro del primo pilota se a qualcuno mancano
         var marks = anchor.boundaries
@@ -1027,11 +1028,19 @@ enum Analyzer {
             accK[k] = a
         }
         
-        for c in corners {
-            tally(c.kind, lo: c.lo, hi: c.hi, times: c.times, speeds: c.minSpeeds)
+        // Curve e tratti in mezzo si dividono il giro senza sovrapporsi: i totali sommati danno il distacco finale
+        var links: [ClosedRange<Int>] = []
+        var done = 0
+        for c in corners where c.hi > done {
+            if c.lo > done { links.append(done...c.lo) }
+            let lo = max(c.lo, done)
+            tally(c.kind, lo: lo, hi: c.hi, times: traces.map { $0.time[c.hi] - $0.time[lo] }, speeds: c.minSpeeds)
+            done = c.hi
         }
-        for s in straights {
-            tally(.straight, lo: s.lo, hi: s.hi, times: s.times, speeds: s.tops)
+        if done < n - 1 { links.append(done...(n - 1)) }
+        for r in links {
+            tally(.straight, lo: r.lowerBound, hi: r.upperBound, times: traces.map { $0.time[r.upperBound] - $0.time[r.lowerBound] },
+                  speeds: raws.indices.map { CornerZones.extremes(anchor.distances[$0], raws[$0].speed, in: grid[r.lowerBound]...grid[r.upperBound]).high })
         }
         
         let classes = ZoneKind.allCases.map { zk -> ClassStat in
@@ -1087,6 +1096,8 @@ enum Analyzer {
                     if diff > maxLoss.v { maxLoss = (diff, k) }
                     if -diff > maxGain.v { maxGain = (-diff, k) }
                 }
+                // Perdita e guadagno attaccati e simili: è quasi sempre l'allineamento tra i due giri, non un fatto
+                if abs(maxLoss.k - maxGain.k) < 3 * win, min(maxLoss.v, maxGain.v) > max(maxLoss.v, maxGain.v) / 2 { continue }
                 if maxLoss.v >= Tune.minGap {
                     let span = cornerSpan(maxLoss.k, maxLoss.k + win, corners, grid)
                     insights.append(Insight(
@@ -1148,7 +1159,7 @@ enum Analyzer {
                 }
             }
             if let k = partialKind, bestSpread >= 2 {
-                partialText += " Biggest difference \(k == .straight ? "on the" : "in") \(k.title.lowercased()): \(names[bestWho]) uses more part throttle."
+                partialText += " Biggest difference \(k == .straight ? "" : "in ")\(k.title.lowercased()): \(names[bestWho]) uses more part throttle."
             } else {
                 partialKind = nil
             }
@@ -1188,10 +1199,10 @@ enum Analyzer {
         
         return Comparison(
             step: step, length: length, grid: grid, traces: traces,
-            sectorMarks: marks, mini: mini, hasLocation: hasLoc,
+            sectorMarks: marks, mini: mini, lead: lead, hasLocation: hasLoc,
             stats: statsArr, insights: insights,
             corners: corners, cornerCount: cornerCount, officialCorners: official,
-            straights: straights, classes: classes, thr: thr, weatherNote: note,
+            straights: straights, links: links, classes: classes, thr: thr, weatherNote: note,
             samples: raws.indices.map { (anchor.distances[$0], raws[$0].speed) })
     }
     
@@ -1380,7 +1391,12 @@ enum Analyzer {
     
     // MARK: Aerodinamica (Downforce Map)
     
-    static func aero(laps: [Lap], drivers: [Driver]) -> [AeroPoint] {
+    static func aero(laps: [Lap], rc: [RaceControl], drivers: [Driver]) -> [AeroPoint] {
+        let deleted = Analyzer.deleted(rc, laps)            // un giro cancellato non è il migliore di nessuno
+        let push = TopSpeeds.pushLaps(laps.compactMap { l in
+            guard let d = l.driver_number, let t = l.lap_duration else { return nil }
+            return (LapRef(driver: d, lap: l.lap_number), t)
+        })
         let colors = teamColors(drivers)
         let byDriver = Dictionary(drivers.map { ($0.driver_number, $0) }, uniquingKeysWith: { a, _ in a })
         var skip = Set<Int>()
@@ -1397,11 +1413,11 @@ enum Analyzer {
         var out: [AeroPoint] = []
         for (d, ls) in grouped {
             guard let drv = byDriver[d] else { continue }
-            let valid = ls.filter { $0.lap_duration != nil && !skip.contains(d * 1000 + $0.lap_number) }
+            let valid = ls.filter { $0.lap_duration != nil && !skip.contains(d * 1000 + $0.lap_number) && !deleted.contains(LapRef(driver: d, lap: $0.lap_number)) }
             guard let best = valid.min(by: { ($0.lap_duration ?? .infinity) < ($1.lap_duration ?? .infinity) }),
                   let t = best.lap_duration else { continue }
-            let topSession = ls.compactMap { top($0) }.max()
-            guard let topSes = topSession, let topLap = top(best) ?? topSession else { continue }
+            let traps: [Double] = ls.filter { push.contains(LapRef(driver: d, lap: $0.lap_number)) }.compactMap { top($0) }
+            guard let topSes = ls.compactMap({ top($0) }).max(), let topLap = RobustStats.median(traps) ?? top(best) else { continue }
             out.append(AeroPoint(driver: drv, color: colors[d] ?? .gray, team: drv.team_name ?? "—",
                                  lap: best.lap_number, time: t, topLap: topLap, topSession: topSes))
         }

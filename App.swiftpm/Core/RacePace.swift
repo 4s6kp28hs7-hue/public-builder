@@ -16,20 +16,49 @@ struct PaceResult: Equatable {
 enum RacePace {
     /// Giri puliti fuori dal traffico. `compound` e `ages` per la vista a pari gomma.
     static func drivers(_ laps: [JudgedLap], fuel: FuelRange, traffic: Set<LapRef> = [], teams: [Int: String] = [:],
-                        compound: String? = nil, ages: ClosedRange<Int>? = nil) -> [PaceResult] {
+                        compound: String? = nil, ages: ClosedRange<Int>? = nil, least: Int = AnalysisTuning.paceLaps) -> [PaceResult] {
         let groups = Dictionary(grouping: usable(laps, traffic, compound, ages)) { $0.input.driver }
         return ranked(Set(laps.map(\.input.driver)).sorted().map { d in
-            result([d], teams[d], groups[d] ?? [], fuel)
+            result([d], teams[d], groups[d] ?? [], fuel, least)
         })
     }
 
     /// Tutti i giri dei piloti di una squadra insieme: un compagno lento pesa.
     static func teams(_ laps: [JudgedLap], fuel: FuelRange, traffic: Set<LapRef> = [], teams: [Int: String],
-                      compound: String? = nil, ages: ClosedRange<Int>? = nil) -> [PaceResult] {
+                      compound: String? = nil, ages: ClosedRange<Int>? = nil, least: Int = AnalysisTuning.paceLaps) -> [PaceResult] {
         let good = usable(laps, traffic, compound, ages)
         return ranked(Set(laps.compactMap { teams[$0.input.driver] }).sorted().map { t in
-            result(Set(laps.map(\.input.driver)).filter { teams[$0] == t }.sorted(), t, good.filter { teams[$0.input.driver] == t }, fuel)
+            result(Set(laps.map(\.input.driver)).filter { teams[$0] == t }.sorted(), t, good.filter { teams[$0.input.driver] == t }, fuel, least)
         })
+    }
+
+    // MARK: A pari gomma
+
+    /// Una mescola e una fascia d'età che più piloti hanno in comune: lì il passo si confronta senza la strategia.
+    struct SameTyre: Equatable {
+        let compound: String
+        let ages: ClosedRange<Int>
+        let drivers: Int                    // quanti hanno abbastanza giri lì dentro
+    }
+
+    /// La fascia di `width` giri con più piloti; a parità, quella con più giri, poi la più giovane.
+    static func sameTyre(_ laps: [JudgedLap], traffic: Set<LapRef> = [], width: Int = 12, least: Int = AnalysisTuning.sameTyreLaps) -> SameTyre? {
+        struct Key: Hashable { let compound: String; let driver: Int }
+        var ages: [Key: [Int]] = [:]
+        for l in usable(laps, traffic, nil, nil) {
+            if let c = l.compound, let a = l.age { ages[Key(compound: c, driver: l.input.driver), default: []].append(a) }
+        }
+        var best: (score: (Int, Int), window: SameTyre)?
+        for c in Set(ages.keys.map(\.compound)).sorted() {
+            let lists = ages.filter { $0.key.compound == c }.map(\.value)
+            for from in 1...max((lists.flatMap { $0 }.max() ?? 1) - width + 1, 1) {
+                let r = from...(from + width - 1)
+                let counts = lists.map { $0.filter(r.contains).count }.filter { $0 >= least }
+                let score = (counts.count, counts.reduce(0, +))
+                if counts.count > 1, best.map({ score > $0.score }) ?? true { best = (score, SameTyre(compound: c, ages: r, drivers: counts.count)) }
+            }
+        }
+        return best?.window
     }
 
     private static func usable(_ laps: [JudgedLap], _ traffic: Set<LapRef>, _ compound: String?, _ ages: ClosedRange<Int>?) -> [JudgedLap] {
@@ -39,9 +68,9 @@ enum RacePace {
         }
     }
 
-    private static func result(_ drivers: [Int], _ team: String?, _ laps: [JudgedLap], _ fuel: FuelRange) -> PaceResult {
+    private static func result(_ drivers: [Int], _ team: String?, _ laps: [JudgedLap], _ fuel: FuelRange, _ least: Int) -> PaceResult {
         let t = laps.compactMap { l in l.input.time.map { $0 + fuel.mid * Double(l.input.lap - 1) } }
-        guard t.count >= AnalysisTuning.paceLaps else {
+        guard t.count >= least else {
             return PaceResult(drivers: drivers, team: team, laps: t.count, median: nil, low: nil, high: nil, quartiles: [])
         }
         let e = RobustStats.medianInterval(t)

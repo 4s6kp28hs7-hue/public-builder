@@ -115,7 +115,7 @@ struct SummaryPane: View {
     var body: some View {
         VStack(spacing: 0) {
             ForEach(cmp.insights) { i in InsightRow(insight: i) { act(i) } }
-            DeskHeading(title: "Corners and straights", term: .zone, detail: "\(cmp.cornerCount) \(cmp.cornerCount == 1 ? "corner" : "corners") · click to highlight")
+            DeskHeading(title: "Where the lap is won", term: .zone, detail: "\(cmp.cornerCount) \(cmp.cornerCount == 1 ? "corner" : "corners") · click to highlight")
             DeskTable(columns: zoneColumns, rows: zoneRows, width: width, id: "summary.zones")
             DeskHeading(title: "Throttle use", term: .fullThrottle, detail: "% of distance")
             ForEach(cmp.traces.indices, id: \.self) { i in MixRow(trace: cmp.traces[i], mix: cmp.thr[i].mix) }
@@ -268,7 +268,7 @@ struct CornersPane: View {
     private var columns: [DeskColumn] {
         var out: [DeskColumn] = [
             DeskColumn(title: "Turn", width: 36, term: .corner, leading: true),
-            DeskColumn(title: "Type", width: 28, term: .corner, rank: 2, leading: true),
+            DeskColumn(title: "Type", width: 30, term: .corner, rank: 2, leading: true),
             DeskColumn(title: "m", width: 32, term: .distance, rank: 3),
         ]
         out += cmp.traces.map { DeskColumn(title: $0.name, width: 28, term: .minSpeed) }
@@ -282,7 +282,7 @@ struct CornersPane: View {
                 PaneNote(text: "No corners detected.")
             } else {
                 DeskTable(columns: columns, rows: cmp.corners.map(row), width: width, id: "corners")
-                PaneNote(text: (cmp.officialCorners ? "" : "Unofficial numbering. ") + "Minimum speed in km/h; bold is the highest. Deltas estimated, ±0.1 s.")
+                PaneNote(text: (cmp.officialCorners ? "" : "Unofficial numbering. ") + "Minimum speed in km/h; bold is the highest. Times are estimated: a grey name is ahead by less than the ±0.1 s error.")
             }
         }
         .onReceive(cursor.$value) { d in
@@ -294,8 +294,8 @@ struct CornersPane: View {
 
     private func row(_ c: Corner) -> DeskRow {
         var cells: [DeskCell] = [
-            DeskCell(text: "T\(c.label)", color: c.kind.color, bold: true),
-            DeskCell(text: c.kind.short, color: c.kind.color),
+            DeskCell(text: "T\(c.label)", color: Theme.dim, bold: true),
+            .dim(c.kind.short),
             .dim(String(format: "%.0f", c.distance)),
         ]
         let fastest: Int = c.minSpeeds.map { Int($0) }.max() ?? 0
@@ -303,7 +303,8 @@ struct CornersPane: View {
             cells.append(DeskCell(text: "\(Int(c.minSpeeds[i]))", color: cmp.traces[i].color, bold: cmp.count > 1 && Int(c.minSpeeds[i]) == fastest))
         }
         if cmp.count > 1 {
-            cells.append(DeskCell(text: "\(cmp.traces[c.winner].name) \(f3(c.margin))", color: cmp.traces[c.winner].color))
+            let clear: Bool = c.margin >= Tune.minGap        // sotto, il nome resta ma senza colore: non è un fatto
+            cells.append(DeskCell(text: "\(cmp.traces[c.winner].name) \(f3(c.margin))", color: clear ? cmp.traces[c.winner].color : Theme.dim))
         }
         let label = "Turn \(c.label)"
         return DeskRow(id: c.ord, cells: cells, on: focus.label == label, near: near == c.ord, spoken: "\(label), \(c.kind.title)", action: {
