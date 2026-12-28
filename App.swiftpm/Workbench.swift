@@ -89,7 +89,7 @@ final class WindowState: ObservableObject {
             if let s = book.sheets.first(where: { $0.root.panes.contains { $0.kind == kind } }) {
                 select(s.id)
             } else {
-                let ofReplay: Bool = [.classifica, .auto, .cerchio, .cronaca].contains(kind)
+                let ofReplay: Bool = [.classifica, .auto, .cerchio, .cronaca, .telemetria].contains(kind)
                 if ofReplay, let l = Self.layouts.first(where: { $0.name == "Replay" }) {
                     addLayout(l.name, l.root)       // i quattro pannelli del replay stanno insieme
                 } else {
@@ -107,7 +107,7 @@ final class WindowState: ObservableObject {
     private var kinds: [PaneKind] { book.sheet.root.panes.map { $0.kind } }
     private static let lapKinds: Set<PaneKind> = [.tracce, .mappa, .valori, .dispersione, .istogramma, .confronto, .curve, .energia, .sintesi, .spinta]
     var hasLapPanes: Bool { kinds.contains { Self.lapKinds.contains($0) } }
-    var hasReplayPanes: Bool { kinds.contains { [.classifica, .auto, .cerchio, .cronaca].contains($0) } }
+    var hasReplayPanes: Bool { kinds.contains { [.classifica, .auto, .cerchio, .cronaca, .telemetria].contains($0) } }
     var hasLapGraphs: Bool { kinds.contains(.andamento) || kinds.contains(.distacchi) }
     var hasTraces: Bool { kinds.contains(.tracce) }
     var showsValues: Bool { hasTraces || kinds.contains(.valori) }
@@ -199,6 +199,7 @@ private struct DeskPanels: View {
             switch desk.panel {
             case .howTo(let text): HowToWindow(desk: desk, start: text)
             case .share(let pane): ShareWindow(window: window, vm: window.vm, pane: pane)
+            case .account: AccountWindow(desk: desk)
             case nil: EmptyView()
             }
             if window.showSessions { SessionBrowser(vm: window.vm, show: $window.showSessions) }

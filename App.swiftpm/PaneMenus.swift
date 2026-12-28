@@ -56,7 +56,7 @@ extension WindowState {
         func split(_ axis: PaneAxis, _ f: Double, _ a: PaneNode, _ b: PaneNode) -> PaneNode { .split(id: 0, axis: axis, fraction: f, first: a, second: b) }
         var out: [(name: String, root: PaneNode)] = Workbook.standard.sheets.map { ($0.name, $0.root) }
         if !out.contains(where: { $0.name == "Replay" }) {
-            out.append(("Replay", split(.row, 0.42, p(.classifica), split(.column, 0.6, p(.auto), split(.row, 0.5, p(.cerchio), p(.cronaca))))))
+            out.append(("Replay", split(.row, 0.42, p(.classifica), split(.column, 0.42, p(.auto), split(.column, 0.5, p(.telemetria), split(.row, 0.5, p(.cerchio), p(.cronaca)))))))
         }
         out.append(("Traces and track map", split(.row, 0.68, p(.tracce), split(.column, 0.55, p(.mappa), p(.valori)))))
         out.append(("Four panels", split(.row, 0.5, split(.column, 0.5, p(.tracce), p(.andamento)), split(.column, 0.5, p(.mappa), p(.giri)))))
@@ -183,7 +183,7 @@ extension WindowState {
     /// L'ingegnere spiega il pannello. Per il replay riceve solo ciò che è successo fino a quell'istante.
     func askEngineer(_ p: Pane) {
         guard hasData(p) else { return }
-        assistant.explain(pane: p.kind, snapshot: p.kind.revealsResults ? nil : replay.brief)
+        assistant.explain(pane: p.kind, snapshot: p.kind.revealsResults ? nil : p.kind == .telemetria ? replay.carBrief + "\n" + replay.brief : replay.brief)
     }
 }
 
@@ -191,7 +191,7 @@ extension PaneKind {
     /// Tutto tranne i pannelli del replay nasce dalla sessione finita: anche un giro a confronto dice com'è andata.
     var revealsResults: Bool {
         switch self {
-        case .classifica, .auto, .cerchio, .cronaca: return false
+        case .classifica, .auto, .cerchio, .cronaca, .telemetria: return false
         default: return true
         }
     }
@@ -223,8 +223,8 @@ struct SpoilerWatch<Content: View>: View {
 
     var body: some View {
         content(covered)
-            .onReceive(replay.$phase.combineLatest(replay.$spoilerGuard)) { phase, locked in
-                let now: Bool = locked && (phase == .active || phase == .loading)
+            .onReceive(replay.$phase.combineLatest(replay.$spoilerGuard, replay.$live.map { $0?.following == true }.removeDuplicates())) { phase, locked, follows in
+                let now: Bool = locked && !follows && (phase == .active || phase == .loading)
                 if now != covered { covered = now }
             }
     }

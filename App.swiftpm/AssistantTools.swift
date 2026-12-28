@@ -59,7 +59,7 @@ struct AssistantTools {
     private static let panelNames = "tracce = traces, mappa = track map, valori = cursor values, dispersione = X/Y plot, istogramma = distribution, "
         + "giri = lap table, andamento = lap times, distacchi = race gaps, confronto = comparison, curve = corners, energia = energy, sintesi = summary, "
         + "qualifica = qualifying, passo = pace and degradation, aero = aero balance, contesto = weather and race control, "
-        + "classifica = live timing, auto = cars on track, cerchio = gap circle, cronaca = event log, "
+        + "classifica = live timing, auto = cars on track, cerchio = gap circle, cronaca = event log, telemetria = live telemetry of the selected cars, "
         + "ritmo = race pace of every driver, gomme = tyre degradation, soste = pit stops, settori = sector gaps, previsione = forecast, spinta = acceleration curve, velocita = speed trap lap by lap"
 
     static let specs: [ToolSpec] = [

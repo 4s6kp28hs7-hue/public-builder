@@ -27,7 +27,7 @@ struct ReplayBar: View {
         switch replay.phase {
         case .active: GeometryReader { g in ReplayControls(vm: window.vm, replay: replay, width: g.size.width) }
         case .failed(let e): ReplayBarNote(replay: replay, text: e, busy: false)
-        default: ReplayBarNote(replay: replay, text: "Preparing the replay…", busy: true)
+        default: ReplayBarNote(replay: replay, text: replay.isLive ? "Connecting to the live session…" : "Preparing the replay…", busy: true)
         }
     }
 }
@@ -41,6 +41,7 @@ private struct ReplayBarNote: View {
         HStack(spacing: 8) {
             if busy { ProgressView().controlSize(.mini) }
             Text(text).foregroundStyle(busy ? Color.secondary : ReplayTint.orange).lineLimit(2)
+            if replay.needsAccount { AccountButton() }
             if !busy {
                 Button("Retry") { replay.open() }.buttonStyle(BarButtonStyle(on: true)).accessibilityIdentifier("replay.retry")
             }
@@ -63,6 +64,7 @@ private struct ReplayControls: View {
             transport
             VLine().frame(height: 18).padding(.horizontal, 3)
             rates
+            if let l = replay.live { LiveChip(replay: replay, live: l).padding(.leading, 4) }
             ReplayClockText(replay: replay, clock: replay.clock, lap: replay.state.lap, total: replay.totalLaps)
                 .padding(.horizontal, 6)
             ReplayTimeline(vm: vm, replay: replay).padding(.horizontal, 4)
@@ -301,7 +303,7 @@ private struct TimelineMarks: View, Equatable {
     }
 
     static func == (a: TimelineMarks, b: TimelineMarks) -> Bool {
-        a.scale == b.scale && a.version == b.version && a.markers.count == b.markers.count && a.picked == b.picked
+        a.scale == b.scale && a.version == b.version && a.markers == b.markers && a.picked == b.picked
     }
 
     var body: some View {

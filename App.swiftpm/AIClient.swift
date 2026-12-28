@@ -34,7 +34,7 @@ enum KeyStore {
 
 enum AIClient {
     /// Un rimando porterebbe altrove chiave e domande: non si segue mai.
-    private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+    final class NoRedirects: NSObject, URLSessionTaskDelegate {
         // Nome scritto per esteso: se la firma cambiasse, il metodo smetterebbe di essere chiamato senza avvisare
         @objc(URLSession:task:willPerformHTTPRedirection:newRequest:completionHandler:)
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
@@ -45,7 +45,7 @@ enum AIClient {
 
     /// Niente cache né cookie su disco.
     private static let session = URLSession(configuration: .ephemeral)
-    private static let still = NoRedirects()
+    static let still = NoRedirects()
 
     private static func request(_ c: AICall, timeout: Double) throws -> URLRequest {
         var r = URLRequest(url: c.url, timeoutInterval: timeout)

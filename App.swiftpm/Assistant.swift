@@ -231,7 +231,7 @@ final class Assistant: ObservableObject {
     }
 
     /// Mostrano una gara a metà: i dati li dà chi conosce l'orologio, altrimenti si rivelerebbe il finale.
-    private static let replayPanes: [PaneKind] = [.classifica, .auto, .cerchio, .cronaca]
+    private static let replayPanes: [PaneKind] = [.classifica, .auto, .cerchio, .cronaca, .telemetria]
 
     /// Il pulsante Ingegnere di un pannello. `snapshot`: i dati a quell'istante, per i pannelli del replay (PaneBrief.replay).
     func explain(pane kind: PaneKind, snapshot: String? = nil) {

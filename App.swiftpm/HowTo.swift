@@ -57,6 +57,8 @@ private enum Guide {
         GuideTopic(id: "Replay", name: "Replay", icon: "play.rectangle", lines: [
             ("Starting it", "From the bar at the bottom or the Replay menu. The “Replay” layout is in the sheets' “+”."),
             ("Moving around", "Drag along the timeline. Space: play or pause. ← →: ten seconds. ⇧← ⇧→: one lap."),
+            ("Live", "During a session the same button follows it live, but OpenF1 asks for a paid account: Replay menu, “OpenF1 account…”. The label in the bar says how many seconds you are behind the track; the arrow next to it adds a delay to match your TV. You can pause and go back at any time, then click “LIVE”."),
+            ("Live telemetry", "Speed, throttle, brake and gear of the selected drivers at that moment, in the replay as in a live session."),
             ("No spoilers", "With the block on, times, order and analysis of the finished session are hidden. “Show anyway” uncovers a single panel."),
             ("Keyboard", "With the replay open the arrows move time; for the lap cursor use the pointer."),
         ]),

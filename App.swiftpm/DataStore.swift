@@ -13,11 +13,13 @@ struct APIError: LocalizedError {
 actor OpenF1Pacer {
     static let shared = OpenF1Pacer()
     private var budget = RequestBudget.openF1Free
+    private var paid = false
     private var queue: [Int] = []
     private var last = 0
 
     /// Solo il primo della fila prenota: chi rinuncia mentre aspetta non consuma richieste.
-    func wait() async throws {
+    func wait(paid now: Bool) async throws {
+        if now != paid { paid = now; budget.change(to: now ? .openF1Paid : .openF1Free) }
         last += 1
         let ticket = last
         queue.append(ticket)
@@ -78,9 +80,10 @@ actor DataStore {
     }
 
     /// Accetta un percorso OpenF1 ("/laps?…") oppure un URL completo.
-    func data(_ path: String) async throws -> Data {
+    /// `fresh`: in diretta una copia di un minuto fa è già vecchia.
+    func data(_ path: String, fresh: Bool = false) async throws -> Data {
         let old = memory[path] ?? read(path)
-        if let old, isFresh(old, path) {
+        if !fresh, let old, isFresh(old, path) {
             remember(path, old)
             return old.data
         }
@@ -93,7 +96,7 @@ actor DataStore {
         } else {
             lastRun += 1
             let id = lastRun
-            let task = Task<Data, Error> { try await self.fetch(path, id: id, old: old) }
+            let task = Task<Data, Error> { try await self.fetch(path, id: id, old: fresh ? nil : old) }
             running = Running(id: id, task: task, waiting: 1)
             inFlight[path] = running
         }
@@ -104,6 +107,7 @@ actor DataStore {
         }
     }
 
+    /// `old`: la copia da usare se la rete non risponde. In diretta è nil: passerebbe per nuova e cancellerebbe dati buoni.
     private func fetch(_ path: String, id: Int, old: Entry?) async throws -> Data {
         defer { if inFlight[path]?.id == id { inFlight[path] = nil } }
         do {
@@ -192,9 +196,19 @@ actor DataStore {
         let isOpenF1 = !path.hasPrefix("http")
         guard let url = URL(string: isOpenF1 ? API.base + path : path) else { throw URLError(.badURL) }
         var attempt = 0
+        var renewed = false
         while true {
-            if isOpenF1 { try await OpenF1Pacer.shared.wait() }
-            let (data, response) = try await URLSession.shared.data(from: url)
+            var request = URLRequest(url: url)
+            var token: String?
+            if isOpenF1 {
+                // Senza token lo storico si scarica lo stesso, fuori dalle sessioni
+                token = try? await OpenF1Account.shared.bearer(patient: false)
+                if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+                try await OpenF1Pacer.shared.wait(paid: token != nil)
+            }
+            // Con il token: niente cache su disco, dove finirebbe anche l'intestazione, e nessun rimando altrove
+            let (data, response) = token == nil ? try await URLSession.shared.data(for: request)
+                : try await OpenF1Host.session.data(for: request, delegate: AIClient.still)
             let code = (response as? HTTPURLResponse)?.statusCode ?? 200
             switch code {
             case 200:
@@ -209,6 +223,9 @@ actor DataStore {
                 try await Task.sleep(nanoseconds: UInt64(1_200_000_000 * Double(attempt)))
             case 429:
                 throw APIError(message: "Too many requests to OpenF1: try again in a few seconds.")
+            case 401 where token != nil && !renewed:
+                renewed = true
+                await OpenF1Account.shared.drop(token ?? "")
             case 401:
                 throw APIError(message: "Session in progress: OpenF1 requires an account for real-time data.")
             default:
@@ -219,7 +236,7 @@ actor DataStore {
 }
 
 enum API {
-    static let base = "https://api.openf1.org/v1"
+    static let base = OpenF1Host.rest
 
     static func decoder() -> JSONDecoder {
         let withFraction = ISO8601DateFormatter()
@@ -250,8 +267,8 @@ enum API {
         return "date%3E=\(queryString(s))&date%3C\(queryString(s.addingTimeInterval(d)))"
     }
 
-    static func raw(_ path: String) async throws -> Data {
-        let data = try await DataStore.shared.data(path)
+    static func raw(_ path: String, fresh: Bool = false) async throws -> Data {
+        let data = try await DataStore.shared.data(path, fresh: fresh)
         try Task.checkCancellation()
         return data
     }

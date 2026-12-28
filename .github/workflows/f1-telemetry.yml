@@ -110,10 +110,11 @@ jobs:
             $PB -c "Add :$k array" "$WP"; $PB -c "Add :$k:0 string UIInterfaceOrientationLandscapeRight" "$WP"
           done
           $PB -c "Add :UIRequiresFullScreen bool true" "$WP" 2>/dev/null || $PB -c "Set :UIRequiresFullScreen true" "$WP"
+          $PB -c "Add :NSAppTransportSecurity dict" "$WP" 2>/dev/null || true; $PB -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$WP" 2>/dev/null || true
           codesign -f -s - "$RUNNER_TEMP/largo.app" || true
           shoot() { # scena, attesa, dispositivo, nome
             xcrun simctl terminate "$3" "$ID" 2>/dev/null || true
-            xcrun simctl launch "$3" "$ID" -prova "$1"
+            xcrun simctl launch --stdout="$RUNNER_TEMP/voce-$1.txt" "$3" "$ID" -prova "$1" ${5:-}
             sleep "$2"
             xcrun simctl io "$3" screenshot "$RUNNER_TEMP/foto/$4.png"
             # Sul simulatore in verticale l'app orizzontale sta tra due fasce nere: si tolgono
@@ -141,6 +142,12 @@ jobs:
           shoot duelli 60 "$BIG" 26-duelli
           shoot pari 60 "$BIG" 27-pari-gomma
           shoot replay 70 "$BIG" 22-replay
+          # La diretta contro un finto OpenF1 che ritrasmette Abu Dhabi: tools/finta.py
+          python3 -u tools/finta.py 8765 11436 1800 >"$RUNNER_TEMP/finta.log" 2>&1 & FINTA=$!
+          for i in $(seq 60); do grep -q pronto "$RUNNER_TEMP/finta.log" && break; sleep 1; done
+          shoot diretta 100 "$BIG" 28-diretta "-finta-diretta localhost:8765"
+          shoot account 15 "$BIG" 29-account
+          kill $FINTA || true; grep LIVE "$RUNNER_TEMP/voce-diretta.txt" || true; tail -40 "$RUNNER_TEMP/finta.log"
           shoot replayq 70 "$BIG" 25-replay-qualifica
           shoot qualifica 20 "$BIG" 6-qualifica
           shoot ingegnere 25 "$BIG" 7-ingegnere

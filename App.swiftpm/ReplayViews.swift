@@ -112,9 +112,10 @@ private struct ReplayStart: View {
             case .loading: loading
             case .failed(let e):
                 Text(e).foregroundStyle(ReplayTint.orange)
+                if replay.needsAccount { AccountButton() }
                 start("Retry")
             default:
-                if vm.session == nil { Text("Open a session with ⌘O.") } else { start("Start replay") }
+                if vm.session == nil { Text("Open a session with ⌘O.") } else { start(inProgress ? "Follow live" : "Start replay") }
             }
         }
         .font(Theme.body)
@@ -124,10 +125,14 @@ private struct ReplayStart: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private var inProgress: Bool {
+        LiveWindow.contains(ReplayModel.wall(), start: vm.session?.date_start?.timeIntervalSince1970, end: vm.session?.date_end?.timeIntervalSince1970)
+    }
+
     private var loading: some View {
         HStack(spacing: 6) {
             ProgressView().controlSize(.mini)
-            Text("Preparing the replay…").foregroundStyle(.secondary)
+            Text(replay.isLive ? "Connecting to the live session…" : "Preparing the replay…").foregroundStyle(.secondary)
             Button("Cancel") { replay.close() }
                 .buttonStyle(BarButtonStyle())
                 .accessibilityIdentifier("\(id).cancel")
@@ -200,6 +205,19 @@ extension ReplayModel {
     }
 
     func label(_ driver: Int) -> String { drivers[driver]?.label ?? "#\(driver)" }
+
+    /// Per l'ingegnere: gli ultimi 20 secondi delle auto che si vedono, una lettura al secondo circa.
+    var carBrief: String {
+        let t = now
+        return carDrivers.map { d in
+            let list = cars.stream.samples(d, from: t - 20, to: t)
+            let rows = list.enumerated().filter { $0.offset % 4 == 0 }.map { _, s in
+                String(format: "%.0f s ago: ", t - s.time) + [s.speed.map { String(format: "%.0f km/h", $0) }, s.gear.map { "gear \($0)" },
+                    s.throttle.map { String(format: "throttle %.0f%%", $0) }, s.brake.map { $0 > 0 ? "braking" : "no brake" }].compactMap { $0 }.joined(separator: ", ")
+            }
+            return "\(label(d)): " + (rows.isEmpty ? "no telemetry" : rows.joined(separator: "; "))
+        }.joined(separator: "\n")
+    }
 
     /// Seleziona come negli altri pannelli.
     func pick(_ driver: Int, _ vm: ViewModel) {

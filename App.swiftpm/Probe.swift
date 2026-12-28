@@ -63,6 +63,8 @@ enum Probe {
             ])
         case "chiave": window.showAssistant = true
         case "replay": await replayProbe(window)
+        case "diretta": await liveProbe(window)
+        case "account": window.desk.panel = .account
         case "replayq": await replayProbe(window, session: "Qualifying")
         case "comesiusa": window.desk.panel = .howTo("")
         case "largo":

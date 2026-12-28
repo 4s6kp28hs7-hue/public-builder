@@ -41,10 +41,14 @@ private struct ReplayMenuItems: View {
     @ObservedObject private var typing = TypingWatch.shared
 
     var body: some View {
-        Button(replay.active ? "Close replay" : "Start replay") {
+        Button(replay.isLive ? "Leave live" : replay.active ? "Close replay" : "Start replay or live") {
             replay.attach(window.vm)
-            if replay.active { replay.close() } else { replay.open() }
+            if replay.active || replay.isLive { replay.close() } else { replay.open() }
         }
+        if let l = replay.live {
+            Button("Go to live") { replay.goLive() }.disabled(l.following)
+        }
+        Button("OpenF1 account…") { window.desk.panel = .account }
         Button(replay.spoilerGuard ? "Turn off spoiler block" : "Turn on spoiler block") {
             replay.setSpoilerGuard(!replay.spoilerGuard)
         }

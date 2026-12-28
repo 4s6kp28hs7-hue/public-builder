@@ -37,6 +37,44 @@ extension Probe {
               + "posizioni \(ready ? "pronte" : "mancanti: \(replay.positionsError ?? "?")"), non scaricati \(replay.missing)")
     }
 
+    /// La diretta contro il finto OpenF1 (tools/finta.py): si collega, resta al bordo, torna indietro e rientra.
+    @MainActor
+    static func liveProbe(_ window: WindowState) async {
+        setvbuf(stdout, nil, _IONBF, 0)                 // il testo va in un file: senza, si perde alla chiusura
+        let vm = window.vm
+        let replay = window.replay
+        let catalog = Catalog.shared
+        if let y = vm.meeting?.year { await catalog.load(y) }
+        guard let m = vm.meeting, let s = catalog.sessions[m.meeting_key]?.last(where: { $0.session_name == "Race" }) else { return print("LIVE: nessuna gara") }
+        vm.open(s, m)
+        await vm.settled()
+        showPanes(window)
+        replay.attach(vm)
+        replay.open()
+        func pause(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000)) }
+        for _ in 0..<80 where !replay.active { await pause(0.5) }
+        print("LIVE: \(replay.phase), collegata \(replay.live?.connected ?? false), \(replay.live?.problem ?? "nessun problema")")
+        await pause(6)
+        let (a, wa) = (replay.now, ReplayModel.wall())
+        await pause(6)
+        print(String(format: "LIVE: in %.1f s la sessione avanza di %.1f s, indietro %d s", ReplayModel.wall() - wa, replay.now - a, replay.live?.behind ?? -1))
+        replay.step(-60)
+        await pause(1)
+        print("LIVE: dopo il salto indietro \(replay.live?.behind ?? -1) s, segue \(replay.live?.following ?? false)")
+        replay.goLive()
+        await pause(2)
+        print("LIVE: rientrata \(replay.live?.behind ?? -1) s, giro \(replay.state.lap ?? 0), piloti \(replay.state.drivers.count), posizioni \(replay.positionsVersion), linea \(replay.outline != nil), non scaricati \(replay.missing)")
+        // Il finto OpenF1 fa cadere la prima connessione dopo 30 s
+        var fell = false
+        for _ in 0..<120 {
+            if replay.live?.connected == false { fell = true }
+            if fell, replay.live?.connected == true { break }
+            await pause(0.5)
+        }
+        await pause(8)
+        print("LIVE: caduta \(fell), collegata \(replay.live?.connected ?? false), indietro \(replay.live?.behind ?? -1) s, giro \(replay.state.lap ?? 0), non scaricati \(replay.missing), telemetria \(replay.carBrief.prefix(120))")
+    }
+
     /// Il foglio "Replay": classifica, auto in pista, cerchio dei distacchi e cronaca.
     @MainActor
     private static func showPanes(_ window: WindowState) {

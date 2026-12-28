@@ -217,7 +217,7 @@ private struct ProviderForm: View {
     }
 }
 
-private struct FieldLook: ViewModifier {
+struct FieldLook: ViewModifier {
     func body(content: Content) -> some View {
         content
             .textFieldStyle(.plain)

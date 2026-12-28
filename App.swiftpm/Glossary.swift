@@ -405,6 +405,7 @@ extension PaneKind {
         case .auto: return "Where the cars are on track at this moment of the replay."
         case .cerchio: return "The cars on a circle, spaced by time: it shows where a driver would rejoin after a pit stop."
         case .cronaca: return "What has happened up to this moment of the replay."
+        case .telemetria: return "What the selected cars are doing at this moment of the replay or the live session: speed, throttle, brake and gear. The brake is only on or off in the data."
         case .ritmo: return "Every clean lap of the race, driver by driver or team by team. The box holds the middle half of the laps, the white line is the median, the thin one its uncertainty."
         case .gomme: return "How many seconds per lap each stint loses as the tyre ages, with the range the data allow."
         case .soste: return "What every pit stop really cost, and how long each team keeps the car stationary."
@@ -440,6 +441,7 @@ extension PaneKind {
         case .spinta: return [.accel, .speed, .clipping, .fullThrottle]
         case .velocita: return [.trap, .topSpeed, .medianSpeed]
         case .previsione: return [.position]
+        case .telemetria: return [.speed, .throttle, .brake, .gear]
         case .classifica, .auto, .cerchio, .cronaca: return [.raceGap, .pitStop, .tyreAge, .neutral]
         }
     }

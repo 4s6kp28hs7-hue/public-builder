@@ -12,7 +12,22 @@ final class ReplayModel: ObservableObject {
         case failed(String)
     }
 
+    /// Come va la diretta: nil nel replay.
+    struct Live: Equatable {
+        var connected = false
+        var following = true                    // sta sul bordo, o sul ritardo scelto per la TV
+        var behind: Int?                        // s tra la pista e ciò che si vede
+        var silent = false                      // collegata, ma non arriva nulla
+        var waiting = false                     // la sessione non è ancora cominciata
+        var problem: String?
+    }
+
     let radio = RadioPlayer()
+    let cars = CarFeed()
+
+    @Published private(set) var live: Live?
+    @Published private(set) var tvDelay: Double             // s, per seguire la TV
+    @Published private(set) var needsAccount = false        // sessione in corso e nessun account
 
     @Published private(set) var phase = Phase.idle
     @Published private(set) var clock = ReplayClock(range: 0...1, at: 0)
@@ -58,10 +73,22 @@ final class ReplayModel: ObservableObject {
     private var outlineTries = 0
     private var outlineRetryAt = 0.0
 
+    private var link: LiveLink?
+    private var liveTask: Task<Void, Never>?
+    private var liveDelay = LiveDelay()
+    private var liveSince: Double?
+    private var lastOnline: Double?
+    private var restDone: Set<Double> = []                          // spezzoni già presi da REST in diretta
+    private var fromDate = 0.0
+
     private static let guardKey = "replay.spoiler"
+    private static let tvKey = "live.tv"
+    private static let slack = 1.5                                  // s dal bordo: così l'orologio non ci sbatte contro
+    static let tvDelays: [Double] = [0, 5, 10, 15, 20, 30, 45, 60, 90]
 
     init() {
         spoilerGuard = UserDefaults.standard.object(forKey: Self.guardKey) as? Bool ?? true
+        tvDelay = UserDefaults.standard.double(forKey: Self.tvKey)
     }
 
     // MARK: Stato per le viste
@@ -71,7 +98,9 @@ final class ReplayModel: ObservableObject {
     var isRace: Bool { log?.isRace ?? false }
 
     /// Vero quando i risultati della sessione finita vanno coperti (navigatore, tabelle, riepiloghi).
-    var hidesResults: Bool { spoilerGuard && (active || isLoading) }
+    /// Chi segue la diretta non ha un futuro da coprire.
+    var hidesResults: Bool { spoilerGuard && (active || isLoading) && live?.following != true }
+    var isLive: Bool { live != nil }
 
     static func wall() -> Double { Date().timeIntervalSince1970 }
     var now: Double { clock.now(Self.wall()) }
@@ -118,6 +147,14 @@ final class ReplayModel: ObservableObject {
         let me = run
         let race = vm.isRace
         let year = vm.year
+        if LiveWindow.contains(Self.wall(), start: session.date_start?.timeIntervalSince1970, end: session.date_end?.timeIntervalSince1970) {
+            guard OpenF1Account.isSet else {
+                needsAccount = true
+                phase = .failed(ReplayLoad.needsAccount)
+                return
+            }
+            return openLive(session, race, year, run: me)
+        }
         loadTask = Task { [weak self] in
             do {
                 let r = try await ReplayLoad.session(session, isRace: race, year: year)
@@ -142,6 +179,130 @@ final class ReplayModel: ObservableObject {
         clock.play(Self.wall())
         refresh(r.log.start)
         phase = .active
+        startTicker()
+    }
+
+    // MARK: Diretta
+
+    private func openLive(_ session: Session, _ race: Bool, _ year: Int, run me: Int) {
+        let l = LiveLink(session, isRace: race, year: year)
+        link = l
+        live = Live()
+        fromDate = session.date_start?.timeIntervalSince1970 ?? Self.wall()
+        liveTask = Task { [weak self] in
+            defer { Task { await l.stop() } }               // anche se la finestra si chiude con la diretta aperta
+            await OpenF1Account.shared.retry()
+            await l.start()
+            while !Task.isCancelled {
+                let u = await l.take()
+                guard !Task.isCancelled, let self, me == self.run else { return }
+                self.took(u, run: me)
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+        }
+    }
+
+    private func took(_ u: LiveLink.Update, run me: Int) {
+        let w = Self.wall()
+        liveDelay = u.delay
+        if let since = u.since, since != liveSince {
+            // Dopo un'interruzione gli spezzoni da lì in poi hanno un buco: si richiedono
+            let hole = lastOnline ?? 0
+            restDone = restDone.filter { $0 + TrackPositions.chunk < hole }
+            liveSince = since
+            cars.forget(after: hole)
+        }
+        if u.connected { lastOnline = w }
+        if !u.chunks.isEmpty {
+            u.chunks.forEach { positions.merge($0) }
+            positions.keep(near: clock.now(w))
+            if positionsVersion == 0 { positionsVersion = 1 }
+        }
+        cars.merge(u.cars)
+        if let r = u.log { took(r, w) }
+        var now = live ?? Live()
+        now.connected = u.connected
+        now.problem = u.problem
+        now.silent = u.connected && (u.delay.silence(w) ?? w - (u.since ?? w)) > 15
+        now.waiting = u.connected && w < fromDate
+        if now != live { live = now }
+        // Collegamento rifiutato prima di avere qualcosa da mostrare
+        if !active, let p = u.problem, u.log == nil {
+            close()
+            needsAccount = true
+            phase = .failed(p)
+        }
+    }
+
+    private func took(_ r: ReplayLoad.Loaded, _ w: Double) {
+        log = r.log
+        items = r.items
+        starts = r.starts
+        drivers = r.drivers
+        if outline == nil { lapsData = r.laps }
+        if circuit == nil { circuit = r.circuit }
+        if missing != r.missing { missing = r.missing }
+        if active {
+            lastTime = -1
+            return
+        }
+        let from = r.log.start > 0 ? min(r.log.start, w - 1) : min(fromDate, w - 1)
+        let edge = max(liveEdge(w), from + 1)
+        clock = ReplayClock(range: from...edge, at: max(from, edge - tvDelay))
+        clock.play(w)
+        range = from...Self.rounded(edge, from)
+        refresh(clock.now(w))
+        phase = .active
+        startTicker()
+    }
+
+    /// La barra si allunga a passi di 5 minuti, non a ogni battito.
+    private static func rounded(_ edge: Double, _ from: Double) -> Double { from + ((edge - from) / 300).rounded(.up) * 300 }
+
+    /// Fin dove si può guardare. Se le posizioni mancano o si fermano, messaggi e meteo devono vedersi lo stesso.
+    private func liveEdge(_ w: Double) -> Double {
+        if let s = liveDelay.silence(w), s <= 15, let e = liveDelay.edge(w) { return e }
+        return w - (liveDelay.value ?? 5) - LiveDelay.margin
+    }
+
+    /// Allunga l'orologio fin dove arrivano i dati e, se si segue la diretta, ci resta.
+    private func followLive(_ w: Double) {
+        guard var l = live else { return }
+        let edge = liveEdge(w)
+        // A passi di un secondo: ogni modifica dell'orologio ridisegna chi lo osserva
+        if edge > clock.range.upperBound + 1 { clock.extend(to: edge, w) }
+        if clock.range.upperBound > range.upperBound { range = range.lowerBound...Self.rounded(clock.range.upperBound, range.lowerBound) }
+        let target = max(edge - tvDelay - Self.slack, range.lowerBound)
+        let off = target - clock.now(w)
+        if l.following, clock.playing, off > 1.5 || off < -2 { clock.seek(to: target, w) }
+        if !l.following, clock.playing, clock.rate > 1, off <= 0 {              // ha raggiunto la diretta
+            clock.setRate(1, w)
+            l.following = true
+        }
+        l.behind = Int((w - clock.now(w)).rounded())
+        if l != live { live = l }
+    }
+
+    /// Torna al bordo della diretta, o al ritardo scelto per la TV.
+    func goLive() {
+        guard active, live != nil else { return }
+        let w = Self.wall()
+        clock.setRate(1, w)
+        clock.play(w)
+        live?.following = true
+        let edge = liveEdge(w)
+        clock.extend(to: edge, w)
+        clock.seek(to: edge - tvDelay - Self.slack, w)
+        tick()
+    }
+
+    func setTVDelay(_ s: Double) {
+        tvDelay = s
+        UserDefaults.standard.set(s, forKey: Self.tvKey)
+        goLive()
+    }
+
+    private func startTicker() {
         ticker = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 200_000_000)
@@ -163,9 +324,14 @@ final class ReplayModel: ObservableObject {
     }
 
     private func reset() {
-        for t in [loadTask, ticker, outlineTask, chunkTask] { t?.cancel() }
-        (loadTask, ticker, outlineTask, chunkTask) = (nil, nil, nil, nil)
+        for t in [loadTask, ticker, outlineTask, chunkTask, liveTask] { t?.cancel() }
+        (loadTask, ticker, outlineTask, chunkTask, liveTask) = (nil, nil, nil, nil, nil)
+        if let link { Task { await link.stop() } }
+        (link, live, liveSince, lastOnline, needsAccount) = (nil, nil, nil, nil, false)
+        liveDelay = LiveDelay()
+        restDone = []
         radio.stop()
+        cars.reset()
         log = nil
         items = []
         drivers = [:]
@@ -195,8 +361,9 @@ final class ReplayModel: ObservableObject {
         let w = Self.wall()
         if clock.playing {
             clock.pause(w)
+            live?.following = false
         } else {
-            if clock.now(w) >= range.upperBound { clock.seek(to: range.lowerBound, w) }
+            if live == nil, clock.now(w) >= range.upperBound { clock.seek(to: range.lowerBound, w) }
             clock.play(w)
         }
         tick()
@@ -205,11 +372,13 @@ final class ReplayModel: ObservableObject {
     func pause() {
         guard active, clock.playing else { return }
         clock.pause(Self.wall())
+        live?.following = false
         tick()
     }
 
     func setRate(_ r: Double) {
         guard active, clock.rate != r else { return }
+        if r != 1 { live?.following = false }
         clock.setRate(r, Self.wall())
     }
 
@@ -220,7 +389,8 @@ final class ReplayModel: ObservableObject {
 
     func seek(to t: Double) {
         guard active else { return }
-        let to = min(max(t, range.lowerBound), range.upperBound)
+        let to = min(max(t, clock.range.lowerBound), clock.range.upperBound)
+        live?.following = false
         clock.seek(to: to, Self.wall())
         lastSeek = Self.wall()
         refresh(to)
@@ -290,11 +460,21 @@ final class ReplayModel: ObservableObject {
     private func tick() {
         guard active else { return }
         let w = Self.wall()
+        followLive(w)
         let t = clock.now(w)
-        if clock.playing, t >= range.upperBound { clock.pause(w) }
+        if live == nil, clock.playing, t >= range.upperBound { clock.pause(w) }
         refresh(t)
         fetchPositions(t)
         fetchOutline()
+        if w - lastScrub > 0.5 {
+            cars.tick(t, rate: clock.rate, session: sessionKey, drivers: carDrivers, since: live == nil ? nil : liveSince, edge: clock.range.upperBound, wall: w)
+        }
+    }
+
+    /// Chi si vede nella telemetria del momento: i selezionati, o il primo della classifica.
+    var carDrivers: [Int] {
+        let picked = vm?.selected.map { $0.driver_number } ?? []
+        return picked.isEmpty ? Array(state.drivers.prefix(1).map { $0.driver }) : picked
     }
 
     private func refresh(_ t: Double) {
@@ -338,7 +518,16 @@ final class ReplayModel: ObservableObject {
     private func fetchPositions(_ t: Double) {
         let w = Self.wall()
         guard active, mapUsers > 0, w - lastScrub > 0.5 else { return }
-        let wanted = positions.missing(at: t, rate: clock.rate)
+        var wanted = positions.missing(at: t, rate: clock.rate)
+        if live != nil {
+            // I dati nuovi arrivano da soli: da REST servono solo gli spezzoni cominciati prima del collegamento
+            let edge = clock.range.upperBound
+            wanted = wanted.compactMap { r in
+                let from = r.lowerBound
+                guard from < edge - 5, !(positions.has(from) && (restDone.contains(from) || from >= liveSince ?? .infinity)) else { return nil }
+                return from...min(r.upperBound, edge)
+            }
+        }
         let waiting = wanted.contains { $0.contains(t) }
         if waiting != waitingPositions { waitingPositions = waiting }
         if let start = chunkStart {
@@ -373,7 +562,12 @@ final class ReplayModel: ObservableObject {
         failures = 0
         if positionsError != nil { positionsError = nil }
         let t = now
-        positions.add(c)
+        if live != nil {
+            positions.merge(c)
+            restDone.insert(c.from)
+        } else {
+            positions.add(c)
+        }
         positions.keep(near: t)
         positionsVersion += 1
         fetchPositions(t)
@@ -389,7 +583,7 @@ final class ReplayModel: ObservableObject {
 
     private func fetchOutline() {
         let w = Self.wall()
-        guard mapUsers > 0, outline == nil, outlineTask == nil, outlineTries < 4, w >= outlineRetryAt, let laps = lapsData else { return }
+        guard mapUsers > 0, outline == nil, outlineTask == nil, outlineTries < 4 || live != nil, w >= outlineRetryAt, let laps = lapsData else { return }
         outlineTries += 1
         let key = sessionKey
         let c = circuit
@@ -400,10 +594,10 @@ final class ReplayModel: ObservableObject {
             self.outlineTask = nil
             self.outline = o
             if o != nil { self.lapsData = nil }          // non serve più: memoria libera
-            self.outlineRetryAt = Self.wall() + 20
+            self.outlineRetryAt = Self.wall() + (self.live == nil ? 20 : 60)
         }
     }
 
     /// Falso quando la linea del circuito non si riesce a ricavare.
-    var outlinePending: Bool { outline == nil && outlineTries < 4 }
+    var outlinePending: Bool { outline == nil && (outlineTries < 4 || live != nil) }
 }

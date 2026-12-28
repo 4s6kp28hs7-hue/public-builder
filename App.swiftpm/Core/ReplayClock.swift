@@ -6,7 +6,7 @@ import Foundation
 struct ReplayClock: Equatable {
     static let rates: [Double] = [0.5, 1, 2, 5, 10, 30]
 
-    let range: ClosedRange<Double>
+    private(set) var range: ClosedRange<Double>
     private(set) var playing = false
     private(set) var rate = 1.0
     private var anchor: Double          // istante della sessione...
@@ -36,6 +36,16 @@ struct ReplayClock: Equatable {
 
     mutating func seek(to t: Double, _ wall: Double) {
         anchor = Self.clamp(t, range)
+        anchorWall = wall
+    }
+
+    /// In diretta la sessione si allunga. Non si accorcia mai: ciò che si è visto resta raggiungibile.
+    /// L'istante corrente non si muove: chi era fermo al bordo riparte da lì, senza saltare.
+    mutating func extend(to end: Double, _ wall: Double) {
+        guard end.isFinite, end > range.upperBound else { return }
+        let t = now(wall)
+        range = range.lowerBound...end
+        anchor = t
         anchorWall = wall
     }
 

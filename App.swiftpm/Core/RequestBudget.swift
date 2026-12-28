@@ -8,11 +8,16 @@ struct RequestBudget {
     struct Window { let seconds: Double; let limit: Int }
 
     static let openF1Free = RequestBudget(windows: [Window(seconds: 1, limit: 3), Window(seconds: 60, limit: 30)])
+    /// Con l'account: openf1.org, 28 dicembre 2026.
+    static let openF1Paid = RequestBudget(windows: [Window(seconds: 1, limit: 6), Window(seconds: 60, limit: 60)])
 
-    let windows: [Window]
+    private(set) var windows: [Window]
     private var sent: [Double] = []
 
     init(windows: [Window]) { self.windows = windows }
+
+    /// Cambia i limiti senza dimenticare le richieste già fatte.
+    mutating func change(to other: RequestBudget) { windows = other.windows }
 
     /// Prenota la prossima richiesta e dice quando può partire (>= now).
     /// `now` non deve tornare indietro: usare un orologio monotono, non l'ora del sistema.

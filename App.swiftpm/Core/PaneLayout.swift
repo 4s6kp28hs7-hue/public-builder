@@ -10,7 +10,7 @@ enum PaneKind: String, Codable, CaseIterable {
     case confronto, curve, energia, sintesi
     case qualifica, passo, aero, contesto
     case ritmo, gomme, soste, settori, previsione, spinta, velocita   // strategia: motore di AnalysisLoad
-    case classifica, auto, cerchio, cronaca         // replay e live
+    case classifica, auto, cerchio, cronaca, telemetria         // replay e live
 }
 
 struct Pane: Codable, Equatable, Identifiable {

@@ -151,16 +151,18 @@ struct SessionAnalysis {
         let team: [Int: String] = Dictionary(s.drivers.compactMap { d in d.team_name.map { (d.driver_number, $0) } }, uniquingKeysWith: { a, _ in a })
         let isRace: Bool = s.kind == .race
         let near: [LapRef: TrafficLap] = TrafficLaps.find(s.judged.map { $0.input }, pits: s.pits)
-        traffic = isRace ? TrafficLaps.refs(near) : []
+        let crowd: Set<LapRef> = isRace ? TrafficLaps.refs(near) : []
+        traffic = crowd
         tow = Set(near.values.filter { min($0.gapAtStart ?? .infinity, $0.gapAtEnd ?? .infinity) < AnalysisTuning.towGap }.map { $0.ref })
-        pace = RacePace.drivers(s.judged, fuel: s.fuel, traffic: traffic, teams: team)
+        pace = RacePace.drivers(s.judged, fuel: s.fuel, traffic: crowd, teams: team)
         paceAll = RacePace.drivers(s.judged, fuel: s.fuel, teams: team)
-        teamPace = RacePace.teams(s.judged, fuel: s.fuel, traffic: traffic, teams: team)
+        teamPace = RacePace.teams(s.judged, fuel: s.fuel, traffic: crowd, teams: team)
         teamPaceAll = RacePace.teams(s.judged, fuel: s.fuel, teams: team)
-        same = isRace ? RacePace.sameTyre(s.judged, traffic: traffic) : nil
+        let fair = isRace ? RacePace.sameTyre(s.judged, traffic: crowd) : nil
+        same = fair
         let least: Int = AnalysisTuning.sameTyreLaps
-        samePace = same.map { RacePace.drivers(s.judged, fuel: s.fuel, traffic: traffic, teams: team, compound: $0.compound, ages: $0.ages, least: least) } ?? []
-        sameTeams = same.map { RacePace.teams(s.judged, fuel: s.fuel, traffic: traffic, teams: team, compound: $0.compound, ages: $0.ages, least: least) } ?? []
+        samePace = fair.map { RacePace.drivers(s.judged, fuel: s.fuel, traffic: crowd, teams: team, compound: $0.compound, ages: $0.ages, least: least) } ?? []
+        sameTeams = fair.map { RacePace.teams(s.judged, fuel: s.fuel, traffic: crowd, teams: team, compound: $0.compound, ages: $0.ages, least: least) } ?? []
         runs = TyreDegradation.all(s.judged, fuel: s.fuel).enumerated().map { i, r in
             let n: Int = s.judged.filter { $0.stint == r.stint && $0.isClean }.count
             return Run(id: i, stint: r.stint, clean: n, fit: r.result.fit)

@@ -26,6 +26,7 @@ extension PaneKind {
         case .auto: return "Cars on track"
         case .cerchio: return "Gap circle"
         case .cronaca: return "Event log"
+        case .telemetria: return "Live telemetry"
         case .ritmo: return "Race pace"
         case .gomme: return "Tyre degradation"
         case .soste: return "Pit stops"
@@ -40,7 +41,7 @@ extension PaneKind {
         ("Lap", [.tracce, .mappa, .valori, .dispersione, .istogramma]),
         ("Analysis", [.confronto, .curve, .energia, .spinta, .sintesi]),
         ("Laps", [.giri, .andamento, .distacchi]),
-        ("Replay", [.classifica, .auto, .cerchio, .cronaca]),
+        ("Replay", [.classifica, .auto, .cerchio, .cronaca, .telemetria]),
         ("Strategy", [.ritmo, .gomme, .soste, .passo, .previsione]),
         ("Session", [.qualifica, .settori, .aero, .velocita, .contesto]),
     ]
@@ -310,6 +311,7 @@ private struct PaneContent: View {
         case .auto: RaceMapPane(window: window, replay: window.replay)
         case .cerchio: CirclePane(window: window, replay: window.replay)
         case .cronaca: ChroniclePane(window: window, replay: window.replay)
+        case .telemetria: CarPane(window: window, replay: window.replay)
         default: EmptyView()
         }
     }

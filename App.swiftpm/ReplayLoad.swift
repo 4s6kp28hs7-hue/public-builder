@@ -113,19 +113,25 @@ enum ReplayLoad {
             let files = OpenF1Files(isRace: isRace, drivers: list.map { $0.driver_number }, laps: lapData,
                                     position: rest[0].data, intervals: rest[1].data, pit: rest[2].data, stints: rest[3].data,
                                     raceControl: rest[4].data, weather: rest[5].data, radio: rest[6].data, overtakes: rest[7].data)
-            let byNumber = Dictionary(list.map { ($0.driver_number, $0) }, uniquingKeysWith: { a, _ in a })
             let missing = rest.filter { $0.error != nil }.map { $0.name }
             let work = Task.detached(priority: .userInitiated) { () throws -> Loaded in
-                let log = try SessionLog.openF1(files)
-                return Loaded(log: log, items: chronicle(log, byNumber), starts: starts(log), drivers: byNumber,
-                              laps: lapData, circuit: map, missing: missing)
+                try prepare(files, list, laps: lapData, circuit: map, missing: missing)
             }
             let out = try await work.value
             try Task.checkCancellation()
             return out
         } catch let e as APIError where e.message.hasPrefix("Session in progress") {
-            throw APIError(message: "During a session OpenF1 gives data only to account holders. The replay opens about half an hour after the session ends.")
+            throw APIError(message: needsAccount)
         }
+    }
+
+    static let needsAccount = "During a session OpenF1 gives data only to account holders. Without one, the replay opens about half an hour after the session ends."
+
+    /// Registro, cronaca e inizi dei giri: lo stesso lavoro per il replay e per la diretta.
+    static func prepare(_ files: OpenF1Files, _ list: [Driver], laps: Data, circuit: ReplayCircuit?, missing: [String]) throws -> Loaded {
+        let drivers = Dictionary(list.map { ($0.driver_number, $0) }, uniquingKeysWith: { a, _ in a })
+        let log = try SessionLog.openF1(files)
+        return Loaded(log: log, items: chronicle(log, drivers), starts: starts(log), drivers: drivers, laps: laps, circuit: circuit, missing: missing)
     }
 
     private static func part(_ name: String, _ path: String?) async -> Part {
@@ -137,7 +143,7 @@ enum ReplayLoad {
         }
     }
 
-    private static func loadCircuit(_ key: Int?, _ year: Int) async -> ReplayCircuit? {
+    static func loadCircuit(_ key: Int?, _ year: Int) async -> ReplayCircuit? {
         guard let key, year > 0,
               let d = try? await API.raw("https://api.multiviewer.app/api/v1/circuits/\(key)/\(year)") else { return nil }
         return try? JSONDecoder().decode(ReplayCircuit.self, from: d)
@@ -249,6 +255,14 @@ enum ReplayLoad {
         let c = try await work.value
         try Task.checkCancellation()
         return c
+    }
+
+    static func cars(session: Int, driver: Int, _ r: ClosedRange<Double>) async throws -> [Int: [CarMoment]] {
+        let from = API.queryString(Date(timeIntervalSince1970: r.lowerBound))
+        let to = API.queryString(Date(timeIntervalSince1970: r.upperBound))
+        let data = try await API.raw("/car_data?session_key=\(session)&driver_number=\(driver)&date%3E=\(from)&date%3C=\(to)")
+        let work = Task.detached(priority: .userInitiated) { try CarStream.parse(data) }
+        return try await work.value
     }
 
     /// Dalle posizioni di un giro veloce: la stessa richiesta della telemetria, spesso già in memoria.

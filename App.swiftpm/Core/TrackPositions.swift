@@ -36,6 +36,26 @@ struct TrackChunk {
     }
 }
 
+extension TrackChunk {
+    /// Letture arrivate in diretta, divise negli spezzoni a cui appartengono. `to` è l'ultima lettura: lo spezzone non è finito.
+    static func live(_ data: Data) throws -> [TrackChunk] {
+        let all = try openF1(data, from: 0, to: 0).cars
+        let size = TrackPositions.chunk
+        var parts: [Double: [Int: Track]] = [:]
+        for (d, c) in all {
+            for i in c.time.indices {
+                let from = (c.time[i] / size).rounded(.down) * size
+                parts[from, default: [:]][d, default: Track()].time.append(c.time[i])
+                parts[from]![d]!.x.append(c.x[i])
+                parts[from]![d]!.y.append(c.y[i])
+            }
+        }
+        return parts.keys.sorted().map { from in
+            TrackChunk(from: from, to: parts[from]!.values.compactMap { $0.time.last }.max() ?? from, cars: parts[from]!)
+        }
+    }
+}
+
 struct TrackPositions {
     static let chunk = 300.0            // s: circa 3,3 MB e 25 mila righe con 22 piloti
     static let keep = 8                 // spezzoni in memoria (40 minuti, circa 5 MB)
@@ -59,6 +79,8 @@ struct TrackPositions {
         return out
     }
 
+    func has(_ from: Double) -> Bool { chunks.contains { $0.from == from } }
+
     /// Uno spezzone con lo stesso inizio viene sostituito: durante la diretta il più recente è più lungo.
     mutating func add(_ c: TrackChunk) {
         chunks.removeAll { $0.from == c.from }
@@ -66,10 +88,39 @@ struct TrackPositions {
         chunks.sort { $0.from < $1.from }
     }
 
+    /// In diretta: aggiunge letture a uno spezzone che c'è già, senza doppioni, anche se arrivano in ritardo.
+    mutating func merge(_ c: TrackChunk) {
+        guard let i = chunks.firstIndex(where: { $0.from == c.from }) else { return add(c) }
+        var cars = chunks[i].cars
+        for (d, new) in c.cars {
+            guard let old = cars[d], let last = old.time.last, let first = new.time.first else {
+                if !new.time.isEmpty { cars[d] = new }
+                continue
+            }
+            if first > last {
+                cars[d]!.time += new.time
+                cars[d]!.x += new.x
+                cars[d]!.y += new.y
+                continue
+            }
+            let time = old.time + new.time, x = old.x + new.x, y = old.y + new.y
+            var out = TrackChunk.Track()
+            for k in time.indices.sorted(by: { (time[$0], $0) < (time[$1], $1) }) where time[k] != out.time.last {
+                out.time.append(time[k])
+                out.x.append(x[k])
+                out.y.append(y[k])
+            }
+            cars[d] = out
+        }
+        chunks[i] = TrackChunk(from: c.from, to: max(chunks[i].to, c.to), cars: cars)
+    }
+
     mutating func keep(near t: Double) {
         guard chunks.count > Self.keep else { return }
         func distance(_ c: TrackChunk) -> Double { max(c.from - t, t - c.to, 0) }
-        chunks = Array(chunks.sorted { distance($0) < distance($1) }.prefix(Self.keep)).sorted { $0.from < $1.from }
+        // I due più recenti restano: in diretta ricevono ancora letture, e buttati via rinascerebbero con un buco
+        let last = chunks.suffix(2)
+        chunks = Array(chunks.dropLast(2).sorted { distance($0) < distance($1) }.prefix(Self.keep - 2)).sorted { $0.from < $1.from } + last
     }
 
     /// Interpolato tra le due letture vicine, anche a cavallo di due spezzoni.

@@ -109,4 +109,5 @@ struct OpenF1Files {
     var weather: Data?
     var radio: Data?
     var overtakes: Data?
+    var now: Double?                    // solo in diretta: che ora è
 }

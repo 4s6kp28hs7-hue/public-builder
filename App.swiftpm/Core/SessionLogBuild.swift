@@ -80,6 +80,7 @@ private struct SessionBuilder {
     struct Item { let time: Double; let rank: Int; let kind: SessionEventKind; var note: EventNote? }
 
     let isRace: Bool
+    let now: Double?
     var drivers: [Int]
     var laps: [Int: [Lap]] = [:]        // per pilota, in ordine di giro
     var pits: [Int: [PitRow]] = [:]
@@ -91,6 +92,7 @@ private struct SessionBuilder {
 
     init(_ f: OpenF1Files) throws {
         isRace = f.isRace
+        now = f.now
         drivers = []
         for d in f.drivers where !drivers.contains(d) { drivers.append(d) }
 
@@ -312,7 +314,8 @@ private struct SessionBuilder {
             out.append(PitVisit(driver: d, inLap: inLap, outLap: outLap, entry: entry, exit: p.date, stop: trusted ? p.stop : nil))
         }
         // In prove e qualifica chi finisce il giro senza cominciarne un altro è rientrato: dedotto.
-        if !isRace, let l = list.last, let e = l.end, (out.last?.exit ?? -.infinity) < e {
+        // In diretta il giro nuovo può non essere ancora arrivato: si aspetta un po' prima di dirlo.
+        if !isRace, let l = list.last, let e = l.end, (now ?? .infinity) - e > 20, (out.last?.exit ?? -.infinity) < e {
             out.append(PitVisit(driver: d, inLap: l.lap, outLap: nil, entry: e, exit: nil, stop: nil))
         }
         return out
@@ -525,6 +528,10 @@ struct FeedRow {
     fileprivate enum Cell { case none, number(Double), bool(Bool), text(Int, Int, escaped: Bool) }
     fileprivate let bytes: UnsafeBufferPointer<UInt8>
     fileprivate var cells: [Cell]
+    fileprivate var span = 0..<0
+
+    /// L'oggetto così com'è arrivato.
+    var raw: Data { Data(bytes[span]) }
 
     func number(_ i: Int) -> Double? { if case .number(let v) = cells[i] { return v } else { return nil } }
     func positive(_ i: Int) -> Double? { number(i).flatMap { $0 > 0 ? $0 : nil } }
@@ -636,7 +643,8 @@ enum FeedRows {
             while true {
                 space()
                 var r = FeedRow(bytes: b, cells: empty)
-                if peek == 123 { try object(&r); row(r) } else { _ = try value() }
+                let from = i
+                if peek == 123 { try object(&r); r.span = from..<i; row(r) } else { _ = try value() }
                 space()
                 if peek == 44 { i += 1; continue }
                 guard peek == 93 else { throw broken }
