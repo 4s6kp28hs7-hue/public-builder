@@ -113,8 +113,14 @@ struct QualiTable: View {
             let rank: Int = i == names.count - 1 ? 0 : i == 0 ? 2 : 1       // stretto: resta l'ultima parte
             out.append(DeskColumn(title: names[i], width: 66, term: .segment, rank: rank))
         }
-        out.append(DeskColumn(title: "Gap", width: 48, term: .lapTime))
+        out.append(DeskColumn(title: "Gap in part", width: 56, term: .lapTime))
         return out
+    }
+
+    /// Quanti passano ogni parte: 10 in Q3, la metà degli altri esce in Q1. Chi arriva in Q3 e non segna un tempo sposta il
+    /// conto: allora la linea non si disegna, invece di dare per eliminato chi non lo è.
+    private var passed: Set<Int> {
+        result.segments == 3 ? [10, 10 + max(vm.drivers.count - 10, 0) / 2] : []
     }
 
     private var summaryRows: [DeskRow] {
@@ -125,12 +131,15 @@ struct QualiTable: View {
             for s in 0..<result.segments {
                 let t: Double? = r.best(s)?.time
                 var c: DeskCell = .best(t.map(fmtLap) ?? "–", t != nil && t == best[s])
+                if s < last, t != best[s] { c.color = Theme.dim }           // conta l'ultima parte disputata
                 c.tyre = t == nil || s >= r.compounds.count ? nil : r.compounds[s]
                 cells.append(c)
             }
             let gap: Double? = r.best(last).flatMap { l in best[last].map { l.time - $0 } }
             cells.append(.dim(gap.map { $0 < 0.0005 ? "–" : fmtSigned($0) } ?? "–"))
-            return row(r, cells, lap: r.best(last)?.lap)
+            var out: DeskRow = row(r, cells, lap: r.best(last)?.lap)
+            out.cut = i > 0 && (result.rows[i - 1].lastSegment ?? 0) > last && passed.contains(i)
+            return out
         }
     }
 

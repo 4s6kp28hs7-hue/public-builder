@@ -42,7 +42,7 @@ struct PacePane: View {
             Button { fuelOn.toggle() } label: {
                 HStack(spacing: 4) {
                     Image(systemName: fuelOn ? "checkmark.square" : "square").font(.system(size: 10))
-                    Text("Fuel")
+                    Text("Correct stints for fuel")
                 }
             }
             .buttonStyle(BarButtonStyle(on: fuelOn))
@@ -73,9 +73,11 @@ private struct PaceBody: View {
         let layout = two ? AnyLayout(HStackLayout(alignment: .top, spacing: 1)) : AnyLayout(VStackLayout(spacing: 0))
         layout {
             VStack(spacing: 0) {
+                DeskHeading(title: "Pace", term: .median, detail: "as driven, traffic included")
                 PaceTable(vm: vm, pace: pace, width: w)
                 DeskHeading(title: "Stints and tyres", term: .stint, detail: "laps")
                 StrategyPlot(drivers: shown, laps: pace.totalLaps).frame(height: CGFloat(shown.count) * 16 + 20)
+                    .overlay { StintCursor(cursor: vm.lapCursor, laps: pace.totalLaps) }
             }
             .frame(width: w)
             VStack(spacing: 0) {
@@ -200,6 +202,22 @@ struct StrategyPlot: View {
     }
 }
 
+/// Il giro sotto il puntatore, sopra le barre degli stint: al centro del giro, che va da n - 1 a n.
+private struct StintCursor: View {
+    @ObservedObject var cursor: LapCursor
+    let laps: Int
+
+    var body: some View {
+        Canvas { ctx, size in
+            guard let n = cursor.lap, n <= laps else { return }
+            let x: CGFloat = 40 + max(size.width - 48, 1) * CGFloat((Double(n) - 0.5) / Double(max(laps, 1)))
+            ctx.fill(Path(CGRect(x: x - 0.5, y: 0, width: 1, height: size.height - 16)), with: .color(.white.opacity(0.75)))
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
 struct DegradationPlot: View {
     let stints: [StintInfo]
     let fuel: Double
@@ -238,7 +256,7 @@ struct DegradationPlot: View {
             ctx.stroke(line, with: .color(s.color), lineWidth: 1.6)
             labels.append(("\(s.name) \(String(s.compound.prefix(1)))", s.color, Double(end.x), Double(end.y)))
         }
-        ctx.lineLabels(labels)
+        ctx.lineLabels(labels, bottom: a.rect.maxY)
     }
 }
 

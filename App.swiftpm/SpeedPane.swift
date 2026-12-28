@@ -73,7 +73,6 @@ struct SpeedPane: View {
     /// gialla o ai box. In prova e qualifica solo i giri tirati.
     private func columns(_ a: SessionAnalysis, _ top: [LapRef: Double]?) -> [PaceColumn] {
         let race: Bool = a.source.kind == .race
-        let good: Set<LapRef> = a.source.clean
         let wanted: Set<LapRef> = a.source.speedLaps
         let info: [LapRef: JudgedLap] = Dictionary(a.source.judged.map { ($0.ref, $0) }, uniquingKeysWith: { x, _ in x })
         var dots: [Int: [PaceColumn.Dot]] = [:]
@@ -81,7 +80,8 @@ struct SpeedPane: View {
         var best: [Int: (lap: Int, time: Double)] = [:]
         if !race {
             for l in a.source.laps {
-                guard let d = l.driver_number, let t = l.lap_duration, good.contains(LapRef(driver: d, lap: l.lap_number)), t < best[d]?.time ?? .infinity else { continue }
+                guard let d = l.driver_number, let t = l.lap_duration, wanted.contains(LapRef(driver: d, lap: l.lap_number)),
+                      info[LapRef(driver: d, lap: l.lap_number)]?.reasons.contains(.deleted) != true, t < best[d]?.time ?? .infinity else { continue }
                 best[d] = (l.lap_number, t)
             }
         }
@@ -99,7 +99,7 @@ struct SpeedPane: View {
         var out: [PaceColumn] = []
         for (d, list) in dots {
             let v: [Double] = list.map { $0.time }
-            guard let who = a.names[d], v.count >= (race ? AnalysisTuning.paceLaps : 2), let m = RobustStats.median(v) else { continue }
+            guard let who = a.names[d], v.count >= a.source.speedMinimum, let m = RobustStats.median(v) else { continue }
             let q: [Double] = [RobustStats.quantile(v, 0.25), RobustStats.quantile(v, 0.75)].compactMap { $0 }
             out.append(PaceColumn(id: d, drivers: [d], name: who.label, color: vm.color(for: who), median: m, low: nil, high: nil, quartiles: q, laps: v.count, dots: list))
         }

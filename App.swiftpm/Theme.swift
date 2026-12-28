@@ -109,13 +109,14 @@ struct RowButtonStyle: ButtonStyle {
         @State private var hover = false
 
         private var fill: Color {
-            if on { return tint.opacity(hover ? 0.36 : 0.28) }
+            if on { return tint.opacity(hover ? 0.22 : 0.15) }
             return Color.white.opacity(configuration.isPressed ? 0.15 : hover ? 0.07 : 0)
         }
 
         var body: some View {
             configuration.label
                 .background(fill)
+                .overlay(alignment: .leading) { if on { Rectangle().fill(tint).frame(width: 2) } }
                 .contentShape(Rectangle())
                 .onHover { hover = $0 }
         }

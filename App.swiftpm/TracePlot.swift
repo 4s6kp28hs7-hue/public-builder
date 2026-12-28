@@ -288,7 +288,7 @@ struct PlotPainter {
             let zero = (lane.kind == .delta || lane.kind == .channel(.accel)) && abs(v) < 1e-9
             line(ctx, CGPoint(x: r.minX, y: y), CGPoint(x: r.maxX, y: y), zero ? .white.opacity(0.3) : Theme.grid)
             ctx.draw(Text(label(v, lane)).font(.system(size: 9)).monospacedDigit().foregroundStyle(Theme.dim),
-                     at: CGPoint(x: r.minX - 5, y: y), anchor: .trailing)
+                     at: CGPoint(x: r.minX - 5, y: max(y, r.minY + 4)), anchor: .trailing)     // il primo non tocca il titolo
         }
         line(ctx, CGPoint(x: 0, y: r.maxY + 5), CGPoint(x: geo.size.width, y: r.maxY + 5), Theme.line)
     }

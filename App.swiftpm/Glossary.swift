@@ -6,7 +6,7 @@ import SwiftUI
 enum Term: String, CaseIterable, Identifiable {
     case speed, throttle, brake, gear, rpm, accel, netPower, drs, delta, distance
     case lapTime, sector, miniSector, deletedLap, outLap, idealLap, segment
-    case raceGap, neutral, position, pitStop, pitLoss
+    case raceGap, neutral, position, pitStop, pitLoss, undercut
     case compound, tyreAge, stint, cleanLaps, median, paceGap, sigma, spread, degradation, fuel
     case topSpeed, minSpeed, meanSpeed, medianSpeed, trap, sectionTime
     case fullThrottle, partial, lift, braking, liftCount, brakeCount, exitThrottle
@@ -117,6 +117,9 @@ enum Glossary {
         .pitLoss: TermInfo(name: "Pit loss", what: "How much time the stop cost, compared with the driver's own clean laps before and after.",
                            how: "It holds the pit lane at limited speed, the time stationary, and the out lap on cold tyres.", unit: "s", source: .computed,
                            limit: "Under SC or VSC everyone is slow, so it is measured against the cars that stayed out: indicative. Pit lane and stationary times come from the feed."),
+        .undercut: TermInfo(name: "Undercut", what: "Stopping before the car ahead, to pass it with fresh tyres while it is still out. An overcut is the opposite: staying out and coming out in front.",
+                            how: "The gap at the line before the first stop, against the gap once both cars have done their out lap. A positive gain helped the driver who stopped first.", unit: "s", source: .computed,
+                            limit: "Cars within 4 s of each other, with stops up to 6 laps apart. Traffic after the stop is inside the number, so it is not the value of the tyres alone."),
     ]
 
     private static let tyres: [Term: TermInfo] = [
@@ -414,7 +417,7 @@ extension PaneKind {
         case .soste: return "What every pit stop really cost, and how long each team keeps the car stationary."
         case .settori: return "How far each driver is from the best in every sector. All three share one scale, so the biggest bar is the biggest loss."
         case .spinta: return "How hard each car pushes at every speed, at full throttle. Where the curve drops early the electrical power may be fading, but drag, a climb or the wind look the same."
-        case .velocita: return "Speed of every lap, driver by driver, at the timing beam or as the highest telemetry sample, or the 15 highest readings in order: who is fast often, and who only once in a tow."
+        case .velocita: return "Speed lap by lap (push laps only outside races), driver by driver, at the timing beam or as the highest telemetry sample, or the 15 highest readings in order: who is fast often, and who only once in a tow."
         case .previsione: return "Chances for qualifying and the race, worked out only from what was known before. The error on past races is shown underneath."
         }
     }
@@ -439,7 +442,7 @@ extension PaneKind {
         case .contesto: return [.trackTemp, .airTemp, .humidity, .wind, .rain, .raceControl]
         case .ritmo: return [.median, .paceGap, .cleanLaps, .spread, .fuel, .compound]
         case .gomme: return [.degradation, .tyreAge, .stint, .cleanLaps, .fuel, .sigma]
-        case .soste: return [.pitLoss, .pitStop, .neutral]
+        case .soste: return [.pitLoss, .undercut, .pitStop, .neutral]
         case .settori: return [.sector, .idealLap, .segment]
         case .spinta: return [.accel, .netPower, .speed, .clipping, .fullThrottle]
         case .velocita: return [.trap, .topSpeed, .medianSpeed]

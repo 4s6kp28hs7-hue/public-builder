@@ -26,7 +26,14 @@ struct CirclePane: View {
     @ViewBuilder
     private var circle: some View {
         if !replay.isRace {
-            note("Races and sprints only.")
+            // Il foglio serve anche alla gara: il pannello resta, con il modo di usarne il posto
+            VStack(spacing: 8) {
+                Text("Races and sprints only.").font(Theme.body).foregroundStyle(.secondary)
+                if let p = window.book.sheet.root.panes.first(where: { $0.kind == .cerchio }) {
+                    DeskMenuButton("circle.replace", items: { window.kindItems(.cerchio) { window.replace(p.id, with: $0) } }) { MenuLabel("Replace panel") }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let lap = replay.lapTime {
             GapCircle(vm: window.vm, replay: replay, cars: CircleMap.cars(replay.state, lapTime: lap, pitLoss: replay.pitLoss))
         } else {
@@ -77,7 +84,7 @@ private struct GapCircle: View {
             if let p = replay.pitLoss {
                 Text(String(format: "pit loss %.1f s*", p))
                 // Le sigle dei rientri stanno dentro il cerchio: qui solo quando non ce ne sono
-                if !cars.contains(where: { showsRejoin($0.driver) && $0.rejoin != nil }) { Text("choose a driver to see the pit exit") }
+                if hover == nil && vm.selected.isEmpty { Text("choose a driver to see the pit exit") }
             } else {
                 Text("pit loss cannot be estimated yet")
             }

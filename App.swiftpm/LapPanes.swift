@@ -79,9 +79,7 @@ struct StatsPane: View {
         let r: ClosedRange<Double> = focus.range ?? 0...cmp.length
         let lo: Int = cmp.index(at: r.lowerBound)
         let hi: Int = min(max(cmp.index(at: r.upperBound), lo + 1), cmp.grid.count - 1)
-        return cmp.traces.map { t in
-            lo < hi ? ChannelMath.section(lo...hi, time: t.time, speed: t.speed, throttle: t.throttle, brake: t.brake, full: Tune.fullThrottle) : nil
-        }
+        return cmp.traces.indices.map { lo < hi ? cmp.section($0, lo...hi) : nil }
     }
 
     private var section: [StatLine] {

@@ -18,7 +18,7 @@ struct SectorPane: View {
             let list: [Entry] = entries(r)
             VStack(spacing: 0) {
                 GeometryReader { g in
-                    let need: CGFloat = 46 + CGFloat(list.count) * 24
+                    let need: CGFloat = 46 + CGFloat(list.count) * 14
                     if need > g.size.width && !still {
                         ScrollView(.horizontal) { chart(list, CGSize(width: need, height: g.size.height)).frame(width: need) }
                     } else {
@@ -50,7 +50,8 @@ struct SectorPane: View {
     private func chart(_ list: [Entry], _ size: CGSize) -> some View {
         let left: CGFloat = 40
         let step: CGFloat = (size.width - left - 6) / CGFloat(max(list.count, 1))
-        let lane: CGFloat = (size.height - 18) / 3
+        let tight: Bool = step < 24                     // sigle su due righe alternate
+        let lane: CGFloat = (size.height - (tight ? 28 : 18)) / 3
         // Un solo giro rovinato non schiaccia gli altri
         let all: [Double] = list.flatMap { $0.sectors.compactMap { $0 } }.sorted()
         let scale: Double = max(percentile(all, 0.95) * 1.15, 0.1)
@@ -84,7 +85,7 @@ struct SectorPane: View {
             }
             for (i, e) in list.enumerated() {
                 ctx.draw(Text(e.driver.label).font(.system(size: 9, weight: .bold)).foregroundStyle(e.color),
-                         at: CGPoint(x: left + (CGFloat(i) + 0.5) * step, y: size.height - 9))
+                         at: CGPoint(x: left + (CGFloat(i) + 0.5) * step, y: size.height - (tight && i % 2 == 0 ? 19 : 9)))
             }
         }
         .contentShape(Rectangle())

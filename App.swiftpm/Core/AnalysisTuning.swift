@@ -38,6 +38,12 @@ enum AnalysisTuning {
     static let pitRivals = 3                // auto rimaste in pista, minimo per una sosta con SC o VSC
     static let penaltyWindow = 600.0        // s tra la sosta e il messaggio "PENALTY SERVED". Visti 189, 330 e 400 (Abu Dhabi 2026)
 
+    // Undercut: scelte nostre
+    static let duelGap = 4.0                // s tra le due auto prima della sosta: oltre, chi segue non sta attaccando
+    static let duelLaps = 6                 // giri tra le due soste: oltre, sono strategie diverse e non una risposta
+    static let duelAnswer = 3               // giri: per il valore tipico, solo risposte vicine; oltre conta il passo, non la gomma fresca
+    static let duelCount = 8                // coppie: con meno, la mediana cambia segno da una gara all'altra
+
     // Previsioni
     static let simulations = 10_000         // errore di circa mezzo punto su una probabilità del 50%
     static let recentRaces = 5              // gare o qualifiche recenti che fanno la forma

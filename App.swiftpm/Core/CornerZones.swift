@@ -31,10 +31,13 @@ enum CornerZones {
         }
     }
 
-    /// Il valore più basso nella zona: i campioni che ci cadono dentro e i due estremi.
-    static func lowest(_ distance: [Double], _ v: [Double], in r: ClosedRange<Double>) -> Double {
-        var low = min(Numerics.interpolate(distance, v, at: r.lowerBound), Numerics.interpolate(distance, v, at: r.upperBound))
-        for (d, x) in zip(distance, v) where r.contains(d) { low = min(low, x) }
-        return low
+    /// Il valore più basso e il più alto nel tratto: i campioni che ci cadono dentro e i due estremi.
+    static func extremes(_ distance: [Double], _ v: [Double], in r: ClosedRange<Double>) -> (low: Double, high: Double) {
+        let a = Numerics.interpolate(distance, v, at: r.lowerBound), b = Numerics.interpolate(distance, v, at: r.upperBound)
+        var out = (low: min(a, b), high: max(a, b))
+        for (d, x) in zip(distance, v) where r.contains(d) { out = (min(out.low, x), max(out.high, x)) }
+        return out
     }
+
+    static func lowest(_ distance: [Double], _ v: [Double], in r: ClosedRange<Double>) -> Double { extremes(distance, v, in: r).low }
 }

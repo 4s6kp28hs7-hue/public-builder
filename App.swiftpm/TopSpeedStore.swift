@@ -29,8 +29,8 @@ final class TopSpeedStore: ObservableObject {
             return TopSpeeds.Window(ref: LapRef(driver: d, lap: l.lap_number), start: s, end: s + t)
         }
         let known: Set<LapRef> = Set(windows.map { $0.ref })
-        let clean: Set<LapRef> = source.clean.intersection(known)
-        let wanted: Set<LapRef> = clean.isEmpty ? known : clean             // sul bagnato nessun giro è "pulito"
+        let shown: Set<LapRef> = source.speedLaps.intersection(known)       // gli stessi giri del pannello
+        let wanted: Set<LapRef> = shown.isEmpty ? known : shown
         let t = Task {
             do {
                 for floor in TopSpeeds.floors {

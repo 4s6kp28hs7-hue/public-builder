@@ -108,6 +108,7 @@ final class WindowState: ObservableObject {
     private static let lapKinds: Set<PaneKind> = [.tracce, .mappa, .valori, .dispersione, .istogramma, .confronto, .curve, .energia, .sintesi, .spinta]
     var hasLapPanes: Bool { kinds.contains { Self.lapKinds.contains($0) } }
     var hasReplayPanes: Bool { kinds.contains { [.classifica, .auto, .cerchio, .cronaca].contains($0) } }
+    var hasLapGraphs: Bool { kinds.contains(.andamento) || kinds.contains(.distacchi) }
     var hasTraces: Bool { kinds.contains(.tracce) }
     var showsValues: Bool { hasTraces || kinds.contains(.valori) }
 
@@ -236,6 +237,8 @@ private struct WorkbenchView: View {
     var body: some View {
         GeometryReader { g in
             let c = Columns(window, g.size.width)
+            // La riga di stato scende accanto all'indicatore di sistema: i testi stanno ai lati. Con la tastiera il margine è alto: non vale
+            let under: CGFloat = g.safeAreaInsets.bottom < 40 ? g.safeAreaInsets.bottom : 0
             VStack(spacing: 0) {
                 TopBar(window: window, vm: vm)
                 HLine()
@@ -244,8 +247,9 @@ private struct WorkbenchView: View {
                 middle(c, g.size.width)
                 ReplayBar(window: window, replay: window.replay).zIndex(1)     // la sua etichetta esce sopra la barra
                 HLine()
-                StatusLine(window: window, vm: vm, cursor: vm.cursor)
+                StatusLine(window: window, vm: vm, cursor: vm.cursor, laps: vm.lapCursor, height: max(20, under))
             }
+            .frame(height: g.size.height + under)
             .onChange(of: c.compact, initial: true) { _, compact in
                 window.compact = compact
                 window.narrow = g.size.width < 900
@@ -543,6 +547,8 @@ private struct StatusLine: View {
     @ObservedObject var window: WindowState
     @ObservedObject var vm: ViewModel
     @ObservedObject var cursor: CursorModel
+    @ObservedObject var laps: LapCursor
+    let height: CGFloat
 
     var body: some View {
         HStack(spacing: 12) {
@@ -550,6 +556,18 @@ private struct StatusLine: View {
                 Label(e, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).lineLimit(1)
                 Button("Retry") { vm.reload() }.buttonStyle(.plain).underline()
                 Button("Close") { vm.errorText = nil }.buttonStyle(.plain).foregroundStyle(Theme.dim)
+            } else if window.hasLapGraphs, let n = laps.lap {
+                // Il puntatore è su un grafico della gara: vince sui metri rimasti dalle tracce
+                SpoilerWatch(replay: window.replay) { hidden in
+                    if !hidden {
+                        HStack(spacing: 12) {
+                            Text("L\(n)").fontWeight(.semibold)
+                            ForEach(vm.selected) { d in
+                                Text("\(d.label) \(vm.lap(n, of: d)?.lap_duration.map(fmtLap) ?? "–")").foregroundStyle(vm.color(for: d))
+                            }
+                        }
+                    }
+                }
             } else if window.hasLapPanes, let cmp = vm.comparison, let d = cursor.value {
                 let i = cmp.index(at: d)
                 Text(String(format: "%.0f m", cmp.grid[i]))
@@ -572,7 +590,7 @@ private struct StatusLine: View {
         .font(Theme.small.monospacedDigit())
         .lineLimit(1)
         .padding(.horizontal, 14)
-        .frame(height: 20)
+        .frame(height: height)
         .background(Theme.header)
         .accessibilityIdentifier("status")
     }

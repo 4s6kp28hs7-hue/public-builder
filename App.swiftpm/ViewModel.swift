@@ -7,6 +7,11 @@ final class CursorModel: ObservableObject {
     @Published var drag: ClosedRange<Double>?       // tratto che si sta selezionando
 }
 
+/// Il giro sotto il puntatore nei grafici della gara.
+final class LapCursor: ObservableObject {
+    @Published var lap: Int?
+}
+
 /// Tratto visibile, comune a grafici e mappa, e tipo di zona evidenziato.
 final class FocusModel: ObservableObject {
     @Published var range: ClosedRange<Double>?
@@ -56,6 +61,7 @@ enum DataPart: Hashable {
 @MainActor
 final class ViewModel: ObservableObject {
     let cursor = CursorModel()
+    let lapCursor = LapCursor()
     let focus = FocusModel()
 
     /// Chiamata quando un'analisi vuole far vedere la telemetria.
@@ -202,6 +208,7 @@ final class ViewModel: ObservableObject {
         autoPicked = false
         cursor.value = nil
         cursor.drag = nil
+        lapCursor.lap = nil
         focus.reset()
         focus.kind = nil
         errorText = nil

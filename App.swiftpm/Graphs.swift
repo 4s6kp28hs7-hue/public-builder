@@ -61,9 +61,10 @@ struct GraphAxes {
 
 extension GraphicsContext {
     /// Il nome in fondo a ogni linea, senza che uno copra l'altro.
-    func lineLabels(_ list: [(text: String, color: Color, x: Double, y: Double)]) {
+    func lineLabels(_ list: [(text: String, color: Color, x: Double, y: Double)], bottom: CGFloat) {
         let ys = PlotMath.unstack(list.map { ($0.x, $0.y) }, width: 34, height: 10)
-        for (l, y) in zip(list, ys) {
+        // Spostata di oltre due righe non si capisce più di chi è; sotto l'asse coprirebbe i numeri
+        for (l, y) in zip(list, ys) where y - l.y <= 22 && y <= Double(bottom) {
             draw(Text(l.text).font(.system(size: 9, weight: .bold)).foregroundStyle(l.color), at: CGPoint(x: l.x + 4, y: y), anchor: .leading)
         }
     }
@@ -132,6 +133,7 @@ struct LapGraph: View {
     var joined = true
     var phases: [NeutralPhase] = []
     var still = false                   // per le immagini: senza puntatore
+    let cursor: LapCursor               // il giro sotto il puntatore, comune a tutti i grafici della gara
     let format: (Double) -> String
     let onPick: (Int, Int) -> Void      // pilota, giro
 
@@ -141,7 +143,7 @@ struct LapGraph: View {
             ZStack {
                 Canvas { ctx, _ in draw(ctx, axes) }
                 if !still {
-                    LapHover(series: series, axes: axes, format: format, onPick: onPick)
+                    LapHover(series: series, axes: axes, format: format, cursor: cursor, onPick: onPick)
                     AxisSpots(axes: axes, x: ("lap", .lapTime), y: (title, term))
                 }
             }
@@ -235,6 +237,7 @@ private struct LapHover: View {
     let series: [LapSeries]
     let axes: GraphAxes
     let format: (Double) -> String
+    @ObservedObject var cursor: LapCursor
     let onPick: (Int, Int) -> Void
     @State private var hover: (series: Int, point: Int)?
 
@@ -242,20 +245,48 @@ private struct LapHover: View {
         Canvas { ctx, _ in drawHover(ctx, axes) }
             .contentShape(Rectangle())
             .onContinuousHover { phase in
-                if case .active(let p) = phase { set(nearest(p, axes)) } else { set(nil) }
+                if case .active(let p) = phase {
+                    set(nearest(p, axes))
+                    point(axes.rect.insetBy(dx: -6, dy: 0).contains(p) ? lap(p) : nil)
+                } else {
+                    set(nil)
+                    point(nil)
+                }
             }
             .gesture(SpatialTapGesture().onEnded { t in
                 guard let n = nearest(t.location, axes) else { return }
                 set(n)
                 onPick(series[n.series].id, series[n.series].points[n.point].lap)
             })
+            .onDisappear { point(nil) }
     }
 
     private func set(_ n: (series: Int, point: Int)?) {
         if n?.series != hover?.series || n?.point != hover?.point { hover = n }
     }
 
+    private func point(_ lap: Int?) { if cursor.lap != lap { cursor.lap = lap } }
+
+    private func lap(_ p: CGPoint) -> Int? {
+        let x0 = axes.px(0), width = axes.px(1) - axes.px(0)
+        guard width > 0 else { return nil }
+        let n = Int(((p.x - x0) / width).rounded())
+        return n >= 1 && axes.x.contains(Double(n)) ? n : nil
+    }
+
+    /// La linea del giro, uguale in ogni grafico della gara, con un punto su ogni pilota a confronto.
+    private func drawLap(_ ctx: GraphicsContext, _ a: GraphAxes) {
+        guard let n = cursor.lap, a.x.contains(Double(n)) else { return }
+        ctx.fill(Path(CGRect(x: a.px(Double(n)) - 0.5, y: a.rect.minY, width: 1, height: a.rect.height)), with: .color(.white.opacity(0.75)))
+        for s in series where s.strong {
+            guard let p = s.points.first(where: { $0.lap == n }), a.y.contains(p.value) else { continue }
+            let q = CGPoint(x: a.px(Double(n)), y: a.py(p.value))
+            ctx.fill(Path(ellipseIn: CGRect(x: q.x - 3.5, y: q.y - 3.5, width: 7, height: 7)), with: .color(s.color))
+        }
+    }
+
     private func drawHover(_ ctx: GraphicsContext, _ a: GraphAxes) {
+        drawLap(ctx, a)
         guard let h = hover, series.indices.contains(h.series), series[h.series].points.indices.contains(h.point) else { return }
         let s = series[h.series], p = s.points[h.point]
         let q = CGPoint(x: a.px(Double(p.lap)), y: a.py(p.value))
@@ -295,7 +326,7 @@ struct LapTimesPlot: View {
             let pad = max((hi - lo) * 0.06, 0.1)
             let last = shown.compactMap { $0.points.last?.lap }.max() ?? 1
             LapGraph(series: vm.isRace ? list : shown, laps: 0...Double(last + 1), values: (lo - pad)...(hi + pad), title: "lap time",
-                     term: .lapTime, joined: vm.isRace, phases: vm.phases, still: still, format: fmtLap) { driver, lap in pick(driver, lap) }
+                     term: .lapTime, joined: vm.isRace, phases: vm.phases, still: still, cursor: vm.lapCursor, format: fmtLap) { driver, lap in pick(driver, lap) }
         } else {
             Text("No laps with a time.").font(Theme.body).foregroundStyle(Theme.dim).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -336,7 +367,7 @@ struct GapsPlot: View {
         let lo = ref == nil ? -1 : min(shown.isEmpty ? 0 : shown[Int(Double(shown.count - 1) * 0.03)], -5) * 1.12
         let last = vm.gaps.values.compactMap { $0.last?.lap }.max() ?? 1
         LapGraph(series: list, laps: 0...Double(last + 1), values: lo...hi,
-                 title: "seconds to " + (ref?.label ?? "the leader"), term: .raceGap, flipped: true, phases: vm.phases, still: still,
+                 title: "seconds to " + (ref?.label ?? "the leader"), term: .raceGap, flipped: true, phases: vm.phases, still: still, cursor: vm.lapCursor,
                  format: { abs($0) < 1e-9 ? "0" : String(format: "%+.1f", $0) }) { driver, lap in
             guard let d = vm.drivers.first(where: { $0.driver_number == driver }) else { return }
             if !vm.selected.contains(d) { vm.toggle(d) }

@@ -121,7 +121,7 @@ private struct AgePlot: View {
             let name: String = "\(names[r.stint.driver]?.label ?? "") \(r.stint.compound.map { String($0.prefix(1)) } ?? "?")"
             labels.append((name, c, Double(end.x), Double(end.y)))
         }
-        ctx.lineLabels(labels)
+        ctx.lineLabels(labels, bottom: a.rect.maxY)
     }
 }
 

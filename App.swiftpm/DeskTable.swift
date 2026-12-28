@@ -35,6 +35,7 @@ struct DeskRow: Identifiable {
     var on = false
     var tint = Color.accentColor
     var near = false                    // sotto il cursore comune
+    var cut = false                     // linea rossa sopra: da qui in giù eliminati
     var spoken: String?                 // per VoiceOver, se le celle non bastano
     var menu: (() -> [DeskItem])?
     var action: (() -> Void)?
@@ -167,6 +168,7 @@ struct DeskTableRow: View {
         .frame(height: Theme.row)
         .background(Color.white.opacity(row.near ? 0.07 : odd ? 0.022 : 0))
         .overlay(alignment: .leading) { if row.near { Rectangle().fill(Color.white).frame(width: 2) } }
+        .overlay(alignment: .top) { if row.cut { Rectangle().fill(Color.red.opacity(0.8)).frame(height: 1) } }
     }
 }
 
@@ -188,13 +190,13 @@ private struct DeskCellView: View {
         }
         .font(Theme.small.monospacedDigit())
         .frame(width: width, alignment: leading ? .leading : .trailing)
-        .background(alignment: .bottomLeading) { fill }
+        .background(alignment: .trailing) { fill }
     }
 
     @ViewBuilder
     private var fill: some View {
         if let b = cell.bar {
-            Rectangle().fill(Color.white.opacity(0.35)).frame(width: max(width * CGFloat(min(max(b, 0), 1)), 1), height: 2).offset(y: 3)
+            Rectangle().fill(Color.white.opacity(0.10)).frame(width: max((width + 3) * CGFloat(min(max(b, 0), 1)), 1), height: 14).offset(x: 3)
         }
     }
 }

@@ -60,7 +60,7 @@ struct AssistantTools {
         + "giri = lap table, andamento = lap times, distacchi = race gaps, confronto = comparison, curve = corners, energia = energy, sintesi = summary, "
         + "qualifica = qualifying, passo = pace and degradation, aero = aero balance, contesto = weather and race control, "
         + "classifica = live timing, auto = cars on track, cerchio = gap circle, cronaca = event log, "
-        + "ritmo = race pace of every driver, gomme = tyre degradation, soste = pit stops, settori = sector gaps, previsione = forecast, spinta = acceleration curve, velocita = speed trap of every lap"
+        + "ritmo = race pace of every driver, gomme = tyre degradation, soste = pit stops, settori = sector gaps, previsione = forecast, spinta = acceleration curve, velocita = speed trap lap by lap"
 
     static let specs: [ToolSpec] = [
         ToolSpec(name: "cerca_sessioni", doing: "Searching the calendar",
@@ -85,7 +85,7 @@ struct AssistantTools {
         ToolSpec(name: "passo", doing: "Working out the pace",
                  description: "Median pace of every driver on clean laps and, for each stint, tyre, laps and estimated degradation in s/lap with its range."),
         ToolSpec(name: "soste", doing: "Reading the pit stops",
-                 description: "Races only: what every pit stop cost, time stationary, and whether it was under green, SC or VSC."),
+                 description: "Races only: what every pit stop cost, time stationary, whether it was under green, SC or VSC, and every undercut and overcut with the gap before and after."),
         ToolSpec(name: "previsione", doing: "Reading the forecast",
                  description: "Chances for the open qualifying or race, computed by the app only from earlier sessions, with the error made on past races. Never estimate chances yourself."),
         ToolSpec(name: "distacchi", doing: "Reading the gaps",
@@ -421,12 +421,13 @@ struct AssistantTools {
 
     /// Le massime della telemetria, se il pannello le ha già scaricate.
     private func topSpeeds() -> String? {
-        guard let sk = vm.session?.session_key, let r = TopSpeedStore.shared.ready[sk] else { return nil }
+        guard let sk = vm.session?.session_key, let r = TopSpeedStore.shared.ready[sk],
+              let source = AnalysisStore.shared.ready[sk]?.source else { return nil }
         // Gli stessi giri del pannello
-        let wanted: Set<LapRef>? = AnalysisStore.shared.ready[sk]?.source.speedLaps
-        let lines: [String] = Dictionary(grouping: r.speeds.filter { wanted?.contains($0.key) ?? true }) { $0.key.driver }.compactMap { d, list -> (Double, String)? in
+        let wanted: Set<LapRef> = source.speedLaps
+        let lines: [String] = Dictionary(grouping: r.speeds.filter { wanted.contains($0.key) }) { $0.key.driver }.compactMap { d, list -> (Double, String)? in
             let v: [Double] = list.map { $0.value }
-            guard let who = vm.drivers.first(where: { $0.driver_number == d }), let m = RobustStats.median(v), let hi = v.max() else { return nil }
+            guard v.count >= source.speedMinimum, let who = vm.drivers.first(where: { $0.driver_number == d }), let m = RobustStats.median(v), let hi = v.max() else { return nil }
             return (m, String(format: "%@: median %.0f km/h, highest %.0f km/h, %d laps", who.label, m, hi, v.count))
         }.sorted { $0.0 > $1.0 }.map { $0.1 }
         return "Highest telemetry sample of every lap (about 4 per second, \(vm.isRace ? "clean laps" : "laps within 107% of each driver's best") that reached \(r.floor) km/h; not the speed trap):\n" + lines.joined(separator: "\n")
@@ -438,8 +439,8 @@ struct AssistantTools {
         let r = c.index(at: a)...max(c.index(at: b), c.index(at: a))
         var first: Double?
         var lines: [String] = []
-        for t in c.traces {
-            guard let s = ChannelMath.section(r, time: t.time, speed: t.speed, throttle: t.throttle, brake: t.brake, full: Tune.fullThrottle) else {
+        for (k, t) in c.traces.enumerated() {
+            guard let s = c.section(k, r) else {
                 return .fail(String(format: "Stretch too short: the resolution is %.0f m.", c.step))
             }
             lines.append(String(format: "%@: %.3f s%@; speed min %.0f, max %.0f, average %.0f km/h; full throttle %.0f%%, braking %.0f%% of the time", t.name, s.time,
@@ -507,7 +508,18 @@ struct AssistantTools {
             "\(a.names[c.driver]?.label ?? "\(c.driver)") lap \(c.lap): loss \(c.loss.map { f1($0) + " s" } ?? "unknown"), stationary \(c.stationary.map { f1($0) + " s" } ?? "unknown"), \(c.condition.title)\(c.hasPenalty ? ", penalty served" : "")"
         }
         let window = window
-        return ToolOutcome(text: warning(a) + sums + "\n" + lines.joined(separator: "\n"), label: "Pit stops", again: { window.show(.soste) })
+        return ToolOutcome(text: warning(a) + sums + "\n" + lines.joined(separator: "\n") + duels(a), label: "Pit stops", again: { window.show(.soste) })
+    }
+
+    private func duels(_ a: SessionAnalysis) -> String {
+        guard !a.duels.isEmpty else { return "" }
+        func who(_ d: Int) -> String { a.names[d]?.label ?? "\(d)" }
+        let lines: [String] = a.duels.map { d in
+            "\(who(d.first)) lap \(d.firstLap) vs \(who(d.second)) lap \(d.secondLap): \(who(d.first)) \(DuelText.gap(d.before)) before, \(DuelText.gap(d.after)) after, "
+                + "\(fmtS1(d.gain)) s for \(who(d.first)) (\(d.onTrack.map { fmtS1($0) + " s on track" } ?? "on-track part unknown")), \(DuelText.title(d.outcome))\(d.isDisturbed ? ", disturbed by SC, VSC, rain or a penalty" : "")"
+        }
+        let typical: String = PitDuels.typical(a.duels).map { "Typical gain on track for the driver who stopped first: \(fmtS1($0.gain)) s, middle half \(fmtS1($0.low)) to \(fmtS1($0.high)), over \($0.count) duels. " } ?? "Too few duels for a typical value: do not give one. "
+        return "\nStop duels, cars within \(f1(AnalysisTuning.duelGap)) s; traffic, mistakes and passes on track are not filtered out, and what the teams intended is unknown. " + typical + "\n" + lines.joined(separator: "\n")
     }
 
     /// Le probabilità le calcola il motore: qui si leggono e basta (decisione 15).

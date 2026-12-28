@@ -70,9 +70,17 @@ jobs:
           xcrun simctl boot "$D"; xcrun simctl bootstatus "$D" >/dev/null; xcrun simctl install "$D" "$APP"
           # --console: errori di Swift ed eccezioni si leggono subito, il rapporto di sistema arriva dopo
           xcrun simctl launch --console "$D" "$ID" -prova base > "$RUNNER_TEMP/console.txt" 2>&1 &
-          sleep 50
-          if xcrun simctl spawn "$D" launchctl list | grep -F "$ID"; then echo "L'app resta aperta"; xcrun simctl terminate "$D" "$ID"; exit 0; fi
-          echo "L'APP SI CHIUDE DA SOLA"
+          LAUNCH=$!
+          up() { xcrun simctl spawn "$D" launchctl list | grep -F "$ID"; }
+          # Su un Mac lento l'app parte anche dopo un minuto (build 17): si aspetta che compaia, poi deve restare aperta.
+          # Se si chiude, "launch --console" finisce con lei
+          SEEN=""
+          for i in $(seq 36); do if up; then SEEN=1; break; fi; kill -0 $LAUNCH 2>/dev/null || break; sleep 5; done
+          if [ -n "$SEEN" ]; then
+            sleep 45
+            if up; then echo "L'app resta aperta"; xcrun simctl terminate "$D" "$ID"; exit 0; fi
+          fi
+          if [ -z "$SEEN" ] && kill -0 $LAUNCH 2>/dev/null; then echo "L'APP NON È PARTITA IN 3 MINUTI: simulatore bloccato, non un errore dell'app"; else echo "L'APP SI CHIUDE DA SOLA"; fi
           head -c 6000 "$RUNNER_TEMP/console.txt"
           for i in $(seq 12); do ls ~/Library/Logs/DiagnosticReports/*.ips >/dev/null 2>&1 && break; sleep 10; done
           find ~/Library/Logs/DiagnosticReports -name "*.ips" -print0 | xargs -0 python3 tools/crash.py
@@ -130,6 +138,7 @@ jobs:
           shoot energia 15 "$BIG" 4-energia
           shoot gara 60 "$BIG" 5-gara
           shoot strategia 75 "$BIG" 24-strategia
+          shoot duelli 60 "$BIG" 26-duelli
           shoot replay 70 "$BIG" 22-replay
           shoot replayq 70 "$BIG" 25-replay-qualifica
           shoot qualifica 20 "$BIG" 6-qualifica

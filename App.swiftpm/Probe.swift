@@ -26,11 +26,16 @@ enum Probe {
         case "cerca": window.showPalette = true
         case "sessioni": window.showSessions = true
         case "guida", "energia", "qualifica", "assetto", "sessione": sheet(sheets[scene] ?? "")
-        case "gara", "strategia":
-            sheet(sheets[scene] ?? "")
+        case "gara", "strategia", "duelli":
+            sheet(sheets[scene] ?? "Strategy")
             let catalog = Catalog.shared
             if let y = vm.meeting?.year { await catalog.load(y) }
             if let m = vm.meeting, let s = catalog.sessions[m.meeting_key]?.last(where: { $0.session_name == "Race" }) { vm.open(s, m) }
+            if scene != "strategia" { vm.lapCursor.lap = 20 }           // la linea del giro, come col puntatore sopra
+            if scene == "duelli", let p = window.book.sheet.root.panes.first(where: { $0.kind == .soste }) {
+                window.change(p.id) { $0.channels = ["duels"] }
+                window.maximised = p.id
+            }
         case "ingegnere":
             // Gli strumenti veri, con una risposta scritta a mano: nel simulatore non c'è una chiave
             window.showAssistant = true

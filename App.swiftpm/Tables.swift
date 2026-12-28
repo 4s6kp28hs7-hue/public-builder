@@ -232,7 +232,7 @@ private struct CursorValues: View {
 
     private var quantities: [Quantity] {
         [Quantity(title: "km/h", long: "Speed, km/h", term: .speed, width: 26, rank: 0),
-         Quantity(title: "throttle", long: "Throttle, %", term: .throttle, width: 40, rank: 0),
+         Quantity(title: "throttle", long: "Throttle, %", term: .throttle, width: 38, rank: 0),
          Quantity(title: "brake", long: "Brake", term: .brake, width: 28, rank: 0),
          Quantity(title: "gear", long: "Gear", term: .gear, width: 24, rank: 2),
          Quantity(title: "g*", long: "Accel. (est.), g", term: .accel, width: 28, rank: 3),
@@ -244,7 +244,7 @@ private struct CursorValues: View {
         switch q {
         case 0: return "\(Int(t.speed[index]))"
         case 1: return "\(Int(t.throttle[index]))"
-        case 2: return t.brake[index] > 0 ? "yes" : "–"
+        case 2: return t.brake[index] > 0 ? "on" : "off"
         case 3: return "\(Int(t.gear[index]))"
         case 4: return zeroless(Channel.accel.values(t)[index])
         default: return k == 0 ? (cmp.count > 1 ? "ref." : fmtLap(t.time[index])) : fmtSigned(t.time[index] - cmp.traces[0].time[index])
@@ -256,7 +256,7 @@ private struct CursorValues: View {
     }
 
     private var byDriver: [DeskColumn] {
-        [DeskColumn(title: "", width: 34, leading: true)] + quantities.map { DeskColumn(title: $0.title, width: $0.width, term: $0.term, rank: $0.rank) }
+        [DeskColumn(title: "", width: 32, leading: true)] + quantities.map { DeskColumn(title: $0.title, width: $0.width, term: $0.term, rank: $0.rank) }
     }
 
     private var byQuantity: [DeskColumn] {

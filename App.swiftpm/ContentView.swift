@@ -278,8 +278,8 @@ enum Channel: String, CaseIterable, Hashable {
     var unit: String {
         switch self {
         case .speed: return "km/h"
-        case .throttle, .brake: return "%"
-        case .gear: return ""
+        case .throttle: return "%"
+        case .gear, .brake: return ""
         case .rpm: return "rpm"
         case .accel: return "g"
         }
@@ -322,7 +322,7 @@ enum Channel: String, CaseIterable, Hashable {
         switch self {
         case .speed: return "\(Int(v))"
         case .throttle: return "\(Int(v))%"
-        case .brake: return v > 0 ? "BRAKE" : "—"
+        case .brake: return v > 0 ? "on" : "off"
         case .gear: return "\(Int(v))"
         case .rpm: return "\(Int(v))"
         case .accel: return zeroless(v) + " g"
@@ -487,6 +487,16 @@ struct Comparison {
     let thr: [ThrottleStats]
     let weatherNote: String?
     var energy: [[EnergyEvent]] = []     // indizi per pilota, solo dal 2026
+    var samples: [(distance: [Double], speed: [Double])] = []     // campioni originali: minimi e massimi non dipendono dalla griglia
+    
+    /// Riassunto di un tratto per il pilota `k`, con minimo e massimo dai campioni.
+    func section(_ k: Int, _ r: ClosedRange<Int>) -> ChannelMath.Section? {
+        let t = traces[k]
+        guard let s = ChannelMath.section(r, time: t.time, speed: t.speed, throttle: t.throttle, brake: t.brake, full: Tune.fullThrottle) else { return nil }
+        guard samples.indices.contains(k) else { return s }
+        let e = CornerZones.extremes(samples[k].distance, samples[k].speed, in: grid[r.lowerBound]...grid[r.upperBound])
+        return ChannelMath.Section(time: s.time, minSpeed: e.low, maxSpeed: e.high, meanSpeed: s.meanSpeed, fullThrottle: s.fullThrottle, braking: s.braking)
+    }
     
     var count: Int { traces.count }
     
@@ -989,7 +999,7 @@ enum Analyzer {
             straights.append(Straight(
                 ord: j, startD: grid[s], endD: grid[e], lo: s, hi: e,
                 times: traces.map { $0.time[e] - $0.time[s] },
-                tops: traces.map { $0.speed[s...e].max() ?? 0 }))
+                tops: raws.indices.map { CornerZones.extremes(anchor.distances[$0], raws[$0].speed, in: grid[s]...grid[e]).high }))
         }
         
         // --- Statistiche per tipo di zona
@@ -1181,7 +1191,8 @@ enum Analyzer {
             sectorMarks: marks, mini: mini, hasLocation: hasLoc,
             stats: statsArr, insights: insights,
             corners: corners, cornerCount: cornerCount, officialCorners: official,
-            straights: straights, classes: classes, thr: thr, weatherNote: note)
+            straights: straights, classes: classes, thr: thr, weatherNote: note,
+            samples: raws.indices.map { (anchor.distances[$0], raws[$0].speed) })
     }
     
     // MARK: Qualifica

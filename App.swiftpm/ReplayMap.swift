@@ -229,9 +229,12 @@ private struct CarsLayer: View {
         // Le sigle che si coprirebbero non si scrivono: prima i selezionati
         var used: [CGPoint] = []
         for c in cars.reversed() {
-            let at = CGPoint(x: c.at.x, y: c.at.y - 11)
+            var at = CGPoint(x: c.at.x, y: c.at.y - 11)
             let first = front(c.mark)
-            guard first || !used.contains(where: { abs($0.x - at.x) < 24 && abs($0.y - at.y) < 10 }) else { continue }
+            func taken(_ p: CGPoint) -> Bool { used.contains { abs($0.x - p.x) < 24 && abs($0.y - p.y) < 10 } }
+            // Due auto scelte vicine: la seconda sigla va sotto. Ai box solo le scelte hanno la sigla: le altre sono un mucchio
+            if first, taken(at) { at.y = c.at.y + 12 }
+            guard first || !(c.mark.faded || taken(at)) else { continue }
             used.append(at)
             let t = Text(c.mark.label).font(.system(size: first ? 11 : 9, weight: first ? .bold : .medium))
             ctx.draw(t.foregroundStyle(c.mark.color.opacity(c.mark.faded ? 0.5 : 1)), at: at)
@@ -239,7 +242,7 @@ private struct CarsLayer: View {
     }
 
     private func dot(_ ctx: GraphicsContext, _ c: Placed) {
-        let r: CGFloat = front(c.mark) ? 5.5 : 4
+        let r: CGFloat = front(c.mark) ? 5.5 : c.mark.faded ? 2.5 : 4
         let circle = Path(ellipseIn: CGRect(x: c.at.x - r, y: c.at.y - r, width: 2 * r, height: 2 * r))
         ctx.fill(circle, with: .color(c.mark.color.opacity(c.mark.faded ? 0.45 : 1)))
         ctx.stroke(circle, with: .color(front(c.mark) ? .white : .black), lineWidth: front(c.mark) ? 1.5 : 1)

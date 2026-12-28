@@ -17,13 +17,16 @@ struct SessionLaps {
     let hasPits: Bool
     var missing: [String] = []              // ciò che non si è scaricato: l'analisi è incompleta e si può riprovare
 
-    /// I giri di cui guardare la velocità: in gara quelli puliti, altrove quelli tirati.
+    /// I giri di cui guardare la velocità: in gara quelli puliti, anche sul bagnato; altrove quelli tirati.
     var speedLaps: Set<LapRef> {
-        kind == .race ? clean : TopSpeeds.pushLaps(laps.compactMap { l in
+        kind == .race ? Set(judged.filter { $0.isClean || $0.reasons == [.wet] }.map { $0.ref }) : TopSpeeds.pushLaps(laps.compactMap { l in
             guard let d = l.driver_number, let t = l.lap_duration else { return nil }
             return (LapRef(driver: d, lap: l.lap_number), t)
         })
     }
+
+    /// Con meno giri la mediana di un pilota non si mostra.
+    var speedMinimum: Int { kind == .race ? AnalysisTuning.paceLaps : 2 }
 
     var clean: Set<LapRef> { Set(judged.filter { $0.isClean }.map { $0.ref }) }
 
@@ -118,6 +121,7 @@ struct SessionAnalysis {
     let costs: [PitCost]
     let conditions: [(condition: PitCost.Condition, median: Double, count: Int)]
     let teams: [TeamPitStops]
+    let duels: [PitDuel]
     let names: [Int: Driver]
 
     /// Quanto è costata una sosta in verde in questa gara: mediana, s.
@@ -154,6 +158,7 @@ struct SessionAnalysis {
         costs = PitLoss.compute(s.judged, pits: s.pits, windows: s.windows)
         conditions = PitLoss.summary(costs)
         teams = PitLoss.teams(s.pits, teams: team)
+        duels = PitDuels.find(s.judged, pits: s.pits)
     }
 }
 
