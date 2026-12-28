@@ -23,6 +23,7 @@ enum PaneBrief {
     static func replay(_ s: SessionState, names: [Int: String]) -> String {
         var out: [String] = []
         if let lap = s.lap { out.append("Lap \(lap)" + (s.totalLaps.map { " of \($0)" } ?? "")) }
+        if let p = s.part { out.append("Qualifying, part \(p)" + (s.through.map { ": the first \($0) go through" } ?? ", the last")) }
         let status: [TrackStatus: String] = [.green: "track clear", .yellow: "yellow flag", .safetyCar: "safety car",
                                              .virtualSafetyCar: "virtual safety car", .red: "red flag", .finished: "finished"]
         out.append("Status: " + (status[s.status] ?? "unknown"))
@@ -44,12 +45,24 @@ enum PaneBrief {
             if let t = d.lastLap { l += ", last " + time(t) }
             if let t = d.bestLap { l += ", best " + time(t) }
             if let c = d.compound { l += ", \(c)" + (d.tyreAge.map { ", \($0) \($0 == 1 ? "lap" : "laps") old" } ?? "") }
+            if let p = d.out { l += ", eliminated in part \(p)" }
             if d.stops > 0 { l += ", pit stops \(d.stops)" }
             if d.inPit { l += ", in the pits" }
             if d.stopped { l += ", likely stopped" }
             out.append(l)
         }
         return out.joined(separator: "\n")
+    }
+
+    /// Le ultime cose successe fino a `now`, dalla più recente: il testo si taglia dal fondo.
+    static func recent(_ rows: [(time: Double, lap: Int?, text: String)], until now: Double, count: Int = 40) -> String {
+        let past = rows.filter { $0.time <= now }.sorted { $0.time > $1.time }.prefix(count)
+        guard !past.isEmpty else { return "" }
+        return "Latest events, newest first:\n" + past.map { r in
+            let ago = Int(now - r.time)
+            let when = ago < 60 ? "\(ago) s ago" : "\(ago / 60) min ago"
+            return "- " + when + (r.lap.map { ", lap \($0)" } ?? "") + ": " + r.text
+        }.joined(separator: "\n")
     }
 
     private static func time(_ t: Double) -> String {

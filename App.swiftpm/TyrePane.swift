@@ -12,13 +12,13 @@ struct TyrePane: View {
     private var everyone: Bool { options.has("everyone") }
 
     var body: some View {
-        AnalysisGate(vm: vm) { a in
+        AnalysisGate(vm: vm, still: still) { a in
             VStack(spacing: 0) {
                 if !still { bar(a) }
                 PaneScroll(still: still) {
                     let list: [SessionAnalysis.Run] = shown(a)
                     VStack(spacing: 0) {
-                        AgePlot(runs: list.filter { $0.fit != nil }, names: a.names, color: color)
+                        AgePlot(runs: list.filter { $0.fit != nil }, names: a.names, corrected: a.source.kind == .race, color: color)
                             .frame(height: min(max(size.height * 0.45, 170), 340))
                         RunTable(vm: vm, runs: list, names: a.names, width: size.width)
                         PaneNote(text: note(a))
@@ -61,29 +61,32 @@ struct TyrePane: View {
     }
 
     private func note(_ a: SessionAnalysis) -> String {
-        let least = "Stints under \(AnalysisTuning.degradationLaps) clean laps get no estimate."
+        var least = "Stints under \(AnalysisTuning.degradationLaps) clean laps get no estimate."
+        if shown(a).contains(where: { $0.fit?.isAgeKnown == false }) { least += " Where the tyre age is unknown, the chart counts laps of the stint." }
         guard a.source.kind == .race else {
             return "Estimated and not corrected for fuel, which is unknown here: the slope hides part of the wear. " + least
         }
-        return "Estimated: fuel burn is assumed, and track evolution and tyre management are inside the slope. The range covers 90% of the lap noise plus the fuel assumption. " + least
+        return "Estimated: fuel burn is assumed, and traffic, track evolution and tyre management are inside the slope. The range covers 90% of the lap noise plus the fuel assumption. " + least
     }
 }
 
 private struct AgePlot: View {
     let runs: [SessionAnalysis.Run]
     let names: [Int: Driver]
+    let corrected: Bool                     // per il carburante
     let color: (Int) -> Color
 
     var body: some View {
-        let points: [DegradationFit.Point] = runs.compactMap { $0.fit }.flatMap { $0.points }
-        let times: [Double] = points.map { $0.time }.sorted()
+        let fits: [DegradationFit] = runs.compactMap { $0.fit }
+        let points: [DegradationFit.Point] = fits.flatMap { $0.points }
+        let times: [Double] = fits.flatMap { f in f.points.map { $0.time + Self.lift(f) } }.sorted()
         if let lo = times.first, let hi = times.last {
             let oldest: Int = points.map { $0.x }.max() ?? 1
             GeometryReader { g in
                 let a = GraphAxes(size: g.size, x: 0...Double(oldest + 1), y: (lo - 0.15)...(max(percentile(times, 0.99), lo + 0.2) + 0.15), right: 44)
                 ZStack {
                     Canvas { ctx, _ in draw(ctx, a) }
-                    AxisSpots(axes: a, x: ("tyre age · laps", .tyreAge), y: ("fuel-corrected lap time", .degradation))
+                    AxisSpots(axes: a, x: ("tyre age · laps", .tyreAge), y: (corrected ? "fuel-corrected lap time" : "lap time", .degradation))
                 }
             }
             .background(Theme.plot)
@@ -93,6 +96,9 @@ private struct AgePlot: View {
         }
     }
 
+    /// Il motore riporta ogni stint al suo primo giro: per confrontarli in altezza si riportano tutti al giro 1.
+    private static func lift(_ f: DegradationFit) -> Double { f.fuel.mid * Double((f.points.first?.lap ?? 1) - 1) }
+
     private func draw(_ ctx: GraphicsContext, _ a: GraphAxes) {
         a.draw(ctx, xTitle: "tyre age · laps", yTitle: "fuel-corrected lap time", xText: { String(format: "%.0f", $0) }, yText: fmtLap)
         var inside = ctx
@@ -101,13 +107,14 @@ private struct AgePlot: View {
         for r in runs {
             guard let f = r.fit, let first = f.points.first?.x, let last = f.points.last?.x else { continue }
             let c: Color = color(r.stint.driver)
+            let up: Double = Self.lift(f)
             for p in f.points {
-                let q = CGPoint(x: a.px(Double(p.x)), y: a.py(p.time))
+                let q = CGPoint(x: a.px(Double(p.x)), y: a.py(p.time + up))
                 inside.fill(Path(ellipseIn: CGRect(x: q.x - 1.8, y: q.y - 1.8, width: 3.6, height: 3.6)), with: .color(c.opacity(0.5)))
             }
-            let end = CGPoint(x: a.px(Double(last)), y: a.py(f.time(at: Double(last))))
+            let end = CGPoint(x: a.px(Double(last)), y: a.py(f.time(at: Double(last)) + up))
             var line = Path()
-            line.move(to: CGPoint(x: a.px(Double(first)), y: a.py(f.time(at: Double(first)))))
+            line.move(to: CGPoint(x: a.px(Double(first)), y: a.py(f.time(at: Double(first)) + up)))
             line.addLine(to: end)
             // Tratteggiata: l'intervallo tocca lo zero, la gomma potrebbe non calare affatto
             inside.stroke(line, with: .color(c), style: StrokeStyle(lineWidth: 1.6, dash: f.isClear ? [] : [4, 3]))

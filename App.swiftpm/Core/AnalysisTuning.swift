@@ -13,6 +13,7 @@ enum AnalysisTuning {
 
     // Traffico
     static let trafficGap = 1.5             // s da chi precede in pista. Scelta nostra, non misurata; l'interfaccia prova 1,0 e 2,0
+    static let towGap = 1.0                 // s: sotto, ad Abu Dhabi 2026 la fotocellula sale di circa 4 km/h; tra 1 e 1,5 s l'effetto è dubbio
 
     // Degrado e confronto tra stint
     static let degradationLaps = 6          // giri puliti. Sotto, la pendenza dipende da uno o due giri
@@ -51,9 +52,11 @@ struct FuelRange: Equatable {
 
     static let none = FuelRange(low: 0, high: 0)
 
-    /// `laps` è la distanza prevista di una gara intera. Vale anche per la sprint: meno chili, ma anche meno giri.
+    /// `laps` sono i giri della sessione. Una gara intera ne ha almeno 44 (Spa): con meno è una sprint o una gara fermata, i chili a
+    /// giro sono gli stessi ma la distanza intera non si conosce, quindi vale l'intervallo di tutte le piste.
     static func race(laps: Int) -> FuelRange {
         guard laps > 0 else { return .none }
+        guard laps >= 44 else { return FuelRange(low: 0.03, high: 0.06) }
         let k = AnalysisTuning.fuelPerKg / Double(laps)
         return FuelRange(low: AnalysisTuning.fuelKgLow * k, high: AnalysisTuning.fuelKgHigh * k)
     }

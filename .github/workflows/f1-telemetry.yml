@@ -13,7 +13,7 @@ concurrency:
 jobs:
   build:
     runs-on: macos-26
-    timeout-minutes: 55
+    timeout-minutes: 80
     env:
       PROJ: App.swiftpm
     steps:
@@ -88,6 +88,8 @@ jobs:
             --title "Flowvis ${{ github.run_number }} (non è Idle Pro)" \
             --notes "$(git log -1 --pretty=%s). App personale non ufficiale, non legata a Formula 1. Dati nelle schermate: OpenF1, CC BY-NC-SA 4.0."
       - name: Fotografa
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           APP=$(find "$RUNNER_TEMP/sim/Build/Products" -name "*.app" -maxdepth 3 | head -1)
           ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist")
@@ -108,20 +110,28 @@ jobs:
             xcrun simctl io "$3" screenshot "$RUNNER_TEMP/foto/$4.png"
             # Sul simulatore in verticale l'app orizzontale sta tra due fasce nere: si tolgono
             if [ "$3" != "$MINI" ]; then W=$(sips -g pixelWidth "$RUNNER_TEMP/foto/$4.png" | tail -1 | grep -oE "[0-9]+$"); R="820 / 1180"; [ "$3" = "$PRO" ] && R="3 / 4"; sips -c $((W * $R)) "$W" "$RUNNER_TEMP/foto/$4.png" >/dev/null; fi
+            # Subito nella Release: se il tempo finisce, le foto già fatte restano
+            gh release upload f1-telemetry "$RUNNER_TEMP/foto/$4.png" --clobber >/dev/null 2>&1 &
           }
           xcrun simctl list devices available | grep iPad
           PRO=$(xcrun simctl list devices available | grep -E "iPad Pro 13" | head -1 | grep -oE "[0-9A-F-]{36}")
           # 1180x820: iPad Air 11"; se manca, l'iPad base, che è uguale
           BIG=$(xcrun simctl list devices available | grep -E "iPad (Air 11|\(A16\)|\(10th)" | head -1 | grep -oE "[0-9A-F-]{36}")
           MINI=$(xcrun simctl list devices available | grep -E "iPad mini" | head -1 | grep -oE "[0-9A-F-]{36}")
-          for d in "$BIG" "$PRO" "$MINI"; do xcrun simctl boot "$d" 2>/dev/null || true; done
-          for d in "$BIG" "$PRO" "$MINI"; do xcrun simctl bootstatus "$d" >/dev/null; done
-          xcrun simctl install "$BIG" "$RUNNER_TEMP/largo.app"; xcrun simctl install "$PRO" "$RUNNER_TEMP/largo.app"; xcrun simctl install "$MINI" "$APP"
+          # Un simulatore acceso alla volta: tre insieme hanno bloccato il Mac per 25 minuti (build 15)
+          use() { # dispositivo, app
+            xcrun simctl shutdown all 2>/dev/null || true
+            xcrun simctl boot "$1"; xcrun simctl bootstatus "$1" >/dev/null; xcrun simctl install "$1" "$2"
+          }
+          use "$BIG" "$RUNNER_TEMP/largo.app"
           shoot base 75 "$BIG" 1-giro
           shoot guida 15 "$BIG" 2-guida
           shoot cinque 45 "$BIG" 3-cinque-piloti
           shoot energia 15 "$BIG" 4-energia
           shoot gara 60 "$BIG" 5-gara
+          shoot strategia 75 "$BIG" 24-strategia
+          shoot replay 70 "$BIG" 22-replay
+          shoot replayq 70 "$BIG" 25-replay-qualifica
           shoot qualifica 20 "$BIG" 6-qualifica
           shoot ingegnere 25 "$BIG" 7-ingegnere
           shoot sessioni 15 "$BIG" 8-sessioni
@@ -136,11 +146,12 @@ jobs:
           shoot largo 20 "$BIG" 19-largo
           shoot assetto 25 "$BIG" 20-assetto
           shoot sessione 25 "$BIG" 21-sessione
-          shoot strategia 75 "$BIG" 24-strategia
-          shoot replay 70 "$BIG" 22-replay
+          use "$PRO" "$RUNNER_TEMP/largo.app"
           shoot base 60 "$PRO" 23-giro-13
+          use "$MINI" "$APP"
           shoot base 60 "$MINI" 10-mini-verticale
           shoot chiave 15 "$MINI" 11-mini-chiave
+          wait
           ls -la "$RUNNER_TEMP/foto"
       - name: Schermate nella Release
         env:

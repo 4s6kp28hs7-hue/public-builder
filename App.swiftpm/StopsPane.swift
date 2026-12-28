@@ -10,7 +10,7 @@ struct StopsPane: View {
     private var teams: Bool { options.has("teams") }
 
     var body: some View {
-        AnalysisGate(vm: vm, raceOnly: true) { a in
+        AnalysisGate(vm: vm, raceOnly: true, still: still) { a in
             if !a.source.hasPits {
                 PaneNote(text: "Pit stops not available for this session.", kind: .problem)
             } else if a.costs.isEmpty {
@@ -22,7 +22,7 @@ struct StopsPane: View {
                         VStack(spacing: 0) {
                             if teams { TeamStops(teams: a.teams, width: size.width) } else { StopTable(vm: vm, analysis: a, width: size.width) }
                             PaneNote(text: teams
-                                     ? "Time stationary, without stops that served a penalty."
+                                     ? (a.teams.contains { $0.stops > 0 } ? "Time stationary, without stops that served a penalty." : "Stationary times are not published for this race.")
                                      : "Loss: time lost against each driver’s own clean laps before and after. Under SC or VSC, against the cars that stayed out: indicative.")
                         }
                     }
@@ -61,9 +61,9 @@ private struct StopTable: View {
         DeskColumn(title: "Lap", width: 28),
         DeskColumn(title: "Driver", width: 42, leading: true),
         DeskColumn(title: "Tyres", width: 44, term: .compound, rank: 1),
-        DeskColumn(title: "Loss s", width: 44, term: .pitStop),
-        DeskColumn(title: "Stopped", width: 48, term: .pitStop),
-        DeskColumn(title: "Pit lane", width: 48, term: .pitStop, rank: 2),
+        DeskColumn(title: "Loss s", width: 44, term: .pitLoss),
+        DeskColumn(title: "Stopped", width: 48, term: .pitLoss),
+        DeskColumn(title: "Pit lane", width: 48, term: .pitLoss, rank: 2),
         DeskColumn(title: "Condition", width: 112, term: .neutral, rank: 1, leading: true),
     ]
 
@@ -101,9 +101,9 @@ private struct TeamStops: View {
 
     private let columns: [DeskColumn] = [
         DeskColumn(title: "Team", width: 104, leading: true),
-        DeskColumn(title: "Median", width: 44, term: .median),
-        DeskColumn(title: "Best", width: 36, term: .pitStop),
-        DeskColumn(title: "Worst", width: 40, term: .pitStop, rank: 1),
+        DeskColumn(title: "Median", width: 44, term: .pitLoss),
+        DeskColumn(title: "Best", width: 36, term: .pitLoss),
+        DeskColumn(title: "Worst", width: 40, term: .pitLoss, rank: 1),
         DeskColumn(title: "Stops", width: 36, term: .pitStop),
         DeskColumn(title: "Penalties", width: 54, rank: 2),
     ]
@@ -115,7 +115,7 @@ private struct TeamStops: View {
         return teams.enumerated().map { i, t in
             let cells: [DeskCell] = [
                 DeskCell(text: teamShort(t.team), bold: true), DeskCell(text: t.median.map(f1) ?? "–"), .best(t.best.map(f1) ?? "–", t.best != nil && t.best == best),
-                DeskCell(text: t.worst.map(f1) ?? "–"), .dim("\(t.stops)"), .dim(t.excluded == 0 ? "–" : "\(t.excluded)"),
+                DeskCell(text: t.worst.map(f1) ?? "–"), .dim("\(t.stops + t.unknown + t.excluded)"), .dim(t.excluded == 0 ? "–" : "\(t.excluded)"),
             ]
             return DeskRow(id: i, cells: cells)
         }

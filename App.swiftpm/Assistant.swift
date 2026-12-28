@@ -32,13 +32,14 @@ final class Assistant: ObservableObject {
         didSet {
             defaults.set(model, forKey: Self.modelKey(provider))
             // Il ragionamento di un modello non vale per un altro. Solo Anthropic sa rileggerlo
-            if model != oldValue, provider.format != .messages, !history.isEmpty { reset() }
+            if model != oldValue, provider.format != .messages, !history.isEmpty || !replayTalk.history.isEmpty { reset() }
         }
     }
 
     weak var window: WindowState?
     /// Nel formato del fornitore. Solo aggiunte: riscrivere il passato invalida il ragionamento già firmato.
     private var history: [[String: Any]] = []
+    private var replayTalk: (session: Int, time: Double, history: [[String: Any]]) = (0, 0, [])    // le domande fatte senza spoiler
     private var sources: [String] = []
     private var task: Task<Void, Never>?
     private var generation = 0                      // una conversazione azzerata non riceve più nulla
@@ -180,6 +181,7 @@ final class Assistant: ObservableObject {
         status = ""
         items = []
         history = []
+        replayTalk.history = []
         sources = []
     }
 
@@ -195,8 +197,24 @@ final class Assistant: ObservableObject {
             draft = question                        // si manda quando c'è chi risponde o la risposta è finita
             return
         }
+        // Con il blocco spoiler si risponde solo con ciò che è successo fino all'istante del replay
+        var brief: ToolOutcome?
+        if let replay = window?.replay, replay.hidesResults {
+            guard replay.active else {
+                draft = question
+                return note("The replay is loading: ask again in a moment.")
+            }
+            brief = ToolOutcome(text: replay.brief)
+        }
         draft = ""
         start(question) { me in
+            if let brief {
+                switch engine {
+                case .provider(let e): await self.run(question, e, brief: brief, isolated: true, me)
+                case .device: await self.runDevice(question, brief, me)
+                }
+                return
+            }
             switch engine {
             case .provider(let e): await self.run(question, e, brief: nil, me)
             case .device:
@@ -219,6 +237,11 @@ final class Assistant: ObservableObject {
     func explain(pane kind: PaneKind, snapshot: String? = nil) {
         window?.showAssistant = true
         guard !busy else { return }
+        // Un pannello scoperto a mano mostra la sessione finita: spiegarlo qui svelerebbe il seguito
+        guard snapshot != nil || window?.replay.hidesResults != true else {
+            waiting = nil
+            return note("The spoiler block is on and this panel comes from the finished session. Turn the block off in the replay bar to have it explained.")
+        }
         guard let engine = usable() else {
             waiting = (kind, snapshot)
             return
@@ -294,19 +317,32 @@ final class Assistant: ObservableObject {
 
     // MARK: Con un fornitore
 
-    /// `brief`: dati già pronti. `isolated`: una domanda a sé, senza strumenti e senza storia, per non svelare il seguito di un replay.
+    /// `brief`: dati già pronti. `isolated`: replay in corso. Niente strumenti, e una conversazione
+    /// separata da quella che conosce la sessione intera, per non svelare il seguito.
     private func run(_ question: String, _ e: ProviderEndpoint, brief: ToolOutcome?, isolated: Bool = false, _ me: Int) async {
         guard let window, me == generation else { return }
         if let brief, brief.failed { return note(brief.text) }
-        let before = history, key = KeyStore.read(e.account)
+        let whole = history, key = KeyStore.read(e.account)
+        let replay = window.replay
+        if isolated {
+            // Un'altra sessione, o si è tornati indietro: quelle risposte sarebbero il futuro
+            if replayTalk.session != replay.sessionKey || replayTalk.time > replay.now { replayTalk.history = [] }
+            (replayTalk.session, replayTalk.time) = (replay.sessionKey, replay.now)
+        }
+        let before = isolated ? replayTalk.history : whole
+        history = before
         let tools = AssistantTools(window: window)
-        let state = isolated ? "Replay in progress: only what has happened up to this moment is known. You have no tools for this question: the data below is enough." : tools.state()
-        if isolated { history = [] }
+        let state = isolated ? "Replay in progress, and the user does not want spoilers: only what has happened up to this moment is known. Never mention or hint at what happens later, even if you recognise the session. You have no tools here: if the data below is not enough, say so." : tools.state()
         var text = "<app_state>\n\(state)\n</app_state>\n\n"
         if let brief { text += "<panel_data>\n\(PaneBrief.fit(brief.text, characters: 24_000))\n</panel_data>\n\n" }
         sources += [question, state, brief?.text ?? ""]
         history.append(e.user(text + question))
-        defer { if isolated, me == generation { history = before } }
+        defer {
+            if isolated, me == generation {
+                replayTalk.history = history
+                history = whole
+            }
+        }
         status = "Thinking…"
         var worked = false                          // ha usato almeno uno strumento: può finire anche senza parole
         do {

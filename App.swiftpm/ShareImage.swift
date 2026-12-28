@@ -251,6 +251,7 @@ private struct ShareContent: View {
     private func lap(_ cmp: Comparison) -> some View {
         switch pane.kind {
         case .tracce: TraceImage(cmp: cmp, lanes: PlotLane.shown(pane, cmp), range: vm.focus.range, kind: vm.focus.kind)
+        case .spinta: PowerPane(cmp: cmp, options: options, still: true)
         case .mappa: map(cmp)
         case .dispersione:
             ScatterPlot(cmp: cmp, x: Channel(rawValue: pane.x) ?? .speed, y: Channel(rawValue: pane.y) ?? .accel, cursor: vm.cursor, focus: vm.focus, still: true)
@@ -298,10 +299,11 @@ private struct ShareContent: View {
                     WeatherTable(weather: c.weather, width: size.width)
                 }
             }
-        case .settori: SectorPane(vm: vm, size: size)
+        case .settori: SectorPane(vm: vm, size: size, still: true)
         case .ritmo: RacePacePane(vm: vm, size: size, options: options, still: true)
         case .gomme: ShareFit(size: size) { TyrePane(vm: vm, size: size, options: options, still: true) }
         case .soste: ShareFit(size: size) { StopsPane(vm: vm, size: size, options: options, still: true) }
+        case .velocita: SpeedPane(vm: vm, size: size, options: options, still: true)
         case .previsione: ShareFit(size: size) { ForecastPane(vm: vm, width: size.width, still: true) }
         default: EmptyView()
         }
@@ -354,7 +356,7 @@ private struct ShareFit<Content: View>: View {
 
     @MainActor
     private var factor: CGFloat {
-        let probe = UIHostingController(rootView: content.frame(width: size.width).environment(\.deskStill, true).dynamicTypeSize(.xSmall))
+        let probe = UIHostingController(rootView: content.frame(width: size.width).fixedSize(horizontal: false, vertical: true).environment(\.deskStill, true).dynamicTypeSize(.xSmall))
         let height: CGFloat = probe.sizeThatFits(in: CGSize(width: size.width, height: 5000)).height
         return height > size.height ? max(size.height / height, 0.5) : 1
     }

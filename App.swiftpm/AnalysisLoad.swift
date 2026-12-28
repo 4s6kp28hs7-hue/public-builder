@@ -15,6 +15,7 @@ struct SessionLaps {
     let total: Int                          // giri della sessione
     let hasControl: Bool                    // falso: senza direzione gara non si sa quando c'era la safety car
     let hasPits: Bool
+    var missing: [String] = []              // ciò che non si è scaricato: l'analisi è incompleta e si può riprovare
 
     var clean: Set<LapRef> { Set(judged.filter { $0.isClean }.map { $0.ref }) }
 
@@ -42,12 +43,17 @@ enum AnalysisLoad {
     static func session(_ sk: Int, _ kind: AnalysisSession) async throws -> SessionLaps {
         let drivers: [Driver] = try await API.get("/drivers?session_key=\(sk)")
         let laps: [Lap] = try await API.get("/laps?session_key=\(sk)")
-        let stints: [Stint] = (try? await API.get("/stints?session_key=\(sk)")) ?? []
+        let stints: [Stint]? = try? await API.get("/stints?session_key=\(sk)")
         let control: [RaceControl]? = try? await API.get("/race_control?session_key=\(sk)")
         let pits: [PitRow]? = kind == .race ? try? await API.get("/pit?session_key=\(sk)") : nil
-        let weather: [Weather] = (try? await API.weather(sk)) ?? []
+        let weather: [Weather]? = try? await API.weather(sk)
         try Task.checkCancellation()
-        return judge(kind, drivers: drivers, laps: laps, stints: stints, control: control, pits: pits, weather: weather)
+        var out: SessionLaps = judge(kind, drivers: drivers, laps: laps, stints: stints ?? [], control: control, pits: pits, weather: weather ?? [])
+        if stints == nil { out.missing.append("tyres and stints") }
+        if control == nil { out.missing.append("race control (laps behind the safety car may be included)") }
+        if pits == nil && kind == .race { out.missing.append("pit stops") }
+        if weather == nil { out.missing.append("weather (wet laps may be included)") }
+        return out
     }
 
     static func judge(_ kind: AnalysisSession, drivers: [Driver], laps: [Lap], stints: [Stint], control: [RaceControl]?,
@@ -95,6 +101,7 @@ struct SessionAnalysis {
 
     let source: SessionLaps
     let traffic: Set<LapRef>
+    let tow: Set<LapRef>                    // un'auto davanti entro `towGap` al traguardo
     let pace: [PaceResult]                  // senza i giri in traffico
     let paceAll: [PaceResult]
     let teamPace: [PaceResult]
@@ -108,12 +115,16 @@ struct SessionAnalysis {
     /// Quanto è costata una sosta in verde in questa gara: mediana, s.
     var greenLoss: Double? { conditions.first { $0.condition == .green }?.median }
 
-    /// Secondi al giro da aggiungere al passo per il tempo perso ai box: ogni sosta vale quella mediana in verde.
+    /// Secondi al giro da aggiungere al passo per il tempo perso ai box. Ogni sosta vale ciò che è costata; se non si è potuto
+    /// misurare, la mediana di quelle nella stessa condizione, o in verde.
     func stopTax(_ driver: Int) -> Double? {
-        guard let loss = greenLoss else { return nil }
+        guard let green = greenLoss else { return nil }
         let done: Int = source.judged.filter { $0.input.driver == driver }.map { $0.input.lap }.max() ?? 0
         guard done > 0 else { return nil }
-        return loss * Double(costs.filter { $0.driver == driver }.count) / Double(done)
+        let lost: Double = costs.filter { $0.driver == driver && $0.condition != .red }.reduce(0) { sum, c in
+            sum + (c.loss ?? conditions.first { $0.condition == c.condition }?.median ?? green)
+        }
+        return lost / Double(done)
     }
 
     init(_ s: SessionLaps) {
@@ -121,7 +132,9 @@ struct SessionAnalysis {
         names = Dictionary(s.drivers.map { ($0.driver_number, $0) }, uniquingKeysWith: { a, _ in a })
         let team: [Int: String] = Dictionary(s.drivers.compactMap { d in d.team_name.map { (d.driver_number, $0) } }, uniquingKeysWith: { a, _ in a })
         let isRace: Bool = s.kind == .race
-        traffic = isRace ? TrafficLaps.refs(TrafficLaps.find(s.judged.map { $0.input }, pits: s.pits)) : []
+        let near: [LapRef: TrafficLap] = isRace ? TrafficLaps.find(s.judged.map { $0.input }, pits: s.pits) : [:]
+        traffic = TrafficLaps.refs(near)
+        tow = Set(near.values.filter { min($0.gapAtStart ?? .infinity, $0.gapAtEnd ?? .infinity) < AnalysisTuning.towGap }.map { $0.ref })
         pace = RacePace.drivers(s.judged, fuel: s.fuel, traffic: traffic, teams: team)
         paceAll = RacePace.drivers(s.judged, fuel: s.fuel, teams: team)
         teamPace = RacePace.teams(s.judged, fuel: s.fuel, traffic: traffic, teams: team)
@@ -146,13 +159,16 @@ final class AnalysisStore: ObservableObject {
     private var order: [Int] = []
     private var running: [Int: Task<Void, Never>] = [:]
 
-    /// `fresh`: la sessione è stata ricaricata, i dati possono essere nuovi.
+    /// Rifà l'analisi se la sessione è ancora viva o se mancava qualcosa.
     func load(_ session: Session?) async {
         guard let session else { return }
         let sk: Int = session.session_key
         let live: Bool = (session.date_end ?? .distantPast).addingTimeInterval(3600) > Date()
-        guard ready[sk] == nil || live else { return }
-        if let t = running[sk] { return await t.value }
+        guard ready[sk].map({ live || !$0.source.missing.isEmpty }) ?? true else { return }
+        if let t = running[sk] {
+            _ = await ViewModel.wait(t)
+            return
+        }
         errors[sk] = nil
         let kind: AnalysisSession = AnalysisLoad.kind(session)
         let t = Task {
@@ -166,7 +182,7 @@ final class AnalysisStore: ObservableObject {
             running[sk] = nil
         }
         running[sk] = t
-        await t.value
+        _ = await ViewModel.wait(t)
     }
 
     /// Le ultime quattro: pesano poco, ma l'iPad ha 4 GB in tutto.
@@ -183,12 +199,20 @@ struct AnalysisGate<Content: View>: View {
     @ObservedObject var vm: ViewModel
     @ObservedObject private var store = AnalysisStore.shared
     let raceOnly: Bool
+    let still: Bool
     let content: (SessionAnalysis) -> Content
 
-    init(vm: ViewModel, raceOnly: Bool = false, @ViewBuilder content: @escaping (SessionAnalysis) -> Content) {
+    init(vm: ViewModel, raceOnly: Bool = false, still: Bool = false, @ViewBuilder content: @escaping (SessionAnalysis) -> Content) {
         self.vm = vm
         self.raceOnly = raceOnly
+        self.still = still
         self.content = content
+    }
+
+    /// Cambia anche quando l'analisi è stata tolta dalla memoria da un'altra finestra.
+    private var want: String {
+        let sk: Int = vm.session?.session_key ?? 0
+        return "\(vm.epoch)/\(sk)/\(store.ready[sk] == nil)"
     }
 
     var body: some View {
@@ -199,8 +223,11 @@ struct AnalysisGate<Content: View>: View {
                 PaneNote(text: "Races and sprints only: open one with ⌘O.")
             } else if let sk = vm.session?.session_key, let a = store.ready[sk] {
                 VStack(spacing: 0) {
-                    if !a.source.hasControl {
-                        PaneNote(text: "Race control not available: laps behind the safety car may be included.", kind: .problem)
+                    if !a.source.missing.isEmpty {
+                        HStack(spacing: 4) {
+                            PaneNote(text: "Not downloaded: \(a.source.missing.joined(separator: ", ")).", kind: .problem)
+                            Button("Retry") { Task { await store.load(vm.session) } }.buttonStyle(BarButtonStyle(framed: true)).padding(.trailing, 6)
+                        }
                     }
                     content(a)
                 }
@@ -213,8 +240,12 @@ struct AnalysisGate<Content: View>: View {
                 PaneNote(text: "Analysing the session…", kind: .wait)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .task(id: vm.epoch) { if !raceOnly || vm.isRace { await store.load(vm.session) } }
+        .frame(maxWidth: .infinity, maxHeight: still ? nil : .infinity, alignment: .top)        // nelle immagini si misura l'altezza vera
+        .task(id: want) {
+            guard !still, !raceOnly || vm.isRace else { return }
+            await store.load(vm.session)
+            vm.objectWillChange.send()          // i pulsanti dell'intestazione dipendono dai dati pronti
+        }
     }
 }
 

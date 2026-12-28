@@ -180,6 +180,15 @@ struct LapGraph: View {
             ctx.fill(Path(ellipseIn: CGRect(x: q.x - r, y: q.y - r, width: 2 * r, height: 2 * r)),
                      with: .color((joined ? s.color : d).opacity(p.faded ? 0.35 : 1)))
         }
+        // Un anello all'ultimo giro prima di ogni sosta: è lì che la linea dei distacchi scatta
+        guard joined else { return }
+        for stop in s.stops.dropFirst() {
+            guard let p = seen.last(where: { $0.lap <= stop.lap - 1 }), p.lap >= stop.lap - 2 else { continue }
+            let q = CGPoint(x: a.px(Double(p.lap)), y: a.py(p.value))
+            let ring = Path(ellipseIn: CGRect(x: q.x - 3.5, y: q.y - 3.5, width: 7, height: 7))
+            ctx.fill(ring, with: .color(Theme.plot))
+            ctx.stroke(ring, with: .color(s.color), lineWidth: 1.5)
+        }
     }
 
     /// Una riga per pilota in basso: trattino del suo colore a ogni stint, lettera della gomma e striscia fino alla sosta.

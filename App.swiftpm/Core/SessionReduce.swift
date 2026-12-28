@@ -21,7 +21,7 @@ struct SessionReducer {
         var lastSeen: Double?
         var placeAt = 0.0
         var laps: [(lap: Int, time: Double, at: Double)] = []
-        var sectors: [(lap: Int, index: Int, time: Double)] = []
+        var sectors: [(lap: Int, index: Int, time: Double, at: Double)] = []
         var deleted: Set<Int> = []
         var bestAt = Double.infinity
         var countStop = false
@@ -30,6 +30,13 @@ struct SessionReducer {
             (s.bestLap, s.bestLapNumber, s.bestSectors, bestAt) = (nil, nil, [nil, nil, nil], .infinity)
             for l in laps { offer(l.lap, l.time, l.at) }
             for x in sectors { offer(sector: x.index, x.time, x.lap) }
+        }
+
+        /// Il migliore di una parte della qualifica: i tempi contano se finiti prima che cominci la parte dopo.
+        mutating func findBest(from a: Double, to b: Double) {
+            (s.bestLap, s.bestLapNumber, s.bestSectors, bestAt) = (nil, nil, [nil, nil, nil], .infinity)
+            for l in laps where l.at >= a && l.at < b { offer(l.lap, l.time, l.at) }
+            for x in sectors where x.at >= a && x.at < b { offer(sector: x.index, x.time, x.lap) }
         }
 
         mutating func offer(_ lap: Int, _ time: Double, _ at: Double) {
@@ -101,7 +108,7 @@ struct SessionReducer {
                 cars[i].sectorLap = lap
             }
             cars[i].s.sectors[k] = time
-            cars[i].sectors.append((lap, k, time))
+            cars[i].sectors.append((lap, k, time, e.time))
             cars[i].offer(sector: k, time, lap)
             cars[i].lastSeen = e.time
         case .lapEnd(let d, let lap, let time):
@@ -146,6 +153,57 @@ struct SessionReducer {
         }
     }
 
+    /// Per giro migliore; a parità chi l'ha fatto prima. Chi non ha un tempo sta in fondo.
+    private static func byTime(_ list: [Car]) -> [Car] {
+        list.enumerated().sorted {
+            let (a, b) = ($0.element, $1.element)
+            let (x, y) = (a.s.bestLap ?? .infinity, b.s.bestLap ?? .infinity)
+            if x != y { return x < y }
+            return a.bestAt != b.bestAt ? a.bestAt < b.bestAt : $0.offset < $1.offset
+        }.map(\.element)
+    }
+
+    /// Dieci arrivano alla terza parte; gli altri escono in numero uguale nelle prime due (22 auto: 16 e 10; 20 auto: 15 e 10).
+    static func through(cars: Int, part: Int) -> Int {
+        guard cars > 10 else { return cars }
+        return cars - (cars - 10) * part / 2
+    }
+
+    /// Oltre questa quota del migliore della parte la fonte ha un giro ma il risultato ufficiale nessun tempo (visto a 1,37 e 1,41).
+    private static let slowest = 1.3
+
+    /// La classifica di una qualifica: chi è in corsa nell'ordine della parte aperta, poi gli eliminati, dall'ultima parte alla prima.
+    private static func knockout(_ all: [Car], _ parts: [Double], _ running: Int) -> (list: [Car], alive: Int) {
+        var alive = all
+        var gone: [Car] = []
+        for k in 1...running {
+            let from = k == 1 ? -Double.infinity : parts[k - 1], to = k < parts.count ? parts[k] : .infinity
+            for i in alive.indices { alive[i].findBest(from: from, to: to) }
+            // Ultimo giro e settori rimasti da una parte già chiusa non si confrontano con questa
+            for i in alive.indices {
+                if let l = alive[i].laps.last, l.at < from { alive[i].s.lastLap = nil }
+                if let x = alive[i].sectors.last, x.at < from { alive[i].s.sectors = [nil, nil, nil] }
+            }
+            alive = byTime(alive)
+            // Un giro lento o con la sosta dentro (15:45 a Baku 2023) non è un tempo: resta l'ordine, sparisce il numero
+            if let best = alive.first?.s.bestLap {
+                for i in alive.indices where (alive[i].s.bestLap ?? 0) > best * slowest { (alive[i].s.bestLap, alive[i].s.bestLapNumber) = (nil, nil) }
+            }
+            guard k < running else { break }
+            // Chi gira nella parte dopo è passato, qualunque cosa dica il conto: un giro può essere ridato dai commissari
+            let limit = through(cars: all.count, part: k)
+            let next = to, end = k + 1 < parts.count ? parts[k + 1] : Double.infinity
+            var pass: [Car] = [], fail: [Car] = []
+            for (i, c) in alive.enumerated() {
+                if i < limit || c.laps.contains(where: { $0.at >= next && $0.at < end }) { pass.append(c) } else { fail.append(c) }
+            }
+            for i in fail.indices { fail[i].s.out = k }
+            gone = fail + gone
+            alive = pass
+        }
+        return (alive + gone, alive.count)
+    }
+
     func state(at t: Double, _ log: SessionLog) -> SessionState {
         var out = SessionState(time: t)
         out.weather = weather
@@ -181,24 +239,33 @@ struct SessionReducer {
             out.lap = list.compactMap(\.s.lap).max()
             if finished { out.totalLaps = out.lap }
         } else {
-            // Per giro migliore fino a qui; a parità chi l'ha fatto prima. Chi non ha un tempo sta in fondo, senza posto.
-            list = list.enumerated().sorted {
-                let (a, b) = ($0.element, $1.element)
-                let (x, y) = (a.s.bestLap ?? .infinity, b.s.bestLap ?? .infinity)
-                if x != y { return x < y }
-                return a.bestAt != b.bestAt ? a.bestAt < b.bestAt : $0.offset < $1.offset
-            }.map(\.element)
+            let parts = log.partStarts
+            let running = parts.filter { $0 <= t }.count
+            var alive = list.count
+            if running > 0 {
+                (list, alive) = Self.knockout(list, parts, running)
+                out.part = running
+                out.through = running < 3 ? Self.through(cars: list.count, part: running) : nil
+            } else {
+                list = Self.byTime(list)
+            }
             let best = list.first?.s.bestLap
             for i in list.indices {
                 let mine = list[i].s.bestLap
+                // Chi non ha un tempo non ha un posto. Un eliminato lo tiene, ma il suo tempo è di un'altra parte e non si confronta con chi è ancora in pista
                 list[i].s.place = mine == nil ? nil : i + 1
+                guard i < alive else {
+                    (list[i].s.toLeader, list[i].s.toAhead) = (nil, nil)
+                    continue
+                }
                 list[i].s.toLeader = mine.flatMap { m in best.map { .seconds(m - $0) } }
                 list[i].s.toAhead = i == 0 ? nil : mine.flatMap { m in list[i - 1].s.bestLap.map { .seconds(m - $0) } }
             }
         }
         out.drivers = list.map(\.s)
-        out.bestLap = out.drivers.compactMap(\.bestLap).min()
-        out.bestSectors = (0..<3).map { k in out.drivers.compactMap { $0.bestSectors[k] }.min() }
+        let shown = out.drivers.filter { $0.out == nil }
+        out.bestLap = shown.compactMap(\.bestLap).min()
+        out.bestSectors = (0..<3).map { k in shown.compactMap { $0.bestSectors[k] }.min() }
         return out
     }
 }

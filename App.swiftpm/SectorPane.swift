@@ -5,6 +5,7 @@ import SwiftUI
 struct SectorPane: View {
     @ObservedObject var vm: ViewModel
     let size: CGSize
+    var still = false
 
     private struct Entry {
         let driver: Driver
@@ -18,7 +19,7 @@ struct SectorPane: View {
             VStack(spacing: 0) {
                 GeometryReader { g in
                     let need: CGFloat = 46 + CGFloat(list.count) * 24
-                    if need > g.size.width {
+                    if need > g.size.width && !still {
                         ScrollView(.horizontal) { chart(list, CGSize(width: need, height: g.size.height)).frame(width: need) }
                     } else {
                         chart(list, g.size)

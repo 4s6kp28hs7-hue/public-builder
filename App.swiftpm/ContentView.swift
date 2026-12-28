@@ -620,17 +620,7 @@ struct StintInfo: Identifiable {
         guard laps.count >= 3 else { return nil }
         let xs = laps.map { Double($0.tyreAge) }
         let ys = laps.map { corrected($0, fuel: fuel) }
-        let n = Double(xs.count)
-        let mx = xs.reduce(0, +) / n
-        let my = ys.reduce(0, +) / n
-        var sxx = 0.0, sxy = 0.0
-        for i in 0..<xs.count {
-            sxx += (xs[i] - mx) * (xs[i] - mx)
-            sxy += (xs[i] - mx) * (ys[i] - my)
-        }
-        guard sxx > 0 else { return nil }
-        let slope = sxy / sxx
-        return (slope, my - slope * mx)
+        return RobustStats.line(xs, ys)        // la stessa retta del pannello Tyre degradation
     }
 }
 
@@ -1236,7 +1226,7 @@ enum Analyzer {
         var note = ""
         if flags.count >= 3 {
             bounds = Array(flags.prefix(3))
-            note = "Parts inferred from the Q1, Q2 and Q3 chequered flags."
+            note = "Parts inferred from the chequered flags."
         } else {
             let starts = valid.compactMap { $0.date_start }.sorted()
             var gaps: [(Double, Date)] = []
@@ -1254,7 +1244,7 @@ enum Analyzer {
         }
         let segCount = bounds.isEmpty ? 1 : 3
         if bounds.isEmpty {
-            note = "Q1, Q2 and Q3 not detected: the whole session is shown as one part."
+            note = "The three parts were not detected: the whole session is shown as one."
         }
         
         func segIndex(_ date: Date) -> Int {
@@ -1376,7 +1366,7 @@ enum Analyzer {
         }
         out.sort { $0.median < $1.median }
         let total = laps.map { $0.lap_number }.max() ?? 0
-        return PaceAnalysis(drivers: out, totalLaps: total, fuel: s.kind == .race ? s.fuel.mid : Tune.fuelEffect, hasControl: s.hasControl)
+        return PaceAnalysis(drivers: out, totalLaps: total, fuel: s.fuel.mid, hasControl: s.hasControl)
     }
     
     // MARK: Aerodinamica (Downforce Map)

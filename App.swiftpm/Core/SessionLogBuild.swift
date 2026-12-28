@@ -33,6 +33,9 @@ struct SessionLog {
     let grid: [Int]                     // piloti, nell'ordine ricevuto
     var snapshots: [SessionReducer] = []
 
+    /// Inizio di ogni parte della qualifica (Q1, Q2, Q3). Vuoto se la sessione ha una parte sola.
+    let partStarts: [Double]
+
     /// Eventi con from < time <= to: due letture di seguito non ripetono né perdono nulla.
     func events(from: Double, to: Double) -> ArraySlice<SessionEvent> {
         let a = Search.count(events.count, upTo: from) { events[$0].time }
@@ -82,6 +85,7 @@ private struct SessionBuilder {
     var pits: [Int: [PitRow]] = [:]
     var stints: [Int: [Stint]] = [:]
     var messages: [(time: Double, message: RaceMessage)] = []
+    var parts: [Int: Double] = [:]      // parte della qualifica → primo via, dal campo `qualifying_phase`
     var items: [Item] = []
     var start = 0.0
 
@@ -109,10 +113,12 @@ private struct SessionBuilder {
                                                 compound: c.flatMap { $0.contains("UNKNOWN") || $0.isEmpty ? nil : $0 },
                                                 age: r.int(4)))
         }
-        try FeedRows.read(f.raceControl, ["date", "message", "category", "flag", "sector", "driver_number", "lap_number"]) { r in
+        try FeedRows.read(f.raceControl, ["date", "message", "category", "flag", "sector", "driver_number", "lap_number",
+                                          "qualifying_phase"]) { r in
             guard let t = r.date(0), let text = r.text(1) else { return }
-            messages.append((t, RaceMessage(text: text, category: r.text(2), flag: r.text(3), sector: r.int(4),
-                                            driver: r.int(5), lap: r.int(6))))
+            let m = RaceMessage(text: text, category: r.text(2), flag: r.text(3), sector: r.int(4), driver: r.int(5), lap: r.int(6))
+            messages.append((t, m))
+            if let k = r.int(7), StatusSpan.begins(m) { parts[k] = min(parts[k] ?? .infinity, t) }
         }
         messages = messages.enumerated().sorted { ($0.element.time, $0.offset) < ($1.element.time, $1.offset) }.map(\.element)
         try FeedRows.read(f.position, ["driver_number", "date", "position"]) { r in
@@ -184,16 +190,28 @@ private struct SessionBuilder {
 
         let phases = StatusSpan.find(messages)
         let end = findEnd(events, phases)
+        let partStarts = findParts(phases, end)
         var starts: [Int: Double] = [:]
         if isRace {
             for l in laps.values.joined() { if let s = l.start { starts[l.lap] = min(starts[l.lap] ?? .infinity, s) } }
         }
         var log = SessionLog(isRace: isRace, start: start, end: end, events: events,
-                             markers: markers(events, phases, visits, end),
+                             markers: markers(events, phases, visits, end, partStarts),
                              lapStarts: starts.keys.sorted().map { (lap: $0, time: starts[$0]!) },
-                             phases: phases, notes: notes, grid: drivers)
+                             phases: phases, notes: notes, grid: drivers, partStarts: partStarts)
         log.snapshots = SessionReducer.snapshots(log)
         return log
+    }
+
+    /// La fonte numera le parti. Se non lo fa: ogni via dopo una bandiera a scacchi; la ripartenza dopo una rossa non conta.
+    /// La numerazione serve quando una parte finisce sotto la rossa e non riparte (Spa e Interlagos 2023, sprint).
+    private func findParts(_ phases: [StatusSpan], _ end: Double) -> [Double] {
+        guard !isRace else { return [] }
+        if parts.count > 1, parts.keys.sorted() == Array(1...parts.count) {
+            return [start] + (2...parts.count).compactMap { parts[$0] }
+        }
+        let later = phases.filter { $0.status == .finished && $0.to < end }.map(\.to)
+        return later.isEmpty ? [] : [start] + later
     }
 
     // MARK: Inizio e fine
@@ -374,7 +392,8 @@ private struct SessionBuilder {
 
     // MARK: Segni sulla linea del tempo
 
-    private func markers(_ events: [SessionEvent], _ phases: [StatusSpan], _ visits: [PitVisit], _ end: Double) -> [TimelineMarker] {
+    private func markers(_ events: [SessionEvent], _ phases: [StatusSpan], _ visits: [PitVisit], _ end: Double,
+                         _ parts: [Double]) -> [TimelineMarker] {
         typealias Draft = (kind: TimelineMarker.Kind, from: Double, to: Double, driver: Int?, text: String)
         var out: [Draft] = [(.start, start, start, nil, isRace ? "Start" : "Green light")]
         for p in phases {
@@ -385,10 +404,10 @@ private struct SessionBuilder {
             case .red: out.append((.red, p.from, to, nil, "Red flag"))
             case .finished:
                 out.append((.finish, p.from, p.from, nil, "Chequered flag"))
-                if !isRace, p.to < end { out.append((.start, p.to, p.to, nil, "Green light")) }
             case .green, .yellow: break
             }
         }
+        for (i, t) in parts.enumerated().dropFirst() { out.append((.start, t, t, nil, "Green light, part \(i + 1)")) }
         var yellow = YellowFlags()
         var opened: (from: Double, sectors: Set<Int>)?      // solo i settori del primo messaggio: gli altri vengono dopo
         func close(_ t: Double) {

@@ -353,7 +353,7 @@ final class ViewModel: ObservableObject {
     }
 
     /// `await task.value` non si accorge che chi aspetta è stato annullato: qui sì, e c'è un tempo massimo.
-    private static func wait(_ t: Task<Void, Never>?) async -> Bool {
+    static func wait(_ t: Task<Void, Never>?) async -> Bool {
         guard let t else { return !Task.isCancelled }
         final class Flag { var done = false }
         let flag = Flag()

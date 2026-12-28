@@ -14,13 +14,15 @@ final class ForecastModel: ObservableObject {
         case ready(ForecastReport, names: [Int: Driver], from: String)
     }
 
-    @Published private(set) var state = State.idle
-    @Published private(set) var key = ""
-    private var task: Task<Void, Never>?
+    /// Per sessione: due finestre possono guardare due gare diverse.
+    @Published private(set) var states: [Int: State] = [:]
+    private var tasks: [Int: Task<Void, Never>] = [:]
+
+    func state(_ s: Session?) -> State { s.flatMap { states[$0.session_key] } ?? .idle }
 
     /// La previsione pronta per questa sessione, con i nomi e la fonte.
     func report(_ s: Session?) -> (report: ForecastReport, names: [Int: Driver], from: String)? {
-        guard let s, key == "\(s.session_key)", case .ready(let r, let names, let from) = state else { return nil }
+        guard case .ready(let r, let names, let from) = state(s) else { return nil }
         return (r, names, from)
     }
 
@@ -34,42 +36,40 @@ final class ForecastModel: ObservableObject {
         }
     }
 
+    /// Restano le ultime: ognuna è una tabella di venti righe.
     func load(_ target: Session?, _ meeting: Meeting?) {
         guard let target, let meeting else { return }
-        let k = "\(target.session_key)"
-        if k == key {
-            switch state {
-            case .ready, .loading: return
-            default: break
-            }
+        let k: Int = target.session_key
+        switch states[k] {
+        case .ready, .loading: return
+        default: break
         }
-        task?.cancel()
-        key = k
-        state = .loading
-        task = Task {
+        states[k] = .loading
+        tasks[k] = Task {
             do {
-                let new: State = try await Self.compute(target, meeting)
-                if !Task.isCancelled { state = new }
+                states[k] = try await Self.compute(target, meeting)
             } catch {
-                if !Task.isCancelled { state = .failed(error.localizedDescription) }
+                states[k] = .failed(error.localizedDescription)
             }
+            tasks[k] = nil
         }
     }
 
-    var problem: String? { if case .failed(let e) = state { return e } else { return nil } }
+    func problem(_ s: Session?) -> String? { if case .failed(let e) = state(s) { return e } else { return nil } }
 
     /// Per l'ingegnere: avvia il calcolo se serve e lo aspetta.
     func settle(_ target: Session?, _ meeting: Meeting?) async {
-        guard ["Race", "Qualifying"].contains(target?.session_name ?? "") else { return }
+        guard let target, ["Race", "Qualifying"].contains(target.session_name) else { return }
         load(target, meeting)
-        await task?.value
+        _ = await ViewModel.wait(tasks[target.session_key])
     }
 
     private static func compute(_ target: Session, _ meeting: Meeting) async throws -> State {
         let catalog = Catalog.shared
         if catalog.sessions[meeting.meeting_key] == nil, let y = meeting.year { await catalog.load(y) }
-        let all: [Session] = catalog.sessions[meeting.meeting_key] ?? []
+        guard let all = catalog.sessions[meeting.meeting_key] else { return .failed(catalog.errorText ?? "The calendar is not available.") }
         guard let from = source(target, all) else { return .failed("No earlier session to start from.") }
+        SessionEnds.shared.set(from.date_end, session: from.session_key)        // così la memoria sa che i dati sono definitivi
         let drivers: [Driver] = try await API.get("/drivers?session_key=\(target.session_key)")
         let names: [Int: Driver] = Dictionary(drivers.map { ($0.driver_number, $0) }, uniquingKeysWith: { a, _ in a })
         let isSprint: Bool = all.contains { $0.session_name == "Sprint" }
@@ -113,7 +113,7 @@ struct ForecastPane: View {
             } else if !fits {
                 PaneNote(text: "Forecasts cover qualifying and the race: open one with ⌘O.")
             } else {
-                switch model.state {
+                switch model.state(vm.session) {
                 case .idle, .loading: PaneNote(text: "Reading the sessions before this one…", kind: .wait)
                 case .failed(let e):
                     HStack(spacing: 4) {
@@ -124,7 +124,7 @@ struct ForecastPane: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity, maxHeight: still ? nil : .infinity, alignment: .top)
         .onChange(of: vm.epoch, initial: true) { _, _ in if fits { model.load(vm.session, vm.meeting) } }
         .accessibilityIdentifier("forecast")
     }
@@ -134,7 +134,7 @@ struct ForecastPane: View {
             VStack(spacing: 0) {
                 DeskHeading(title: "\(r.kind.title) forecast", term: nil, detail: "\(r.isModelShown ? "version \(r.version)" : r.baselineName.lowercased()) · from \(from)")
                 DeskTable(columns: columns(r.kind), rows: rows(r, names), width: width, id: "forecast.table")
-                if let p = r.proof { PaneNote(text: p.summary(baselineName: r.baselineName)) }
+                if let p = r.proof { PaneNote(text: p.summary(baselineName: r.baselineName, kind: r.kind)) }
                 PaneNote(text: "Estimated chances from \(AnalysisTuning.simulations.formatted(.number.locale(Locale(identifier: "en_GB")))) simulations, using only what was known before the session. " + r.limits.filter(applies).joined(separator: ". ") + ".")
             }
         }
@@ -155,8 +155,11 @@ struct ForecastPane: View {
         ]
     }
 
+    /// Mai 0% né 100%: una simulazione non esclude niente.
+    static func text(_ p: Double) -> String { p < 0.01 ? "<1%" : p > 0.99 ? ">99%" : "\(Int((p * 100).rounded()))%" }
+
     private func percent(_ p: Double) -> DeskCell {
-        var c = DeskCell(text: p < 0.01 ? "<1%" : p > 0.99 ? ">99%" : "\(Int((p * 100).rounded()))%")
+        var c = DeskCell(text: Self.text(p))
         c.bar = p
         return c
     }

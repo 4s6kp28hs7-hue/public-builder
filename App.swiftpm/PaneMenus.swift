@@ -171,7 +171,9 @@ extension WindowState {
         case .aero: return (vm.aeroResult?.points.count ?? 0) > 1
         case .contesto: return vm.contextData != nil
         case .settori: return vm.qualiResult?.rows.isEmpty == false
-        case .ritmo, .gomme: return vm.session.map { AnalysisStore.shared.ready[$0.session_key] != nil } ?? false
+        case .velocita where p.channels.contains("top"):
+            return vm.session.map { TopSpeedStore.shared.ready[$0.session_key] != nil } ?? false
+        case .ritmo, .gomme, .velocita: return vm.session.map { AnalysisStore.shared.ready[$0.session_key] != nil } ?? false
         case .soste: return vm.isRace && vm.session.map { AnalysisStore.shared.ready[$0.session_key]?.costs.isEmpty == false } ?? false
         case .previsione: return ForecastModel.shared.report(vm.session) != nil
         default: return replay.active
@@ -181,7 +183,7 @@ extension WindowState {
     /// L'ingegnere spiega il pannello. Per il replay riceve solo ciò che è successo fino a quell'istante.
     func askEngineer(_ p: Pane) {
         guard hasData(p) else { return }
-        assistant.explain(pane: p.kind, snapshot: p.kind.revealsResults ? nil : PaneBrief.replay(replay.state, names: replay.drivers.mapValues { $0.label }))
+        assistant.explain(pane: p.kind, snapshot: p.kind.revealsResults ? nil : replay.brief)
     }
 }
 

@@ -41,9 +41,9 @@ extension ForecastProof {
         gain: -0.03, gainLow: -0.31, gainHigh: 0.25)
 
     /// "Over 23 races (2026) version 1 is off by 3.1 places on average; grid order: 3.3. No clear difference: …"
-    func summary(baselineName: String) -> String {
+    func summary(baselineName: String, kind: ForecastReport.Kind = .race) -> String {
         func n(_ v: Double) -> String { String(format: "%.1f", v) }
-        return "Over \(races) races (\(period)) version \(Forecast.version) is off by \(n(model.position)) places on average; "
+        return "Over \(races) \(kind == .race ? "races" : "qualifying sessions") (\(period)) version \(Forecast.version) is off by \(n(model.position)) places on average; "
             + "\(baselineName.lowercased()): \(n(baseline.position)). "
             + (isModelBetter ? "Version \(Forecast.version) is better." : "No clear difference: the simple method is shown.")
     }

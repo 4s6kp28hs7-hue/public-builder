@@ -227,7 +227,7 @@ enum Forecast {
     }
 
     private static func weather(_ s: ForecastSetting) -> [String] {
-        s.isWet ? ["Wet track: the model is tuned for dry running"] : []
+        s.isWet ? ["The session it starts from was wet: it says less about dry pace, and the model is tuned for dry running"] : []
     }
 
     private static func trust(_ s: ForecastSetting, missing: [[ForecastEvidence]], of kinds: Int) -> ForecastTrust {

@@ -36,7 +36,7 @@ final class ReplayModel: ObservableObject {
 
     private weak var vm: ViewModel?
     private var sessionWatch: AnyCancellable?
-    private var sessionKey = 0
+    private(set) var sessionKey = 0
     private var circuit: ReplayCircuit?
     private var starts: [Int: [Double]] = [:]                       // inizio dei giri di ogni pilota
     private var lapsData: Data?
@@ -80,6 +80,17 @@ final class ReplayModel: ObservableObject {
     func lap(at t: Double) -> Int? { log.flatMap { ReplayLoad.lap(at: t, in: $0.lapStarts) } }
 
     /// Giri totali: solo senza blocco spoiler, perché dicono quanto manca.
+    var partName: String { (vm?.session?.session_name ?? "").hasPrefix("Sprint") ? "SQ" : "Q" }
+
+    /// Per l'ingegnere: la situazione di adesso e che cosa è appena successo.
+    var brief: String {
+        let names = drivers.mapValues { $0.label }
+        let rows = items.prefix(seen).filter { $0.kind != .radio && $0.kind != .blue }.map { i in
+            (time: i.time, lap: i.lap, text: (i.driver.flatMap { names[$0] }.map { i.text.contains($0) ? "" : $0 + " " } ?? "") + i.text)
+        }
+        return PaneBrief.replay(state, names: names) + "\n" + PaneBrief.recent(rows, until: now)
+    }
+
     var totalLaps: Int? { spoilerGuard ? nil : state.totalLaps ?? log?.lapStarts.last?.lap }
 
     // MARK: Aprire e chiudere

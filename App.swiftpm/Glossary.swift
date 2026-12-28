@@ -4,11 +4,11 @@ import SwiftUI
 // Un clic sul nome apre la scheda. Limiti e precisione vengono da docs/DATI.md: se cambia lì, cambia qui.
 
 enum Term: String, CaseIterable, Identifiable {
-    case speed, throttle, brake, gear, rpm, accel, drs, delta, distance
+    case speed, throttle, brake, gear, rpm, accel, netPower, drs, delta, distance
     case lapTime, sector, miniSector, deletedLap, outLap, idealLap, segment
-    case raceGap, neutral, position, pitStop
+    case raceGap, neutral, position, pitStop, pitLoss
     case compound, tyreAge, stint, cleanLaps, median, paceGap, sigma, spread, degradation, fuel
-    case topSpeed, minSpeed, meanSpeed, trap, sectionTime
+    case topSpeed, minSpeed, meanSpeed, medianSpeed, trap, sectionTime
     case fullThrottle, partial, lift, braking, liftCount, brakeCount, exitThrottle
     case clipping, liftAndCoast
     case corner, zone, zoneWins, dominance, timeShare
@@ -69,7 +69,10 @@ enum Glossary {
                        how: "It rises and falls with every gear change. In the same gear it follows the car's speed.", unit: "rpm", limit: rate),
         .accel: TermInfo(name: "Longitudinal acceleration", what: "How much the car speeds up or slows down, derived from its speed.",
                          how: "Above zero it is accelerating, below zero it is braking.", unit: "g", source: .estimated,
-                         limit: "Worked out over a half-second window: braking peaks come out lower than they really are."),
+                         limit: "Worked out over about a second: braking peaks come out lower than they really are."),
+        .netPower: TermInfo(name: "Net power per kg", what: "Speed times acceleration: the push that is left after everything that holds the car back.",
+                            how: "Compare cars at the same speed. Below zero the car slows down even at full throttle.", unit: "kW/kg", source: .estimated,
+                            limit: "It is not engine power: drag, slope, wind, tow, fuel load, active aero and Overtake Mode are inside it."),
         .drs: TermInfo(name: "DRS", what: "The movable rear wing flap, used until 2025.", how: "The DRS label appears when it was open.",
                        limit: "It no longer exists from 2026 and the channel is empty."),
         .delta: TermInfo(name: "Delta along the lap", what: "How much time a driver has lost or gained against the reference, metre by metre.",
@@ -111,6 +114,9 @@ enum Glossary {
         .position: TermInfo(name: "Position", what: "The order of the drivers at the end of the lap.", how: "P1 is the leader.", source: .computed),
         .pitStop: TermInfo(name: "Pit stop", what: "A tyre change.", how: "The mark at the bottom is on the lap the driver rejoins; the letter is the new tyre.",
                            source: .official),
+        .pitLoss: TermInfo(name: "Pit loss", what: "How much time the stop cost, compared with the driver's own clean laps before and after.",
+                           how: "It holds the pit lane at limited speed, the time stationary, and the out lap on cold tyres.", unit: "s", source: .computed,
+                           limit: "Under SC or VSC everyone is slow, so it is measured against the cars that stayed out: indicative. Pit lane and stationary times come from the feed."),
     ]
 
     private static let tyres: [Term: TermInfo] = [
@@ -126,7 +132,7 @@ enum Glossary {
                              unit: "laps", source: .computed, limit: "Traffic is removed only where the panel says so."),
         .median: TermInfo(name: "Median pace", what: "The time in the middle of a driver's clean laps.",
                           how: "Less sensitive than the mean to one bad lap.", unit: "min:s", source: .computed,
-                          limit: "Not corrected for tyres, fuel or traffic."),
+                          limit: "Race pace corrects it for an assumed fuel load; nothing corrects it for tyres, and traffic is removed only where the panel says so."),
         .paceGap: TermInfo(name: "Pace gap", what: "The difference between the driver's median pace and the best one.",
                            how: "Multiplied by the laps it gives an idea of the final gap, without pit stops or traffic.", unit: "s per lap", source: .computed),
         .sigma: TermInfo(name: "Consistency (σ)", what: "The standard deviation of the times within the stint.", how: "The lower it is, the more alike the laps are.",
@@ -136,7 +142,7 @@ enum Glossary {
                           unit: "min:s", source: .computed),
         .degradation: TermInfo(name: "Degradation", what: "How many seconds per lap are lost as the tyre ages.",
                                how: "+0.050 means half a tenth slower every lap. Compare like with like: same compound.", unit: "s per lap",
-                               source: .estimated, limit: "It is the slope of the line through the stint's laps. Traffic, tyre management and an improving track all change it; under 5 laps it is not reliable."),
+                               source: .estimated, limit: "It is the slope of the line through the stint's laps. Traffic, tyre management and an improving track all change it; under \(AnalysisTuning.degradationLaps) clean laps it is not given."),
         .fuel: TermInfo(name: "Fuel correction", what: "The car gets lighter and a little faster every lap, which hides degradation.",
                         how: "In a race the start load is burnt lap by lap: about 0.03 to 0.06 s per lap, depending on the number of laps.", unit: "s per lap", source: .estimated,
                         limit: "An assumption, the same for everyone: the fuel on board is not public data. Outside races it is not known at all."),
@@ -149,8 +155,10 @@ enum Glossary {
                             how: "The higher it is, the more speed the driver carries through the corner.", unit: "km/h", limit: rate + " The true minimum can fall between two samples."),
         .meanSpeed: TermInfo(name: "Average speed", what: "Lap length divided by lap time.", how: "Another way to read the lap time.",
                              unit: "km/h", source: .computed, limit: "The track length is derived from telemetry."),
-        .trap: TermInfo(name: "Speed trap", what: "Speed at the official timing beam.", how: "Everyone is measured at the same point: it is the cleanest comparison.",
-                        unit: "km/h", source: .official),
+        .medianSpeed: TermInfo(name: "Median speed", what: "The speed in the middle of a driver's laps: half are faster, half slower.",
+                               how: "Less sensitive than the highest value to a single lap in a tow.", unit: "km/h", source: .computed),
+        .trap: TermInfo(name: "Speed trap", what: "Speed at the official timing beam.", how: "Everyone is measured at the same point, so it compares well.",
+                        unit: "km/h", source: .official, limit: "It is not the highest speed of the lap. Tow, wind and Overtake Mode still count."),
         .sectionTime: TermInfo(name: "Stretch time", what: "Time spent in the stretch visible in the charts.",
                                how: "Zoom into a corner and read how long each driver takes.", unit: "s", source: .estimated,
                                limit: "A difference under 0.1 s is not a fact, except over a whole sector."),
@@ -397,7 +405,7 @@ extension PaneKind {
         case .passo: return "Race or long run pace: clean laps, stints, consistency and degradation."
         case .aero: return "Top speed against average speed: a clue to how much wing each car runs."
         case .contesto: return "Weather, circuit and race control messages."
-        case .classifica: return "The order at this moment of the replay."
+        case .classifica: return "The order at this moment of the replay. In qualifying it is rebuilt from lap data: the official result can differ."
         case .auto: return "Where the cars are on track at this moment of the replay."
         case .cerchio: return "The cars on a circle, spaced by time: it shows where a driver would rejoin after a pit stop."
         case .cronaca: return "What has happened up to this moment of the replay."
@@ -405,6 +413,8 @@ extension PaneKind {
         case .gomme: return "How many seconds per lap each stint loses as the tyre ages, with the range the data allow."
         case .soste: return "What every pit stop really cost, and how long each team keeps the car stationary."
         case .settori: return "How far each driver is from the best in every sector. All three share one scale, so the biggest bar is the biggest loss."
+        case .spinta: return "How hard each car pushes at every speed, at full throttle. Where the curve drops early the electrical power may be fading, but drag, a climb or the wind look the same."
+        case .velocita: return "Speed of every lap, driver by driver, at the timing beam or as the highest telemetry sample, or the 15 highest readings in order: who is fast often, and who only once in a tow."
         case .previsione: return "Chances for qualifying and the race, worked out only from what was known before. The error on past races is shown underneath."
         }
     }
@@ -429,9 +439,11 @@ extension PaneKind {
         case .contesto: return [.trackTemp, .airTemp, .humidity, .wind, .rain, .raceControl]
         case .ritmo: return [.median, .paceGap, .cleanLaps, .spread, .fuel, .compound]
         case .gomme: return [.degradation, .tyreAge, .stint, .cleanLaps, .fuel, .sigma]
-        case .soste: return [.pitStop, .neutral, .median]
+        case .soste: return [.pitLoss, .pitStop, .neutral]
         case .settori: return [.sector, .idealLap, .segment]
-        case .previsione: return [.position, .median]
+        case .spinta: return [.accel, .netPower, .speed, .clipping, .fullThrottle]
+        case .velocita: return [.trap, .topSpeed, .medianSpeed]
+        case .previsione: return [.position]
         case .classifica, .auto, .cerchio, .cronaca: return [.raceGap, .pitStop, .tyreAge, .neutral]
         }
     }

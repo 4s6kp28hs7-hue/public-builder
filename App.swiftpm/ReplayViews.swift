@@ -148,10 +148,12 @@ private struct ReplayStart: View {
 struct ReplayInfoLine: View {
     let state: SessionState
     let total: Int?                                 // nil con il blocco spoiler
+    var part = "Q"                                  // "SQ" nella sprint
 
     var body: some View {
         HStack(spacing: 10) {
             ReplayStatusChip(state: state)
+            if let p = state.part { Text("\(part)\(p)").fontWeight(.semibold).foregroundStyle(Theme.brand).fixedSize() }
             if let l = state.lap { Text("Lap \(l)" + (total.map { " of \($0)" } ?? "")).fontWeight(.semibold).fixedSize() }
             if let w = state.weather { Text(Self.weather(w)).foregroundStyle(.secondary) }
             Spacer(minLength: 0)

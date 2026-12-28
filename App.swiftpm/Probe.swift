@@ -48,6 +48,7 @@ enum Probe {
             ])
         case "chiave": window.showAssistant = true
         case "replay": await replayProbe(window)
+        case "replayq": await replayProbe(window, session: "Qualifying")
         case "comesiusa": window.desk.panel = .howTo("")
         case "largo":
             window.sideWidth = 360

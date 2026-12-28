@@ -13,7 +13,7 @@ struct RaceMapPane: View {
                    text: "Every car moving around the circuit, with yellow flags by sector.") {
             VStack(spacing: 0) {
                 if window.hasLapPanes {
-                    ReplayInfoLine(state: replay.state, total: replay.totalLaps)
+                    ReplayInfoLine(state: replay.state, total: replay.totalLaps, part: replay.partName)
                     HLine()
                 }
                 RaceMap(vm: window.vm, replay: replay)

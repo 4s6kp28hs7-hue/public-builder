@@ -60,7 +60,7 @@ struct AssistantTools {
         + "giri = lap table, andamento = lap times, distacchi = race gaps, confronto = comparison, curve = corners, energia = energy, sintesi = summary, "
         + "qualifica = qualifying, passo = pace and degradation, aero = aero balance, contesto = weather and race control, "
         + "classifica = live timing, auto = cars on track, cerchio = gap circle, cronaca = event log, "
-        + "ritmo = race pace of every driver, gomme = tyre degradation, soste = pit stops, settori = sector gaps, previsione = forecast"
+        + "ritmo = race pace of every driver, gomme = tyre degradation, soste = pit stops, settori = sector gaps, previsione = forecast, spinta = acceleration curve, velocita = speed trap of every lap"
 
     static let specs: [ToolSpec] = [
         ToolSpec(name: "cerca_sessioni", doing: "Searching the calendar",
@@ -346,10 +346,15 @@ struct AssistantTools {
             return list.isEmpty ? standings() : ToolOutcome(text: list.joined(separator: "\n"))
         case .distacchi: return gapsBrief()
         case .qualifica, .settori: return await qualifying()
-        case .passo, .ritmo, .gomme: return await pace()
+        case .passo: return await rawPace()
+        case .ritmo, .gomme: return await pace()
         case .soste: return await stops()
         case .previsione: return await forecast()
         case .aero: return await speeds()
+        case .velocita:
+            let trap = await speeds()
+            guard let top = topSpeeds() else { return trap }
+            return ToolOutcome(text: top + (trap.failed ? "" : "\n" + trap.text))
         case .contesto:
             let w = await weather(), c = await control("")
             return w.failed && c.failed ? w : ToolOutcome(text: w.text + "\n" + c.text)
@@ -367,9 +372,17 @@ struct AssistantTools {
         let clues = energy(c)
         switch kind {
         case .energia: out += (clues.isEmpty ? ["No sign of clipping or lift and coast."] : clues) + straights(c)
+        case .spinta: out += push(c) + clues
         default: out += corners(c) + straights(c) + clues
         }
         return ToolOutcome(text: out.joined(separator: "\n"))
+    }
+
+    private func push(_ c: Comparison) -> [String] {
+        ["Net acceleration at full throttle, estimated (drag, slope, wind and tow included; not engine power):"] + c.traces.map { t in
+            let p = PowerCurve.compute(time: t.time, speed: t.speed, throttle: t.throttle, brake: t.brake, full: Tune.fullThrottle)
+            return "\(t.name): " + p.bands.map { String(format: "%.0f km/h %+.2f g", $0.speed, $0.median) }.joined(separator: ", ")
+        }
     }
 
     private func gapsBrief() -> ToolOutcome {
@@ -406,6 +419,17 @@ struct AssistantTools {
         return ToolOutcome(text: "Speed trap and lap average: a high speed trap with a low average suggests low downforce (hypothesis). \(a.note)\n" + lines.joined(separator: "\n"))
     }
 
+    /// Le massime della telemetria, se il pannello le ha già scaricate.
+    private func topSpeeds() -> String? {
+        guard let sk = vm.session?.session_key, let r = TopSpeedStore.shared.ready[sk] else { return nil }
+        let lines: [String] = Dictionary(grouping: r.speeds) { $0.key.driver }.compactMap { d, list -> (Double, String)? in
+            let v: [Double] = list.map { $0.value }
+            guard let who = vm.drivers.first(where: { $0.driver_number == d }), let m = RobustStats.median(v), let hi = v.max() else { return nil }
+            return (m, String(format: "%@: median %.0f km/h, highest %.0f km/h, %d laps", who.label, m, hi, v.count))
+        }.sorted { $0.0 > $1.0 }.map { $0.1 }
+        return "Highest telemetry sample of every lap (about 4 per second, all laps that reached \(r.floor) km/h; not the speed trap):\n" + lines.joined(separator: "\n")
+    }
+
     private func section(_ from: Double, _ to: Double) -> ToolOutcome {
         guard let c = vm.comparison else { return .fail("No comparison open: use confronta.") }
         let a = max(min(from, to), 0), b = min(max(from, to), c.length)
@@ -430,8 +454,29 @@ struct AssistantTools {
         return vm.session.flatMap { AnalysisStore.shared.ready[$0.session_key] }
     }
 
+    private var analysisError: String? { vm.session.flatMap { AnalysisStore.shared.errors[$0.session_key] } }
+
+    private func warning(_ a: SessionAnalysis) -> String {
+        a.source.missing.isEmpty ? "" : "WARNING, not downloaded: \(a.source.missing.joined(separator: ", ")). Say so.\n"
+    }
+
+    /// Il pannello "Pace and degradation" mostra le mediane come misurate: gli stessi numeri, non quelli corretti.
+    private func rawPace() async -> ToolOutcome {
+        await vm.load(.passo)
+        guard let p = vm.paceResult, !p.drivers.isEmpty else { return missing(.passo, "No pace can be worked out.") }
+        let lines = p.drivers.map { d -> String in
+            let stints = d.stints.filter { $0.laps.count >= 5 }.map { s -> String in
+                let wear = s.regression(fuel: p.fuel).map { ", estimated degradation \(fmtSigned($0.slope)) s/lap" } ?? ""
+                return "\(s.compound) laps \(s.lapStart)–\(s.lapEnd), std dev \(f2(s.std)) s\(wear)"
+            }
+            return "\(d.name): median \(fmtLap(d.median)), \(d.clean.count) clean laps; " + stints.joined(separator: " | ")
+        }
+        return ToolOutcome(text: "Median lap times as measured, traffic included and not corrected for fuel. "
+                           + (p.fuel > 0 ? "Degradation assumes \(f3(p.fuel)) s/lap of fuel effect.\n" : "Degradation is not corrected for fuel either.\n") + lines.joined(separator: "\n"))
+    }
+
     private func pace() async -> ToolOutcome {
-        guard let a = await analysis(), !a.runs.isEmpty else { return .fail("No pace can be worked out.") }
+        guard let a = await analysis(), !a.runs.isEmpty else { return .fail(analysisError ?? "No pace can be worked out.") }
         func name(_ d: Int) -> String { a.names[d]?.label ?? "\(d)" }
         let race: Bool = a.source.kind == .race
         let runs: [Int: [SessionAnalysis.Run]] = Dictionary(grouping: a.runs) { $0.stint.driver }
@@ -449,33 +494,33 @@ struct AssistantTools {
         let how = race
             ? "Pace, fastest first, corrected to the fuel of lap 1 with an assumed \(f3(a.source.fuel.low))–\(f3(a.source.fuel.high)) s/lap. Out: lap 1, in and out laps, safety car, yellow flags, deleted laps and laps within \(f1(AnalysisTuning.trafficGap)) s of the car ahead."
             : "Pace, fastest first. Not corrected for fuel, which is unknown in this session."
-        return ToolOutcome(text: how + "\n" + lines.joined(separator: "\n"), label: "Pace and degradation", again: { window.show(.ritmo) })
+        return ToolOutcome(text: warning(a) + how + "\n" + lines.joined(separator: "\n"), label: "Pace and degradation", again: { window.show(.ritmo) })
     }
 
     private func stops() async -> ToolOutcome {
         guard vm.isRace else { return .fail("Pit stops are available only for races and sprints.") }
-        guard let a = await analysis(), !a.costs.isEmpty else { return .fail("No pit stops in this race, or data not available.") }
+        guard let a = await analysis(), !a.costs.isEmpty else { return .fail(analysisError ?? "No pit stops in this race, or data not available.") }
         let sums = a.conditions.map { "\($0.condition.title): median loss \(f1($0.median)) s over \($0.count) stops" }.joined(separator: "; ")
         let lines = a.costs.sorted { ($0.lap, $0.driver) < ($1.lap, $1.driver) }.map { c in
             "\(a.names[c.driver]?.label ?? "\(c.driver)") lap \(c.lap): loss \(c.loss.map { f1($0) + " s" } ?? "unknown"), stationary \(c.stationary.map { f1($0) + " s" } ?? "unknown"), \(c.condition.title)\(c.hasPenalty ? ", penalty served" : "")"
         }
         let window = window
-        return ToolOutcome(text: sums + "\n" + lines.joined(separator: "\n"), label: "Pit stops", again: { window.show(.soste) })
+        return ToolOutcome(text: warning(a) + sums + "\n" + lines.joined(separator: "\n"), label: "Pit stops", again: { window.show(.soste) })
     }
 
     /// Le probabilità le calcola il motore: qui si leggono e basta (decisione 15).
     private func forecast() async -> ToolOutcome {
         let model = ForecastModel.shared
         await model.settle(vm.session, vm.meeting)
-        guard let f = model.report(vm.session) else { return .fail(model.problem ?? "Forecasts cover only qualifying and the race.") }
+        guard let f = model.report(vm.session) else { return .fail(model.problem(vm.session) ?? "Forecasts cover only qualifying and the race.") }
         let r = f.report
         let race: Bool = r.kind == .race
-        func pc(_ p: Double) -> String { "\(Int((p * 100).rounded()))%" }
+        let pc = ForecastPane.text
         let lines = r.shown.prefix(12).map { l in
             "\(l.position). \(f.names[l.driver]?.label ?? "\(l.driver)"): \(race ? "win" : "pole") \(pc(l.first)), \(race ? "podium" : "top 3") \(pc(l.topThree)), \(race ? "points" : "Q3") \(pc(l.topTen))"
         }
         let window = window
-        return ToolOutcome(text: "\(r.kind.title) forecast made from \(f.from), using only what was known before the session. Estimated chances. \(r.proof?.summary(baselineName: r.baselineName) ?? "")\n"
+        return ToolOutcome(text: "\(r.kind.title) forecast made from \(f.from), using only what was known before the session. Estimated chances. \(r.proof?.summary(baselineName: r.baselineName, kind: r.kind) ?? "")\n"
                            + lines.joined(separator: "\n"), label: "\(r.kind.title) forecast", again: { window.show(.previsione) })
     }
 

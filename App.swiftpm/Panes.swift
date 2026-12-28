@@ -31,21 +31,23 @@ extension PaneKind {
         case .soste: return "Pit stops"
         case .settori: return "Sector gaps"
         case .previsione: return "Forecast"
+        case .spinta: return "Acceleration curve"
+        case .velocita: return "Speed trap"
         }
     }
 
     static let groups: [(String, [PaneKind])] = [
         ("Lap", [.tracce, .mappa, .valori, .dispersione, .istogramma]),
-        ("Analysis", [.confronto, .curve, .energia, .sintesi]),
+        ("Analysis", [.confronto, .curve, .energia, .spinta, .sintesi]),
         ("Laps", [.giri, .andamento, .distacchi]),
         ("Replay", [.classifica, .auto, .cerchio, .cronaca]),
         ("Strategy", [.ritmo, .gomme, .soste, .passo, .previsione]),
-        ("Session", [.qualifica, .settori, .aero, .contesto]),
+        ("Session", [.qualifica, .settori, .aero, .velocita, .contesto]),
     ]
 
     var needsComparison: Bool {
         switch self {
-        case .tracce, .mappa, .valori, .dispersione, .istogramma, .confronto, .curve, .energia, .sintesi: return true
+        case .tracce, .mappa, .valori, .dispersione, .istogramma, .confronto, .curve, .energia, .sintesi, .spinta: return true
         default: return false
         }
     }
@@ -257,6 +259,7 @@ private struct PaneContent: View {
             ScatterPlot(cmp: cmp, x: Channel(rawValue: pane.x) ?? .speed, y: Channel(rawValue: pane.y) ?? .accel, cursor: vm.cursor, focus: vm.focus)
         case .istogramma:
             HistogramPlot(cmp: cmp, channel: Channel(rawValue: pane.channels.first ?? "") ?? .speed, focus: vm.focus)
+        case .spinta: PowerPane(cmp: cmp, options: options)
         default: ScrollView { table(cmp) }
         }
     }
@@ -289,6 +292,7 @@ private struct PaneContent: View {
         case .ritmo: RacePacePane(vm: vm, size: size, options: options)
         case .gomme: TyrePane(vm: vm, size: size, options: options)
         case .soste: StopsPane(vm: vm, size: size, options: options)
+        case .velocita: SpeedPane(vm: vm, size: size, options: options)
         case .previsione: ForecastPane(vm: vm, width: size.width)
         default: EmptyView()
         }

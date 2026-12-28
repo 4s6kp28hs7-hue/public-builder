@@ -13,8 +13,9 @@ struct PacePane: View {
     var body: some View {
         if let p = vm.paceResult, !p.drivers.isEmpty {
             VStack(spacing: 0) {
-                bar
+                bar(p)
                 ScrollView {
+                    if p.fuel == 0 { PaneNote(text: "Fuel load in this session is unknown: degradation is not corrected.") }
                     if !p.hasControl { PaneNote(text: "Race control not available: laps behind the safety car may be included.", kind: .problem) }
                     PaceBody(vm: vm, pace: p, shown: Self.shown(vm, p, everyone: everyone), fuel: fuelOn ? p.fuel : 0,
                              minLaps: minLaps, width: width)
@@ -33,7 +34,7 @@ struct PacePane: View {
         return chosen.isEmpty ? Array(p.drivers.prefix(5)) : chosen
     }
 
-    private var bar: some View {
+    private func bar(_ p: PaceAnalysis) -> some View {
         ThinBar {
             Button("Comparing") { everyone = false }.buttonStyle(BarButtonStyle(on: !everyone)).accessibilityIdentifier("pace.selected")
             Button("All") { everyone = true }.buttonStyle(BarButtonStyle(on: everyone)).accessibilityIdentifier("pace.all")
@@ -45,6 +46,7 @@ struct PacePane: View {
                 }
             }
             .buttonStyle(BarButtonStyle(on: fuelOn))
+            .disabled(p.fuel == 0)
             .accessibilityLabel("Fuel correction")
             .accessibilityAddTraits(fuelOn ? .isSelected : [])
             .accessibilityIdentifier("pace.fuel")

@@ -67,6 +67,7 @@ struct DriverState: Equatable {
     var stint: Int?
     var stops = 0
     var inPit = false
+    var out: Int?                       // qualifica: parte in cui è stato eliminato
     var stopped = false                 // fermo o ritirato, dedotto: niente giri nuovi da troppo tempo
 }
 
@@ -74,6 +75,8 @@ struct SessionState: Equatable {
     var time: Double
     var drivers: [DriverState] = []     // in ordine di classifica; in prove e qualifica per giro migliore
     var lap: Int?                       // giro del primo, solo in gara
+    var part: Int?                      // qualifica: 1, 2 o 3; nil altrove
+    var through: Int?                   // quanti passano alla parte dopo; nil nell'ultima
     var totalLaps: Int?                 // noto solo se già percorso o ufficiale: non deve rivelare nulla
     var status = TrackStatus.green
     var yellowSectors: Set<Int> = []

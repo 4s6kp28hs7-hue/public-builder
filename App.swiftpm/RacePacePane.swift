@@ -15,16 +15,15 @@ struct RacePacePane: View {
     private var excluded: Bool { options.has("excluded") }
 
     var body: some View {
-        AnalysisGate(vm: vm) { a in
+        AnalysisGate(vm: vm, still: still) { a in
             VStack(spacing: 0) {
                 if !still { bar(a) }
                 let c: [PaceColumn] = columns(a)
                 if c.isEmpty {
                     PaneNote(text: "Not enough clean laps: at least \(AnalysisTuning.paceLaps) per driver are needed.")
                 } else {
-                    let tall: CGFloat = max(size.height - (still ? 0 : Theme.toolBar) - 34, 120)
-                    PaceViolin(columns: c, showExcluded: excluded, selected: Set(vm.selected.map { $0.driver_number })) { driver, lap in pick(driver, lap) }
-                        .frame(height: tall)
+                    PaceViolin(columns: c, showExcluded: excluded, selected: Set(vm.selected.map { $0.driver_number }), still: still) { driver, lap in pick(driver, lap) }
+                        .frame(minHeight: 120, maxHeight: .infinity)
                     PaneNote(text: note(a))
                 }
             }
@@ -49,7 +48,8 @@ struct RacePacePane: View {
         guard a.source.kind == .race else { return "Fuel load and engine modes in this session are unknown: compare with care." }
         var out = "Clean laps, corrected to lap 1 fuel (assumed \(f3(a.source.fuel.low))–\(f3(a.source.fuel.high)) s/lap)."
         if clear { out += " Laps within \(f1(AnalysisTuning.trafficGap)) s of the car ahead are out." }
-        if stops, let l = a.greenLoss { out += " Each stop adds \(f1(l)) s, the median green-flag cost here." }
+        if excluded { out += " ▴ laps above the scale." }
+        if stops, let l = a.greenLoss { out += " Pit stops add what each one cost: \(f1(l)) s is the median under green." }
         return out
     }
 
@@ -72,7 +72,7 @@ struct RacePacePane: View {
                                                time: t + a.source.fuel.mid * Double(l.input.lap - 1) + tax, compound: l.compound, age: l.age, why: why))
                 }
             }
-            out.append(PaceColumn(id: first, name: teams ? teamShort(r.team ?? "") : d.label,
+            out.append(PaceColumn(id: first, drivers: r.drivers, name: teams ? teamShort(r.team ?? "") : d.label,
                                   color: teams ? Color(hex: d.team_colour) : vm.color(for: d), median: m + tax,
                                   low: r.low.map { $0 + tax }, high: r.high.map { $0 + tax }, quartiles: r.quartiles.map { $0 + tax },
                                   laps: r.laps, dots: dots))
@@ -97,9 +97,12 @@ struct PaceColumn: Identifiable {
         let compound: String?
         let age: Int?
         let why: [String]                   // perché non conta; vuoto se conta
+        var tint: Color?                    // al posto del colore della gomma
+        var note: String?
     }
 
     let id: Int
+    let drivers: [Int]
     let name: String
     let color: Color
     let median: Double
@@ -110,10 +113,22 @@ struct PaceColumn: Identifiable {
     let dots: [Dot]
 }
 
-private struct PaceViolin: View {
+/// Che cosa misura il grafico a colonne: tempi o velocità.
+struct ViolinStyle {
+    let name: String                        // per VoiceOver
+    let value: (Double) -> String
+    let gap: (Double) -> String
+
+    static let laps = ViolinStyle(name: "Race pace", value: fmtLap, gap: fmtSigned)
+    static let speed = ViolinStyle(name: "Speed trap", value: { String(format: "%.0f", $0) }, gap: { String(format: "%+.0f", $0) })
+}
+
+struct PaceViolin: View {
     let columns: [PaceColumn]
     let showExcluded: Bool
     let selected: Set<Int>
+    let still: Bool
+    var style = ViolinStyle.laps
     let pick: (Int, Int) -> Void
 
     private static let least: CGFloat = 46
@@ -122,7 +137,9 @@ private struct PaceViolin: View {
         GeometryReader { g in
             let need: CGFloat = 52 + CGFloat(columns.count) * Self.least
             let width: CGFloat = max(g.size.width, need)
-            if width > g.size.width + 1 {
+            if still {
+                chart(g.size)
+            } else if width > g.size.width + 1 {
                 ScrollView(.horizontal) { chart(CGSize(width: width, height: g.size.height)).frame(width: width) }
             } else {
                 chart(g.size)
@@ -130,21 +147,21 @@ private struct PaceViolin: View {
         }
         .background(Theme.plot)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Race pace, fastest first: " + columns.map { "\($0.name) \(fmtLap($0.median))" }.joined(separator: ", "))
+        .accessibilityLabel("\(style.name), fastest first: " + columns.map { "\($0.name) \(style.value($0.median))" }.joined(separator: ", "))
     }
 
     private func chart(_ size: CGSize) -> some View {
         let l = PaceLayout(columns: columns, size: size)
         return ZStack {
             Canvas { ctx, _ in draw(ctx, l) }
-            PaceHover(columns: columns, layout: l, showExcluded: showExcluded, pick: pick)
+            PaceHover(columns: columns, layout: l, showExcluded: showExcluded, style: style, pick: pick)
         }
     }
 
     private func draw(_ ctx: GraphicsContext, _ l: PaceLayout) {
         for v in PlotMath.ticks(l.values.lowerBound, l.values.upperBound, count: max(2, Int(l.rect.height / 56))) {
             ctx.fill(Path(CGRect(x: l.rect.minX, y: l.y(v), width: l.rect.width, height: 1)), with: .color(Theme.grid))
-            ctx.draw(Text(fmtLap(v)).font(.system(size: 9)).monospacedDigit().foregroundStyle(Theme.dim), at: CGPoint(x: l.rect.minX - 4, y: l.y(v)), anchor: .trailing)
+            ctx.draw(Text(style.value(v)).font(.system(size: 9)).monospacedDigit().foregroundStyle(Theme.dim), at: CGPoint(x: l.rect.minX - 4, y: l.y(v)), anchor: .trailing)
         }
         let best: Double = columns.first?.median ?? 0
         ctx.fill(Path(CGRect(x: l.rect.minX, y: l.y(best), width: l.rect.width, height: 1)), with: .color(.white.opacity(0.28)))
@@ -162,19 +179,24 @@ private struct PaceViolin: View {
             let p: CGPoint = l.point(i, d)
             let r: CGFloat = d.why.isEmpty ? 2 : 1.6
             ctx.fill(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r)),
-                     with: .color(compoundColor(d.compound).opacity(d.why.isEmpty ? 0.9 : 0.3)))
+                     with: .color((d.tint ?? compoundColor(d.compound)).opacity(d.why.isEmpty ? 0.9 : 0.3)))
+        }
+        // Fuori scala: un segno in cima e quanti sono, così non spariscono in silenzio
+        let over: Int = c.dots.filter { (showExcluded || $0.why.isEmpty) && $0.time > l.values.upperBound }.count
+        if over > 0 {
+            ctx.draw(Text("\u{25B4}\(over)").font(.system(size: 9)).monospacedDigit().foregroundStyle(Theme.dim), at: CGPoint(x: x, y: l.rect.minY + 5))
         }
         if let lo = c.low, let hi = c.high {        // incertezza della mediana
             ctx.fill(Path(CGRect(x: x - 0.75, y: l.y(hi), width: 1.5, height: max(l.y(lo) - l.y(hi), 1))), with: .color(.white.opacity(0.8)))
         }
         ctx.fill(Path(CGRect(x: x - half, y: l.y(c.median) - 1, width: 2 * half, height: 2)), with: .color(.white))
-        let on: Bool = selected.contains(c.id)
+        let on: Bool = c.drivers.contains { selected.contains($0) }
         let y: CGFloat = l.rect.maxY
         ctx.draw(Text(c.name).font(.system(size: 10, weight: .bold)).foregroundStyle(c.color), at: CGPoint(x: x, y: y + 10))
         if on { ctx.fill(Path(CGRect(x: x - half, y: y + 17, width: 2 * half, height: 1.5)), with: .color(c.color)) }
-        ctx.draw(Text(i == 0 ? fmtLap(c.median) : fmtSigned(c.median - best)).font(.system(size: 9)).monospacedDigit().foregroundStyle(Theme.text),
+        ctx.draw(Text(i == 0 ? style.value(c.median) : style.gap(c.median - best)).font(.system(size: 9)).monospacedDigit().foregroundStyle(Theme.text),
                  at: CGPoint(x: x, y: y + 25))
-        ctx.draw(Text("\(c.laps) laps").font(.system(size: 9)).monospacedDigit().foregroundStyle(Theme.faint), at: CGPoint(x: x, y: y + 37))
+        ctx.draw(Text(l.step < 32 ? "\(c.laps)" : "\(c.laps) laps").font(.system(size: 9)).monospacedDigit().foregroundStyle(Theme.faint), at: CGPoint(x: x, y: y + 37))
     }
 }
 
@@ -211,6 +233,7 @@ private struct PaceHover: View {
     let columns: [PaceColumn]
     let layout: PaceLayout
     let showExcluded: Bool
+    let style: ViolinStyle
     let pick: (Int, Int) -> Void
     @State private var at: Spot?
 
@@ -244,8 +267,9 @@ private struct PaceHover: View {
     }
 
     private func text(_ d: PaceColumn.Dot) -> String {
-        var out: [String] = ["\(d.name) L\(d.lap)", fmtLap(d.raw)]
+        var out: [String] = ["\(d.name) L\(d.lap)", style.value(d.raw)]
         if let c = d.compound { out.append(c.lowercased() + (d.age.map { ", \($0) laps old" } ?? "")) }
+        if let n = d.note { out.append(n) }
         if !d.why.isEmpty { out.append("excluded: " + d.why.joined(separator: ", ").lowercased()) }
         return out.joined(separator: " · ")
     }

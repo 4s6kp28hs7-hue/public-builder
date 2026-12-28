@@ -77,13 +77,18 @@ private struct StandingsTable: View {
         let s = replay.state
         VStack(spacing: 0) {
             if info {
-                ReplayInfoLine(state: s, total: replay.totalLaps)
+                ReplayInfoLine(state: s, total: replay.totalLaps, part: replay.partName)
                 HLine()
             }
             StandingsHeader(columns: columns, race: replay.isRace)
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    ForEach(StandingRow.rows(s)) { row($0) }
+                    ForEach(StandingRow.rows(s)) { r in
+                        // Sotto la linea si è fuori, se finisse adesso
+                        row(r).overlay(alignment: .bottom) {
+                            if r.isLastThrough { Rectangle().fill(Color.red.opacity(0.8)).frame(height: 1).allowsHitTesting(false) }
+                        }
+                    }
                 }
             }
         }
@@ -161,6 +166,8 @@ struct StandingRow: Equatable, Identifiable {
     var lap: Int?
     var inPit = false
     var stopped = false
+    var out: Int?                       // eliminato in Q1 o Q2
+    var isLastThrough = false
 
     init(id: Int, place: Int?) {
         self.id = id
@@ -175,8 +182,9 @@ struct StandingRow: Equatable, Identifiable {
                 r.gap = ReplayText.gap(d.toLeader) ?? "–"
                 r.ahead = ReplayText.gap(d.toAhead) ?? "–"
             }
-            r.last = lap(d.lastLap, own: d.bestLap, all: s.bestLap)
-            r.best = lap(d.bestLap, own: nil, all: s.bestLap)
+            let all: Double? = d.out == nil ? s.bestLap : nil           // il viola è della parte aperta
+            r.last = lap(d.lastLap, own: d.bestLap, all: all)
+            r.best = lap(d.bestLap, own: nil, all: all)
             r.sectors = (0..<3).map { sector(d, s, $0) }
             r.compound = d.compound
             r.tyreAge = d.tyreAge
@@ -184,6 +192,8 @@ struct StandingRow: Equatable, Identifiable {
             r.lap = d.lap
             r.inPit = d.inPit
             r.stopped = d.stopped
+            r.out = d.out
+            r.isLastThrough = s.through == i + 1
             return r
         }
     }
@@ -198,7 +208,7 @@ struct StandingRow: Equatable, Identifiable {
     private static func sector(_ d: DriverState, _ s: SessionState, _ i: Int) -> Cell {
         guard d.sectors.indices.contains(i), let t = d.sectors[i] else { return Cell() }
         let own = d.bestSectors.indices.contains(i) ? d.bestSectors[i] : nil
-        let all = s.bestSectors.indices.contains(i) ? s.bestSectors[i] : nil
+        let all = d.out == nil && s.bestSectors.indices.contains(i) ? s.bestSectors[i] : nil
         return Cell(text: f3(t), mark: same(t, all) ? .overall : same(t, own) ? .personal : .slow)
     }
 
@@ -208,6 +218,7 @@ struct StandingRow: Equatable, Identifiable {
         if let c = ReplayLoad.tyreName(compound) { p.append("\(c) tyres" + (tyreAge.map { ", \($0) \($0 == 1 ? "lap" : "laps") old" } ?? "")) }
         p.append("last lap \(last.text)")
         if inPit { p.append("in the pits") }
+        if let out { p.append("eliminated in part \(out)") }
         if stopped { p.append("likely stopped") }
         return p.joined(separator: ", ")
     }
@@ -228,7 +239,7 @@ private struct StandingLine: View, Equatable {
             Spacer(minLength: 0)
         }
         .frame(height: Theme.row)
-        .opacity(row.stopped ? 0.45 : 1)
+        .opacity(row.stopped || row.out != nil ? 0.45 : 1)
     }
 
     @ViewBuilder

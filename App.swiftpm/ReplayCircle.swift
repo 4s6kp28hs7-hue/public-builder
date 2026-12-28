@@ -13,7 +13,7 @@ struct CirclePane: View {
                    text: "Time gaps on a circle, and where a driver would rejoin after a pit stop (estimated). Races and sprints only.") {
             VStack(spacing: 0) {
                 if window.hasLapPanes {
-                    ReplayInfoLine(state: replay.state, total: replay.totalLaps)
+                    ReplayInfoLine(state: replay.state, total: replay.totalLaps, part: replay.partName)
                     HLine()
                 }
                 circle

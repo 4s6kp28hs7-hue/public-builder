@@ -9,7 +9,7 @@ enum PaneKind: String, Codable, CaseIterable {
     case giri, andamento, distacchi
     case confronto, curve, energia, sintesi
     case qualifica, passo, aero, contesto
-    case ritmo, gomme, soste, settori, previsione   // strategia: motore di AnalysisLoad
+    case ritmo, gomme, soste, settori, previsione, spinta, velocita   // strategia: motore di AnalysisLoad
     case classifica, auto, cerchio, cronaca         // replay e live
 }
 
@@ -262,11 +262,11 @@ struct Workbook: Codable, Equatable {
             ("Lap", row(0.7, col(0.72, p(.tracce, main), p(.giri)), col(0.45, p(.mappa), col(0.42, p(.valori), p(.curve))))),
             ("Driving", row(0.55, col(0.62, p(.tracce, ["speed", "accel", "throttle"]), p(.confronto)),
                           col(0.5, p(.dispersione, x: "speed", y: "accel"), p(.istogramma, ["throttle"])))),
-            ("Energy", col(0.62, p(.tracce, ["speed", "throttle", "rpm", "gear"]), row(0.5, p(.energia), p(.dispersione, x: "speed", y: "rpm")))),
+            ("Energy", col(0.62, p(.tracce, ["speed", "throttle", "rpm", "gear"]), row(0.5, p(.energia), p(.spinta)))),
             ("Race", row(0.6, col(0.55, p(.distacchi), p(.andamento)), p(.passo))),
             ("Strategy", row(0.58, col(0.58, p(.ritmo, ["clear"]), p(.soste)), col(0.72, p(.gomme), p(.previsione)))),
             ("Qualifying", row(0.6, p(.qualifica), col(0.5, p(.settori), p(.sintesi)))),
-            ("Setup", p(.aero)),
+            ("Setup", row(0.5, p(.aero), p(.velocita))),
             ("Session", p(.contesto)),
         ]
         for (name, root) in list { w.addSheet(name, root: w.renumber(root), select: false) }

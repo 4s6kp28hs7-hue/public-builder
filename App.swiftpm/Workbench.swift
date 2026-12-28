@@ -105,7 +105,7 @@ final class WindowState: ObservableObject {
 
     // Che cosa c'è nel foglio aperto: la barra in alto e la riga di stato lo seguono
     private var kinds: [PaneKind] { book.sheet.root.panes.map { $0.kind } }
-    private static let lapKinds: Set<PaneKind> = [.tracce, .mappa, .valori, .dispersione, .istogramma, .confronto, .curve, .energia, .sintesi]
+    private static let lapKinds: Set<PaneKind> = [.tracce, .mappa, .valori, .dispersione, .istogramma, .confronto, .curve, .energia, .sintesi, .spinta]
     var hasLapPanes: Bool { kinds.contains { Self.lapKinds.contains($0) } }
     var hasReplayPanes: Bool { kinds.contains { [.classifica, .auto, .cerchio, .cronaca].contains($0) } }
     var hasTraces: Bool { kinds.contains(.tracce) }
@@ -468,9 +468,9 @@ private struct ToolRow: View {
     var body: some View {
         HStack(spacing: 2) {
             if window.hasReplayPanes, !window.hasLapPanes, replay.active {
-                ReplayInfoLine(state: replay.state, total: replay.totalLaps)
+                ReplayInfoLine(state: replay.state, total: replay.totalLaps, part: replay.partName)
             } else if !window.hasLapPanes {
-                SessionLine(vm: vm)
+                if !replay.hidesResults { SessionLine(vm: vm) }       // giri totali e safety car dicono come va a finire
             } else if let cmp = vm.comparison {
                 Button("Lap") { focus.reset() }.buttonStyle(BarButtonStyle(on: focus.range == nil))
                 if cmp.sectorMarks.count == 2 {

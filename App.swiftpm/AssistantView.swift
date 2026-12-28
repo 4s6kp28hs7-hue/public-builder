@@ -18,7 +18,7 @@ struct AssistantView: View {
             } else {
                 conversation
                 HLine()
-                SpoilerWatch(replay: window.replay) { hidden in if hidden { warning } }
+                SpoilerWatch(replay: window.replay) { hidden in if hidden { blind } }
                 input
             }
         }
@@ -59,15 +59,15 @@ struct AssistantView: View {
         return model.isEmpty ? assistant.engineName : assistant.engineName + " · " + model
     }
 
-    /// Con il blocco spoiler attivo il resto dell'app è coperto, l'ingegnere no: legge la sessione intera.
-    private var warning: some View {
+    /// Con il blocco spoiler attivo l'ingegnere sa solo ciò che è successo fino all'istante del replay.
+    private var blind: some View {
         HStack(spacing: 6) {
-            Image(systemName: "eye.trianglebadge.exclamationmark")
-            Text("May reveal the result: it reads the whole session.").fixedSize(horizontal: false, vertical: true)
+            Image(systemName: "eye.slash")
+            Text("No spoilers: it only knows the replay up to this moment.").fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
         .font(Theme.small)
-        .foregroundStyle(.orange)
+        .foregroundStyle(Theme.dim)
         .padding(.horizontal, 8)
         .padding(.top, 6)
         .accessibilityIdentifier("assistant.spoiler")
@@ -76,7 +76,7 @@ struct AssistantView: View {
     private var conversation: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 8) {
-                if assistant.items.isEmpty { suggestions }
+                if assistant.items.isEmpty { SpoilerWatch(replay: window.replay) { suggestions(blind: $0) } }
                 ForEach(assistant.items) { ItemView(item: $0) }
                 if assistant.busy {
                     HStack(spacing: 6) {
@@ -92,10 +92,10 @@ struct AssistantView: View {
         .defaultScrollAnchor(assistant.items.isEmpty ? .top : .bottom)
     }
 
-    private var suggestions: some View {
+    private func suggestions(blind: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Answers with the app's own numbers and opens the chart that shows them.").foregroundStyle(Theme.dim).padding(.bottom, 4)
-            ForEach(ideas, id: \.self) { q in
+            Text(blind ? "Answers with what has happened so far in the replay." : "Answers with the app's own numbers and opens the chart that shows them.").foregroundStyle(Theme.dim).padding(.bottom, 4)
+            ForEach(blind ? Self.replayIdeas : ideas, id: \.self) { q in
                 Button { assistant.ask(q) } label: {
                     Text(q).frame(maxWidth: .infinity, alignment: .leading).padding(6)
                 }
@@ -104,6 +104,8 @@ struct AssistantView: View {
         }
         .font(Theme.body)
     }
+
+    private static let replayIdeas = ["What is happening right now?", "Who is under pressure, and from whom?", "What should I watch in the next few minutes?"]
 
     private var ideas: [String] {
         var out: [String] = []
