@@ -38,7 +38,7 @@ struct CommandPalette: View {
         let found = scored.sorted { $0.0 == $1.0 ? $0.1 < $1.1 : $0.0 > $1.0 }.prefix(40).map { $0.2 }
         let question = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let window = window
-        return found + [PaletteItem("Chiedi: \(question)", detail: "Ingegnere", icon: "sparkles", id: "ask") { window.assistant.ask(question) }]
+        return found + [PaletteItem("Ask: \(question)", detail: "Engineer", icon: "sparkles", id: "ask") { window.assistant.ask(question) }]
     }
 
     var body: some View {
@@ -73,7 +73,7 @@ struct CommandPalette: View {
     private func field(_ list: [PaletteItem]) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass").foregroundStyle(Theme.dim)
-            TextField("Comando, pilota, sessione (“monza 25 q”) o domanda", text: $text)
+            TextField("Command, driver, session (“monza 25 q”) or question", text: $text)
                 .textFieldStyle(.plain)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
@@ -103,7 +103,7 @@ struct CommandPalette: View {
         ScrollViewReader { reader in
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    if list.isEmpty { Text("Nessun risultato").foregroundStyle(Theme.dim).padding(20) }
+                    if list.isEmpty { Text("No results").foregroundStyle(Theme.dim).padding(20) }
                     ForEach(Array(list.enumerated()), id: \.element.id) { i, item in
                         Button { pick(item) } label: { row(item, on: i == index) }
                             .buttonStyle(.plain)
@@ -143,41 +143,41 @@ struct CommandPalette: View {
         let window = window
         let vm = vm
         var out: [PaletteItem] = window.book.sheets.enumerated().map { i, s in
-            PaletteItem(s.name, detail: i < 9 ? "Foglio · ⌘\(i + 1)" : "Foglio", icon: "rectangle.split.3x1", id: "sheet/\(s.id)") { window.select(s.id) }
+            PaletteItem(s.name, detail: i < 9 ? "Sheet · ⌘\(i + 1)" : "Sheet", icon: "rectangle.split.3x1", id: "sheet/\(s.id)") { window.select(s.id) }
         }
         out += [
-            PaletteItem("Apri sessione", detail: "Comando · ⌘O", icon: "calendar") { window.showSessions = true },
-            PaletteItem("Usa i giri più veloci", detail: "Comando", icon: "bolt") { vm.useFastestLaps() },
-            PaletteItem("Giro intero", detail: "Comando · ⌘0", icon: "arrow.left.and.right") { vm.focus.reset() },
-            PaletteItem("Nuovo foglio", detail: "Comando · ⌘T", icon: "plus.rectangle") { window.newSheet() },
-            PaletteItem("Navigatore", detail: "Comando · ⌥⌘S", icon: "sidebar.leading") { window.showSidebar.toggle() },
-            PaletteItem("Ingegnere", detail: "Comando · ⌥⌘A", icon: "sparkles") { window.showAssistant.toggle() },
-            PaletteItem("Come si usa", detail: "Guida · ⌘/", icon: "questionmark.circle", also: "aiuto manuale help") { window.desk.panel = .howTo("") },
-            PaletteItem("Condividi il pannello come immagine", detail: "Comando", icon: "square.and.arrow.up", also: "png social foto") {
+            PaletteItem("Open session", detail: "Command · ⌘O", icon: "calendar") { window.showSessions = true },
+            PaletteItem("Use fastest laps", detail: "Command", icon: "bolt") { vm.useFastestLaps() },
+            PaletteItem("Whole lap", detail: "Command · ⌘0", icon: "arrow.left.and.right") { vm.focus.reset() },
+            PaletteItem("New sheet", detail: "Command · ⌘T", icon: "plus.rectangle") { window.newSheet() },
+            PaletteItem("Sidebar", detail: "Command · ⌥⌘S", icon: "sidebar.leading") { window.showSidebar.toggle() },
+            PaletteItem("Engineer", detail: "Command · ⌥⌘A", icon: "sparkles") { window.showAssistant.toggle() },
+            PaletteItem("How to use Flowvis", detail: "Guide · ⌘/", icon: "questionmark.circle", also: "help manual aiuto come si usa") { window.desk.panel = .howTo("") },
+            PaletteItem("Share panel as image", detail: "Command", icon: "square.and.arrow.up", also: "png social photo foto") {
                 if let p = window.target.flatMap({ window.pane($0) }) { window.share(p) }
             },
         ]
         for d in vm.drivers where vm.bestTime(d) != nil {
             let on = vm.selected.contains(d)
-            out.append(PaletteItem("\(d.full_name ?? d.label)", detail: on ? "Togli dal confronto" : "Aggiungi al confronto", icon: "person",
+            out.append(PaletteItem("\(d.full_name ?? d.label)", detail: on ? "Remove from comparison" : "Add to comparison", icon: "person",
                                    also: "\(d.label) \(d.driver_number) \(d.team_name ?? "")", id: "driver/\(d.driver_number)") {
                 vm.toggle(d)
             })
         }
         for k in PaneKind.allCases {
-            out.append(PaletteItem("Pannello: \(k.title)", detail: "Aggiungi a destra", icon: "rectangle.split.2x1", id: "pane/\(k.rawValue)") { window.split(nil, .row, k) })
+            out.append(PaletteItem("Panel: \(k.title)", detail: "Add on the right", icon: "rectangle.split.2x1", id: "pane/\(k.rawValue)") { window.split(nil, .row, k) })
         }
         for l in WindowState.layouts {
-            out.append(PaletteItem("Disposizione: \(l.name)", detail: "Nuovo foglio", icon: "rectangle.split.3x1", id: "layout/\(l.name)") { window.addLayout(l.name, l.root) })
+            out.append(PaletteItem("Layout: \(l.name)", detail: "New sheet", icon: "rectangle.split.3x1", id: "layout/\(l.name)") { window.addLayout(l.name, l.root) })
         }
         for t in Term.allCases {
-            out.append(PaletteItem("Che cos'è: \(t.info.name)", detail: "Guida", icon: "character.book.closed", id: "term/\(t.rawValue)") { window.desk.panel = .howTo(t.info.name) })
+            out.append(PaletteItem("What is: \(t.info.name)", detail: "Guide", icon: "character.book.closed", id: "term/\(t.rawValue)") { window.desk.panel = .howTo(t.info.name) })
         }
         for y in catalog.years.reversed() {
             for m in catalog.meetings[y] ?? [] {
                 for s in catalog.sessions[m.meeting_key] ?? [] {
                     let place = [m.circuit_short_name, m.location, m.country_name, s.session_name].compactMap { $0 }.joined(separator: " ")
-                    out.append(PaletteItem("\(m.circuit_short_name ?? m.meeting_name) \(y) · \(s.title)", detail: "Sessione", icon: s.icon,
+                    out.append(PaletteItem("\(m.circuit_short_name ?? m.meeting_name) \(y) · \(s.title)", detail: "Session", icon: s.icon,
                                            also: m.meeting_name + " " + place, id: "session/\(s.session_key)") { vm.open(s, m) })
                 }
             }

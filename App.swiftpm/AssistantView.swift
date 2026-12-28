@@ -31,22 +31,22 @@ struct AssistantView: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Text("Ingegnere").fontWeight(.semibold)
+            Text("Engineer").fontWeight(.semibold)
             if assistant.isConnected {
                 Button { showProviders.toggle() } label: {
                     Text(engine).font(Theme.small).foregroundStyle(Theme.dim).lineLimit(1).truncationMode(.middle)
                 }
                 .buttonStyle(BarButtonStyle(on: settings))
-                .accessibilityLabel("Chi risponde: " + engine)
+                .accessibilityLabel("Answered by: " + engine)
                 .accessibilityIdentifier("assistant.engine")
             }
             Spacer(minLength: 0)
             if !assistant.items.isEmpty {
                 Button { assistant.reset() } label: { Image(systemName: "square.and.pencil") }
-                    .buttonStyle(IconButtonStyle()).accessibilityIdentifier("assistant.new").accessibilityLabel("Nuova conversazione")
+                    .buttonStyle(IconButtonStyle()).accessibilityIdentifier("assistant.new").accessibilityLabel("New conversation")
             }
             Button { window.showAssistant = false } label: { Image(systemName: "xmark") }
-                .buttonStyle(IconButtonStyle()).accessibilityIdentifier("assistant.close").accessibilityLabel("Chiudi l'ingegnere")
+                .buttonStyle(IconButtonStyle()).accessibilityIdentifier("assistant.close").accessibilityLabel("Close the engineer")
         }
         .font(Theme.small)
         .padding(.horizontal, 8)
@@ -63,7 +63,7 @@ struct AssistantView: View {
     private var warning: some View {
         HStack(spacing: 6) {
             Image(systemName: "eye.trianglebadge.exclamationmark")
-            Text("Può rivelare il risultato: legge la sessione intera.").fixedSize(horizontal: false, vertical: true)
+            Text("May reveal the result: it reads the whole session.").fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
         .font(Theme.small)
@@ -94,7 +94,7 @@ struct AssistantView: View {
 
     private var suggestions: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Risponde con i numeri del motore e apre il grafico che li mostra.").foregroundStyle(Theme.dim).padding(.bottom, 4)
+            Text("Answers with the app's own numbers and opens the chart that shows them.").foregroundStyle(Theme.dim).padding(.bottom, 4)
             ForEach(ideas, id: \.self) { q in
                 Button { assistant.ask(q) } label: {
                     Text(q).frame(maxWidth: .infinity, alignment: .leading).padding(6)
@@ -108,18 +108,18 @@ struct AssistantView: View {
     private var ideas: [String] {
         var out: [String] = []
         let s = window.vm.selected
-        if s.count > 1 { out.append("Dove guadagna \(s[0].label) su \(s[1].label), e come?") }
+        if s.count > 1 { out.append("Where does \(s[0].label) gain on \(s[1].label), and how?") }
         if window.vm.isRace {
-            out += ["Chi ha gestito meglio le gomme?", "Qual è stato il momento che ha deciso la gara?"]
+            out += ["Who managed the tyres best?", "What was the decisive moment of the race?"]
         } else {
-            out += ["Chi va più forte in curva e chi in rettilineo?", "Quali giri sono stati cancellati e quanto pesavano?"]
+            out += ["Who is faster in the corners and who on the straights?", "Which laps were deleted and how much did they matter?"]
         }
-        return out + ["Prepara un foglio per studiare le frenate"]
+        return out + ["Prepare a sheet to study the braking"]
     }
 
     private var input: some View {
         HStack(alignment: .bottom, spacing: 6) {
-            TextField("Chiedi all'ingegnere", text: $assistant.draft, axis: .vertical)
+            TextField("Ask the engineer", text: $assistant.draft, axis: .vertical)
                 .textFieldStyle(.plain)
                 .lineLimit(1...6)
                 .font(Theme.body)
@@ -131,10 +131,10 @@ struct AssistantView: View {
                 .accessibilityIdentifier("assistant.field")
             if assistant.busy {
                 Button { assistant.stop() } label: { Image(systemName: "stop.fill") }
-                    .buttonStyle(BarButtonStyle(on: true)).accessibilityLabel("Interrompi")
+                    .buttonStyle(BarButtonStyle(on: true)).accessibilityLabel("Stop")
             } else {
                 Button { send() } label: { Image(systemName: "arrow.up") }
-                    .buttonStyle(BarButtonStyle(on: true)).accessibilityLabel("Invia")
+                    .buttonStyle(BarButtonStyle(on: true)).accessibilityLabel("Send")
                     .disabled(assistant.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
@@ -159,7 +159,7 @@ private struct ItemView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(markdown).font(.system(size: 13)).lineSpacing(2).textSelection(.enabled)
                 if !item.unsourced.isEmpty {
-                    Label("Non verificati dal motore: " + item.unsourced.joined(separator: ", "), systemImage: "exclamationmark.triangle")
+                    Label("Not verified by the app: " + item.unsourced.joined(separator: ", "), systemImage: "exclamationmark.triangle")
                         .font(Theme.small).foregroundStyle(.orange)
                 }
             }

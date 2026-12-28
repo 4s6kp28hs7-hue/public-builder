@@ -9,7 +9,7 @@ struct QualiPane: View {
     @State private var part = -1                    // -1: riepilogo, poi Q1, Q2, Q3
 
     static func names(_ r: QualiResult, _ s: Session?) -> [String] {
-        guard r.segments > 1 else { return ["Sessione"] }
+        guard r.segments > 1 else { return ["Session"] }
         let sprint: Bool = (s?.session_name ?? "").lowercased().contains("sprint")
         return (1...3).map { (sprint ? "SQ" : "Q") + "\($0)" }
     }
@@ -31,16 +31,16 @@ struct QualiPane: View {
                 }
             }
         } else if vm.qualiResult != nil {
-            PaneNote(text: "Nessun giro valido in questa sessione.")
+            PaneNote(text: "No valid laps in this session.")
         } else {
-            PartNote(vm: vm, part: .qualifica, wait: "Analizzo i giri della sessione…")
+            PartNote(vm: vm, part: .qualifica, wait: "Analysing the session's laps…")
         }
     }
 
     private func shown(_ r: QualiResult) -> Int { r.segments == 1 ? 0 : min(part, r.segments - 1) }
 
     private func note(_ r: QualiResult) -> String {
-        (isQuali ? "" : "Non è una qualifica: si vede il giro migliore di ogni pilota. ") + r.note
+        (isQuali ? "" : "Not a qualifying session: this is each driver's best lap. ") + r.note
     }
 
     private func bar(_ r: QualiResult) -> some View {
@@ -48,21 +48,21 @@ struct QualiPane: View {
         let rows: [QualiRow] = vm.selected.compactMap { d in r.rows.first { $0.id == d.driver_number } }
         return ThinBar {
             if r.segments > 1 {
-                Button("Riepilogo") { part = -1 }.buttonStyle(BarButtonStyle(on: part < 0)).accessibilityIdentifier("quali.all")
+                Button("Summary") { part = -1 }.buttonStyle(BarButtonStyle(on: part < 0)).accessibilityIdentifier("quali.all")
                 ForEach(names.indices, id: \.self) { i in
                     Button(names[i]) { part = i }.buttonStyle(BarButtonStyle(on: part == i)).accessibilityIdentifier("quali.\(names[i])")
                 }
                 VLine().frame(height: 14)
             }
-            Button("Confronta questi giri") { Task { await vm.compareFromQuali(rows, segment: part < 0 ? r.segments - 1 : part) } }
-                .buttonStyle(BarButtonStyle())
+            Button("Compare these laps") { Task { await vm.compareFromQuali(rows, segment: part < 0 ? r.segments - 1 : part) } }
+                .buttonStyle(BarButtonStyle(framed: true))
                 .disabled(rows.isEmpty)
                 .accessibilityIdentifier("quali.compare")
         }
     }
 }
 
-/// Attesa, errore con "Riprova", o invito ad aprire una sessione: uguale per tutte le analisi.
+/// Attesa, errore con "Retry", o invito ad aprire una sessione: uguale per tutte le analisi.
 struct PartNote: View {
     @ObservedObject var vm: ViewModel
     let part: DataPart
@@ -70,11 +70,11 @@ struct PartNote: View {
 
     var body: some View {
         if vm.session == nil {
-            PaneNote(text: "Apri una sessione con ⌘O.")
+            PaneNote(text: "Open a session with ⌘O.")
         } else if let e = vm.partErrors[part] {
             HStack(spacing: 4) {
                 PaneNote(text: e, kind: .problem)
-                Button("Riprova") { Task { await vm.load(part) } }.buttonStyle(BarButtonStyle(on: true)).padding(.trailing, 6)
+                Button("Retry") { Task { await vm.load(part) } }.buttonStyle(BarButtonStyle(on: true)).padding(.trailing, 6)
                     .accessibilityIdentifier("part.retry")
             }
         } else {
@@ -108,12 +108,12 @@ struct QualiTable: View {
 
     private var summaryColumns: [DeskColumn] {
         let names: [String] = QualiPane.names(result, vm.session)
-        var out: [DeskColumn] = [DeskColumn(title: "", width: 16), DeskColumn(title: "Pilota", width: 44, leading: true)]
+        var out: [DeskColumn] = [DeskColumn(title: "", width: 16), DeskColumn(title: "Driver", width: 44, leading: true)]
         for i in names.indices {
             let rank: Int = i == names.count - 1 ? 0 : i == 0 ? 2 : 1       // stretto: resta l'ultima parte
             out.append(DeskColumn(title: names[i], width: 66, term: .segment, rank: rank))
         }
-        out.append(DeskColumn(title: "Distacco", width: 48, term: .lapTime))
+        out.append(DeskColumn(title: "Gap", width: 48, term: .lapTime))
         return out
     }
 
@@ -138,15 +138,15 @@ struct QualiTable: View {
 
     private let partColumns: [DeskColumn] = [
         DeskColumn(title: "", width: 16),
-        DeskColumn(title: "Pilota", width: 44, leading: true),
-        DeskColumn(title: "Tempo", width: 66, term: .lapTime),
-        DeskColumn(title: "Distacco", width: 48, term: .lapTime),
+        DeskColumn(title: "Driver", width: 44, leading: true),
+        DeskColumn(title: "Time", width: 66, term: .lapTime),
+        DeskColumn(title: "Gap", width: 48, term: .lapTime),
         DeskColumn(title: "S1", width: 42, term: .sector, rank: 2),
         DeskColumn(title: "S2", width: 42, term: .sector, rank: 2),
         DeskColumn(title: "S3", width: 42, term: .sector, rank: 2),
-        DeskColumn(title: "Ideale", width: 54, term: .idealLap, rank: 3),
-        DeskColumn(title: "Resta", width: 38, term: .idealLap, rank: 1),
-        DeskColumn(title: "Giro", width: 24, term: .lapTime, rank: 4),
+        DeskColumn(title: "Ideal", width: 54, term: .idealLap, rank: 3),
+        DeskColumn(title: "To find", width: 42, term: .idealLap, rank: 1),
+        DeskColumn(title: "Lap", width: 24, term: .lapTime, rank: 4),
     ]
 
     private var partRows: [DeskRow] {

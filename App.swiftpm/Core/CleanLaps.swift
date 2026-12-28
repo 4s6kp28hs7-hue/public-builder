@@ -60,6 +60,27 @@ enum LapExclusion: String, CaseIterable, Codable {
     case deleted = "Giro cancellato"
     case unknownClock = "Orario mancante"
     case slow = "Oltre il 107% dello stint"
+
+    /// Ciò che si mostra. I `rawValue` restano: sono Codable.
+    var title: String {
+        switch self {
+        case .missingTime: return "No lap time"
+        case .firstLap: return "First lap"
+        case .inLap: return "In lap"
+        case .outLap: return "Out lap"
+        case .safetyCar: return "Safety car"
+        case .virtual: return "VSC"
+        case .red: return "Red flag"
+        case .afterNeutral: return "Lap after neutralisation"
+        case .yellow: return "Yellow flag"
+        case .wet: return "Wet track"
+        case .missingSectors: return "Missing sectors"
+        case .sectorMismatch: return "Sectors do not add up"
+        case .deleted: return "Deleted lap"
+        case .unknownClock: return "No timestamp"
+        case .slow: return "Over 107% of the stint"
+        }
+    }
 }
 
 struct JudgedLap: Equatable {

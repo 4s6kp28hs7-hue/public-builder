@@ -25,7 +25,7 @@ private struct StatTable: View {
     let id: String
 
     private var columns: [DeskColumn] {
-        [DeskColumn(title: "", width: 104, leading: true)] + cmp.traces.map { DeskColumn(title: $0.name, width: 54) }
+        [DeskColumn(title: "", width: 118, leading: true)] + cmp.traces.map { DeskColumn(title: $0.name, width: 54) }
     }
 
     private var rows: [DeskRow] {
@@ -48,7 +48,7 @@ struct StatsPane: View {
     var body: some View {
         VStack(spacing: 0) {
             StatTable(cmp: cmp, lines: lap, width: width, id: "stats.lap")
-            DeskHeading(title: "Tratto visibile", term: .sectionTime, detail: focus.range.map(Self.range) ?? "giro intero")
+            DeskHeading(title: "Visible stretch", term: .sectionTime, detail: focus.range.map(Self.range) ?? "whole lap")
             StatTable(cmp: cmp, lines: section, width: width, id: "stats.section")
         }
     }
@@ -58,20 +58,20 @@ struct StatsPane: View {
     private var lap: [StatLine] {
         let s: [LapStats] = cmp.stats
         var out: [StatLine] = [
-            StatLine("Tempo", .lapTime, s.map { fmtLap($0.lapTime) }, best: bestIndex(s.map { $0.lapTime }, lower: true)),
+            StatLine("Lap time", .lapTime, s.map { fmtLap($0.lapTime) }, best: bestIndex(s.map { $0.lapTime }, lower: true)),
         ]
         for k in 0..<3 {
             let v: [Double?] = s.map { $0.sectors[k] }
-            out.append(StatLine("Settore \(k + 1)", .sector, v.map { $0.map(f3) ?? "–" }, best: bestIndex(v, lower: true)))
+            out.append(StatLine("Sector \(k + 1)", .sector, v.map { $0.map(f3) ?? "–" }, best: bestIndex(v, lower: true)))
         }
-        out.append(StatLine("Vel. massima", .topSpeed, s.map { "\(Int($0.top))" }, best: bestIndex(s.map { $0.top }, lower: false)))
-        out.append(StatLine("Vel. minima", .minSpeed, s.map { "\(Int($0.low))" }))
-        out.append(StatLine("Vel. media", .meanSpeed, s.map { f1($0.avg) }, best: bestIndex(s.map { $0.avg }, lower: false)))
+        out.append(StatLine("Top speed", .topSpeed, s.map { "\(Int($0.top))" }, best: bestIndex(s.map { $0.top }, lower: false)))
+        out.append(StatLine("Minimum speed", .minSpeed, s.map { "\(Int($0.low))" }))
+        out.append(StatLine("Average speed", .meanSpeed, s.map { f1($0.avg) }, best: bestIndex(s.map { $0.avg }, lower: false)))
         if s.contains(where: { $0.trap != nil }) {
             out.append(StatLine("Speed trap", .trap, s.map { $0.trap.map { "\(Int($0))" } ?? "–" }, best: bestIndex(s.map { $0.trap }, lower: false)))
         }
-        out.append(StatLine("Gomma", .compound, s.map { normCompound($0.compound) == "UNKNOWN" ? "–" : String(normCompound($0.compound).prefix(1)) }))
-        out.append(StatLine("Età gomma, giri", .tyreAge, s.map { $0.tyreAge.map { "\($0)" } ?? "–" }))
+        out.append(StatLine("Tyre", .compound, s.map { normCompound($0.compound) == "UNKNOWN" ? "–" : String(normCompound($0.compound).prefix(1)) }))
+        out.append(StatLine("Tyre age, laps", .tyreAge, s.map { $0.tyreAge.map { "\($0)" } ?? "–" }))
         return out
     }
 
@@ -95,13 +95,13 @@ struct StatsPane: View {
         func whole(_ v: Double?) -> String { v.map { "\(Int($0.rounded()))" } ?? "–" }
         func share(_ v: Double?) -> String { v.map { f1($0) + "%" } ?? "–" }
         return [
-            StatLine("Tempo nel tratto", .sectionTime, times.map { $0.map(f3) ?? "–" }, best: bestIndex(times, lower: true)),
-            StatLine("Differenza", .delta, gaps),
-            StatLine("Vel. media", .meanSpeed, p.map { whole($0?.meanSpeed) }, best: bestIndex(p.map { $0?.meanSpeed }, lower: false)),
-            StatLine("Vel. massima", .topSpeed, p.map { whole($0?.maxSpeed) }, best: bestIndex(p.map { $0?.maxSpeed }, lower: false)),
-            StatLine("Vel. minima", .minSpeed, p.map { whole($0?.minSpeed) }),
-            StatLine("A fondo, % tempo", .fullThrottle, p.map { share($0?.fullThrottle) }),
-            StatLine("In frenata, % tempo", .braking, p.map { share($0?.braking) }),
+            StatLine("Stretch time", .sectionTime, times.map { $0.map(f3) ?? "–" }, best: bestIndex(times, lower: true)),
+            StatLine("Delta", .delta, gaps),
+            StatLine("Average speed", .meanSpeed, p.map { whole($0?.meanSpeed) }, best: bestIndex(p.map { $0?.meanSpeed }, lower: false)),
+            StatLine("Top speed", .topSpeed, p.map { whole($0?.maxSpeed) }, best: bestIndex(p.map { $0?.maxSpeed }, lower: false)),
+            StatLine("Minimum speed", .minSpeed, p.map { whole($0?.minSpeed) }),
+            StatLine("Full throttle, % time", .fullThrottle, p.map { share($0?.fullThrottle) }),
+            StatLine("Braking, % time", .braking, p.map { share($0?.braking) }),
         ]
     }
 }
@@ -117,9 +117,9 @@ struct SummaryPane: View {
     var body: some View {
         VStack(spacing: 0) {
             ForEach(cmp.insights) { i in InsightRow(insight: i) { act(i) } }
-            DeskHeading(title: "Curve e rettilinei", term: .zone, detail: "\(cmp.cornerCount) curve · un clic evidenzia")
+            DeskHeading(title: "Corners and straights", term: .zone, detail: "\(cmp.cornerCount) \(cmp.cornerCount == 1 ? "corner" : "corners") · click to highlight")
             DeskTable(columns: zoneColumns, rows: zoneRows, width: width, id: "summary.zones")
-            DeskHeading(title: "Uso del gas", term: .fullThrottle, detail: "% della distanza")
+            DeskHeading(title: "Throttle use", term: .fullThrottle, detail: "% of distance")
             ForEach(cmp.traces.indices, id: \.self) { i in MixRow(trace: cmp.traces[i], mix: cmp.thr[i].mix) }
             MixLegend().padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
             StatTable(cmp: cmp, lines: pedals, width: width, id: "summary.pedals")
@@ -128,19 +128,19 @@ struct SummaryPane: View {
 
     private func act(_ i: Insight) {
         if let s = i.span {
-            focus.set(s.lowerBound - 120...s.upperBound + 120, label: i.label ?? "Tratto", length: cmp.length)
+            focus.set(s.lowerBound - 120...s.upperBound + 120, label: i.label ?? "Stretch", length: cmp.length)
             cursor.value = (s.lowerBound + s.upperBound) / 2
         }
         if let k = i.kind { focus.kind = focus.kind == k ? nil : k }
     }
 
     private let zoneColumns: [DeskColumn] = [
-        DeskColumn(title: "Zona", width: 84, term: .zone, leading: true),
-        DeskColumn(title: "Pilota", width: 36, leading: true),
-        DeskColumn(title: "Differenza", width: 56, term: .delta),
-        DeskColumn(title: "Vinte", width: 36, term: .zoneWins, rank: 1),
+        DeskColumn(title: "Zone", width: 106, term: .zone, leading: true),
+        DeskColumn(title: "Driver", width: 36, leading: true),
+        DeskColumn(title: "Delta", width: 56, term: .delta),
+        DeskColumn(title: "Won", width: 36, term: .zoneWins, rank: 1),
         DeskColumn(title: "km/h", width: 34, term: .minSpeed, rank: 2),
-        DeskColumn(title: "A fondo", width: 44, term: .fullThrottle, rank: 3),
+        DeskColumn(title: "Full throttle", width: 66, term: .fullThrottle, rank: 3),
     ]
 
     private var zoneRows: [DeskRow] {
@@ -154,7 +154,7 @@ struct SummaryPane: View {
 
     private func zoneRow(_ z: ClassStat, _ i: Int, _ n: Int, best: Double, id: Int) -> DeskRow {
         let first: Bool = n == 0
-        let gap: String = cmp.count < 2 ? "–" : first ? "migliore" : "+" + f3(z.totals[i] - best)
+        let gap: String = cmp.count < 2 ? "–" : first ? "best" : "+" + f3(z.totals[i] - best)
         let cells: [DeskCell] = [
             DeskCell(text: first ? "\(z.kind.title) (\(z.count))" : "", color: z.kind.color, bold: true),
             DeskCell(text: cmp.traces[i].name, color: cmp.traces[i].color, bold: true),
@@ -172,16 +172,16 @@ struct SummaryPane: View {
     private var pedals: [StatLine] {
         let t: [ThrottleStats] = cmp.thr
         return [
-            StatLine("Gas a fondo", .fullThrottle, t.map { f1($0.mix.full) + "%" }),
-            StatLine("Gas parziale", .partial, t.map { f1($0.mix.partial) + "%" }),
-            StatLine("Gas chiuso", .lift, t.map { f1($0.mix.lift) + "%" }),
-            StatLine("In frenata", .braking, t.map { f1($0.mix.brake) + "%" }),
-            StatLine("Rilasci", .liftCount, t.map { "\($0.liftEvents)" }),
-            StatLine("Rilascio medio, m", .liftCount, t.map { "\(Int($0.liftAvg))" }),
-            StatLine("Prima di frenare", .liftCount, t.map { "\($0.coastBeforeBrake)" }),
-            StatLine("Frenate", .brakeCount, t.map { "\($0.brakeZones)" }),
-            StatLine("Frenata media, m", .brakeCount, t.map { "\(Int($0.brakeAvg))" }),
-            StatLine("Gas in uscita", .exitThrottle, t.map { "\(Int($0.exitThrottle))%" }, best: bestIndex(t.map { $0.exitThrottle }, lower: false)),
+            StatLine("Full throttle", .fullThrottle, t.map { f1($0.mix.full) + "%" }),
+            StatLine("Part throttle", .partial, t.map { f1($0.mix.partial) + "%" }),
+            StatLine("Off throttle", .lift, t.map { f1($0.mix.lift) + "%" }),
+            StatLine("Braking", .braking, t.map { f1($0.mix.brake) + "%" }),
+            StatLine("Lifts", .liftCount, t.map { "\($0.liftEvents)" }),
+            StatLine("Average lift, m", .liftCount, t.map { "\(Int($0.liftAvg))" }),
+            StatLine("Lifts before braking", .liftCount, t.map { "\($0.coastBeforeBrake)" }),
+            StatLine("Braking zones", .brakeCount, t.map { "\($0.brakeZones)" }),
+            StatLine("Average braking, m", .brakeCount, t.map { "\(Int($0.brakeAvg))" }),
+            StatLine("Exit throttle", .exitThrottle, t.map { "\(Int($0.exitThrottle))%" }, best: bestIndex(t.map { $0.exitThrottle }, lower: false)),
         ]
     }
 }
@@ -223,7 +223,7 @@ private struct MixRow: View {
         .padding(.horizontal, 7)
         .frame(height: 16)
         .accessibilityElement()
-        .accessibilityLabel("\(trace.name): a fondo \(Int(mix.full))%, parziale \(Int(mix.partial))%, gas chiuso \(Int(mix.lift))%, freno \(Int(mix.brake))%")
+        .accessibilityLabel("\(trace.name): full throttle \(Int(mix.full))%, part throttle \(Int(mix.partial))%, off throttle \(Int(mix.lift))%, braking \(Int(mix.brake))%")
     }
 
     private func draw(_ ctx: GraphicsContext, _ size: CGSize) {
@@ -240,10 +240,10 @@ private struct MixRow: View {
 struct MixLegend: View {
     var body: some View {
         HStack(spacing: 8) {
-            item("a fondo", .green)
-            item("parziale", .yellow)
-            item("chiuso", .gray)
-            item("freno", .red)
+            item("full throttle", .green)
+            item("part", .yellow)
+            item("off", .gray)
+            item("brake", .red)
         }
         .font(.system(size: 10))
         .lineLimit(1)
@@ -264,44 +264,51 @@ struct CornersPane: View {
     let cursor: CursorModel
     @ObservedObject var focus: FocusModel
     let width: CGFloat
+    @State private var near: Int?       // la curva sotto il cursore: cambia di rado, il cursore di continuo
 
     /// In un pannello stretto cadono prima i metri, poi il tipo scritto, poi il margine: i piloti restano sempre.
     private var columns: [DeskColumn] {
         var out: [DeskColumn] = [
-            DeskColumn(title: "Curva", width: 36, term: .corner, leading: true),
-            DeskColumn(title: "Tipo", width: 14, term: .corner, rank: 2, leading: true),
+            DeskColumn(title: "Turn", width: 36, term: .corner, leading: true),
+            DeskColumn(title: "Type", width: 28, term: .corner, rank: 2, leading: true),
             DeskColumn(title: "m", width: 32, term: .distance, rank: 3),
         ]
         out += cmp.traces.map { DeskColumn(title: $0.name, width: 28, term: .minSpeed) }
-        if cmp.count > 1 { out.append(DeskColumn(title: "Più veloce", width: 70, term: .sectionTime, rank: 1)) }
+        if cmp.count > 1 { out.append(DeskColumn(title: "Fastest", width: 70, term: .sectionTime, rank: 1)) }
         return out
     }
 
     var body: some View {
         VStack(spacing: 0) {
             if cmp.corners.isEmpty {
-                PaneNote(text: "Nessuna curva riconosciuta.")
+                PaneNote(text: "No corners detected.")
             } else {
                 DeskTable(columns: columns, rows: cmp.corners.map(row), width: width, id: "corners")
-                PaneNote(text: (cmp.officialCorners ? "" : "Numerazione non ufficiale. ") + "Velocità minima in km/h. Distacchi stimati, ±0,1 s.")
+                PaneNote(text: (cmp.officialCorners ? "" : "Unofficial numbering. ") + "Minimum speed in km/h; bold is the highest. Deltas estimated, ±0.1 s.")
             }
+        }
+        .onReceive(cursor.$value) { d in
+            let i: Int? = d.map { cmp.index(at: $0) }
+            let new: Int? = i.flatMap { k in cmp.corners.first { ($0.lo...$0.hi).contains(k) }?.ord }
+            if new != near { near = new }
         }
     }
 
     private func row(_ c: Corner) -> DeskRow {
         var cells: [DeskCell] = [
-            DeskCell(text: "C\(c.label)", color: c.kind.color, bold: true),
+            DeskCell(text: "T\(c.label)", color: c.kind.color, bold: true),
             DeskCell(text: c.kind.short, color: c.kind.color),
             .dim(String(format: "%.0f", c.distance)),
         ]
+        let fastest: Int = c.minSpeeds.map { Int($0) }.max() ?? 0
         for i in cmp.traces.indices {
-            cells.append(DeskCell(text: "\(Int(c.minSpeeds[i]))", color: cmp.traces[i].color, bold: cmp.count > 1 && i == c.winner))
+            cells.append(DeskCell(text: "\(Int(c.minSpeeds[i]))", color: cmp.traces[i].color, bold: cmp.count > 1 && Int(c.minSpeeds[i]) == fastest))
         }
         if cmp.count > 1 {
             cells.append(DeskCell(text: "\(cmp.traces[c.winner].name) \(f3(c.margin))", color: cmp.traces[c.winner].color))
         }
-        let label = "Curva \(c.label)"
-        return DeskRow(id: c.ord, cells: cells, on: focus.label == label, spoken: "\(label), \(c.kind.title)", action: {
+        let label = "Turn \(c.label)"
+        return DeskRow(id: c.ord, cells: cells, on: focus.label == label, near: near == c.ord, spoken: "\(label), \(c.kind.title)", action: {
             cursor.value = c.distance
             focus.set(cmp.grid[c.lo] - 150...cmp.grid[c.hi] + 150, label: label, length: cmp.length)
         })

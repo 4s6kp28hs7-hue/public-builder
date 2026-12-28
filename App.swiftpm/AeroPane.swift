@@ -32,11 +32,18 @@ extension AeroResult {
         return src.indices.map { i in
             let p: AeroPoint = src[i]
             let u: Double = (means[i] - cx) / hx, v: Double = (tops[i] - cy) / hy
-            return AeroItem(id: p.driver.driver_number, name: teams ? String(p.team.prefix(14)) : p.driver.label,
+            return AeroItem(id: p.driver.driver_number, name: teams ? teamShort(p.team) : p.driver.label,
                             color: teams ? Color(hex: p.driver.team_colour) : p.color, mean: means[i], top: tops[i],
                             efficiency: (u + v) / 2, downforce: (u - v) / 2, point: p)
         }
     }
+}
+
+/// "Red Bull Racing" → "Red Bull", "Haas F1 Team" → "Haas": un nome intero, mai tagliato a metà.
+func teamShort(_ name: String) -> String {
+    var s: String = name
+    for tail in [" F1 Team", " Racing", " Formula One Team"] where s.hasSuffix(tail) { s = String(s.dropLast(tail.count)) }
+    return s
 }
 
 struct AeroPane: View {
@@ -52,20 +59,20 @@ struct AeroPane: View {
                 content(r, r.items(teams: teams, session: session))
             }
         } else if vm.aeroResult != nil {
-            PaneNote(text: "Dati di velocità insufficienti per questa sessione.")
+            PaneNote(text: "Not enough speed data for this session.")
         } else {
-            PartNote(vm: vm, part: .aero, wait: "Calcolo velocità media e di punta…")
+            PartNote(vm: vm, part: .aero, wait: "Working out average and top speeds…")
         }
     }
 
     private var bar: some View {
         ThinBar {
-            Button("Squadre") { teams = true }.buttonStyle(BarButtonStyle(on: teams)).accessibilityIdentifier("aero.teams")
-            Button("Piloti") { teams = false }.buttonStyle(BarButtonStyle(on: !teams)).accessibilityIdentifier("aero.drivers")
+            Button("Teams") { teams = true }.buttonStyle(BarButtonStyle(on: teams)).accessibilityIdentifier("aero.teams")
+            Button("Drivers") { teams = false }.buttonStyle(BarButtonStyle(on: !teams)).accessibilityIdentifier("aero.drivers")
             VLine().frame(height: 14)
-            Text("Punta").foregroundStyle(Theme.dim)
-            Button("del giro migliore") { session = false }.buttonStyle(BarButtonStyle(on: !session)).accessibilityIdentifier("aero.lap")
-            Button("della sessione") { session = true }.buttonStyle(BarButtonStyle(on: session)).accessibilityIdentifier("aero.session")
+            Text("Speed trap").foregroundStyle(Theme.dim)
+            Button("on best lap") { session = false }.buttonStyle(BarButtonStyle(on: !session)).accessibilityIdentifier("aero.lap")
+            Button("in session") { session = true }.buttonStyle(BarButtonStyle(on: session)).accessibilityIdentifier("aero.session")
         }
     }
 
@@ -92,7 +99,7 @@ struct AeroPane: View {
     private func table(_ r: AeroResult, _ items: [AeroItem], _ width: CGFloat) -> some View {
         VStack(spacing: 0) {
             AeroTable(vm: vm, items: items, width: width)
-            PaneNote(text: r.note + " Gli indici sono relativi al gruppo, non misure.")
+            PaneNote(text: r.note + " The indices are relative to the field, not measurements.")
         }
     }
 }
@@ -104,11 +111,11 @@ struct AeroTable: View {
 
     private let columns: [DeskColumn] = [
         DeskColumn(title: "", width: 88, leading: true),
-        DeskColumn(title: "Media", width: 40, term: .meanSpeed),
-        DeskColumn(title: "Punta", width: 34, term: .topSpeed),
+        DeskColumn(title: "Average", width: 46, term: .meanSpeed),
+        DeskColumn(title: "Trap", width: 34, term: .trap),
         DeskColumn(title: "Effic.", width: 38, term: .efficiency),
-        DeskColumn(title: "Carico", width: 38, term: .downforce),
-        DeskColumn(title: "Giro", width: 54, term: .lapTime, rank: 1),
+        DeskColumn(title: "Downforce", width: 56, term: .downforce),
+        DeskColumn(title: "Lap", width: 54, term: .lapTime, rank: 1),
     ]
 
     var body: some View { DeskTable(columns: columns, rows: rows, width: width, id: "aero.table") }
@@ -149,12 +156,12 @@ struct AeroPlot: View {
                     Color.clear.contentShape(Rectangle()).gesture(SpatialTapGesture().onEnded { t in
                         if let n = nearest(t.location, a) { pick(n) }
                     })
-                    AxisSpots(axes: a, x: ("velocità media · km/h", .meanSpeed), y: ("velocità di punta · km/h", .topSpeed))
+                    AxisSpots(axes: a, x: ("average speed · km/h", .meanSpeed), y: ("speed trap · km/h", .trap))
                 }
             }
         }
         .background(Theme.plot)
-        .accessibilityLabel("Velocità di punta contro velocità media")
+        .accessibilityLabel("Speed trap against average speed")
         .accessibilityIdentifier("aero.plot")
     }
 
@@ -165,13 +172,13 @@ struct AeroPlot: View {
     }
 
     private func draw(_ ctx: GraphicsContext, _ a: GraphAxes) {
-        a.draw(ctx, xTitle: "velocità media · km/h", yTitle: "velocità di punta · km/h", xText: GraphAxes.plain, yText: GraphAxes.plain)
+        a.draw(ctx, xTitle: "average speed · km/h", yTitle: "speed trap · km/h", xText: GraphAxes.plain, yText: GraphAxes.plain)
         let r: CGRect = a.rect
         ctx.fill(Path(CGRect(x: r.midX, y: r.minY, width: 1, height: r.height)), with: .color(.white.opacity(0.28)))
         ctx.fill(Path(CGRect(x: r.minX, y: r.midY, width: r.width, height: 1)), with: .color(.white.opacity(0.28)))
         let corners: [(String, CGPoint, UnitPoint)] = [
-            ("poco carico", CGPoint(x: r.minX + 6, y: r.minY + 8), .leading), ("veloce ovunque", CGPoint(x: r.maxX - 6, y: r.minY + 8), .trailing),
-            ("lenta ovunque", CGPoint(x: r.minX + 6, y: r.maxY - 8), .leading), ("molto carico", CGPoint(x: r.maxX - 6, y: r.maxY - 8), .trailing),
+            ("low downforce", CGPoint(x: r.minX + 6, y: r.minY + 8), .leading), ("fast everywhere", CGPoint(x: r.maxX - 6, y: r.minY + 8), .trailing),
+            ("slow everywhere", CGPoint(x: r.minX + 6, y: r.maxY - 8), .leading), ("high downforce", CGPoint(x: r.maxX - 6, y: r.maxY - 8), .trailing),
         ]
         for c in corners { ctx.draw(Text(c.0).font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.dim), at: c.1, anchor: c.2) }
         for i in items {

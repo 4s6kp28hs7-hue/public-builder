@@ -30,22 +30,22 @@ extension ForecastProof {
         baseline: ForecastError(position: 3.33, spearman: 0.670, brierFirst: 0.0265, brierTopThree: 0.0708, brierTopTen: 0.1628),
         gain: 0.18, gainLow: -0.04, gainHigh: 0.42)
     static let qualifyingSprint2026 = ForecastProof(
-        races: 6, period: "2026, solo sprint",
+        races: 6, period: "2026, sprints only",
         model: ForecastError(position: 1.83, spearman: 0.894, brierFirst: 0.0313, brierTopThree: 0.0657, brierTopTen: 0.0586),
         baseline: ForecastError(position: 1.91, spearman: 0.887, brierFirst: 0.0337, brierTopThree: 0.0671, brierTopTen: 0.1149),
         gain: 0.08, gainLow: -0.08, gainHigh: 0.23)
     static let raceSprint2026 = ForecastProof(
-        races: 6, period: "2026, solo sprint",
+        races: 6, period: "2026, sprints only",
         model: ForecastError(position: 3.47, spearman: 0.676, brierFirst: 0.0238, brierTopThree: 0.0649, brierTopTen: 0.1671),
         baseline: ForecastError(position: 3.44, spearman: 0.674, brierFirst: 0.0251, brierTopThree: 0.0706, brierTopTen: 0.1734),
         gain: -0.03, gainLow: -0.31, gainHigh: 0.25)
 
-    /// "In 23 gare (2026) la versione 1 sbaglia in media 3,1 posizioni; ordine di griglia: 3,3. Differenza non chiara: …"
+    /// "Over 23 races (2026) version 1 is off by 3.1 places on average; grid order: 3.3. No clear difference: …"
     func summary(baselineName: String) -> String {
-        func n(_ v: Double) -> String { String(format: "%.1f", v).replacingOccurrences(of: ".", with: ",") }
-        return "In \(races) gare (\(period)) la versione \(Forecast.version) sbaglia in media \(n(model.position)) posizioni; "
+        func n(_ v: Double) -> String { String(format: "%.1f", v) }
+        return "Over \(races) races (\(period)) version \(Forecast.version) is off by \(n(model.position)) places on average; "
             + "\(baselineName.lowercased()): \(n(baseline.position)). "
-            + (isModelBetter ? "La versione \(Forecast.version) è migliore." : "Differenza non chiara: si mostra il metodo semplice.")
+            + (isModelBetter ? "Version \(Forecast.version) is better." : "No clear difference: the simple method is shown.")
     }
 }
 

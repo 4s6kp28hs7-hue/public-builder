@@ -199,7 +199,7 @@ actor DataStore {
             switch code {
             case 200:
                 guard (try? JSONSerialization.jsonObject(with: data)) != nil else {
-                    throw APIError(message: "Risposta del server non leggibile.")
+                    throw APIError(message: "The server response could not be read.")
                 }
                 return data
             case 404:                                   // OpenF1 risponde così quando non ha righe
@@ -208,11 +208,11 @@ actor DataStore {
                 attempt += 1
                 try await Task.sleep(nanoseconds: UInt64(1_200_000_000 * Double(attempt)))
             case 429:
-                throw APIError(message: "Troppe richieste a OpenF1, riprova tra qualche secondo.")
+                throw APIError(message: "Too many requests to OpenF1: try again in a few seconds.")
             case 401:
-                throw APIError(message: "Sessione in corso: OpenF1 richiede un account per i dati in tempo reale.")
+                throw APIError(message: "Session in progress: OpenF1 requires an account for real-time data.")
             default:
-                throw APIError(message: "Errore del server (\(code)).")
+                throw APIError(message: "Server error (\(code)).")
             }
         }
     }
@@ -231,7 +231,7 @@ enum API {
             let s = try dec.singleValueContainer().decode(String.self)
             if let date = withFraction.date(from: s) ?? plain.date(from: s) { return date }
             throw DecodingError.dataCorrupted(
-                .init(codingPath: dec.codingPath, debugDescription: "Data non valida: \(s)"))
+                .init(codingPath: dec.codingPath, debugDescription: "Invalid date: \(s)"))
         }
         return d
     }
@@ -254,6 +254,19 @@ enum API {
         let data = try await DataStore.shared.data(path)
         try Task.checkCancellation()
         return data
+    }
+
+    /// Meteo della sessione, senza gli zeri di un sensore staccato.
+    static func weather(_ session: Int) async throws -> [Weather] {
+        let list: [Weather] = try await get("/weather?session_key=\(session)")
+        let sorted: [Weather] = list.sorted { $0.date < $1.date }
+        let track: [Double?] = SensorGaps.temperature(sorted.map { $0.track_temperature })
+        let air: [Double?] = SensorGaps.temperature(sorted.map { $0.air_temperature })
+        return sorted.indices.map { i in
+            let w: Weather = sorted[i]
+            return Weather(date: w.date, air_temperature: air[i], track_temperature: track[i], humidity: w.humidity, pressure: w.pressure,
+                           rainfall: w.rainfall, wind_direction: w.wind_direction, wind_speed: w.wind_speed)
+        }
     }
 
     static func get<T: Decodable>(_ path: String) async throws -> [T] {

@@ -6,35 +6,41 @@ import UniformTypeIdentifiers
 extension PaneKind {
     var title: String {
         switch self {
-        case .tracce: return "Tracce"
-        case .mappa: return "Pista"
-        case .valori: return "Valori al cursore"
-        case .dispersione: return "Grafico X/Y"
-        case .istogramma: return "Distribuzione"
-        case .giri: return "Tabella dei giri"
-        case .andamento: return "Tempi sul giro"
-        case .distacchi: return "Distacchi in gara"
-        case .confronto: return "Confronto"
-        case .curve: return "Curve"
-        case .energia: return "Energia"
-        case .sintesi: return "Sintesi"
-        case .qualifica: return "Qualifica"
-        case .passo: return "Passo e degrado"
-        case .aero: return "Aerodinamica"
-        case .contesto: return "Meteo e direzione gara"
-        case .classifica: return "Classifica dal vivo"
-        case .auto: return "Auto in pista"
-        case .cerchio: return "Mappa dei distacchi"
-        case .cronaca: return "Cronaca"
+        case .tracce: return "Traces"
+        case .mappa: return "Track map"
+        case .valori: return "Cursor values"
+        case .dispersione: return "X/Y plot"
+        case .istogramma: return "Distribution"
+        case .giri: return "Lap table"
+        case .andamento: return "Lap times"
+        case .distacchi: return "Race gaps"
+        case .confronto: return "Comparison"
+        case .curve: return "Corners"
+        case .energia: return "Energy"
+        case .sintesi: return "Summary"
+        case .qualifica: return "Qualifying"
+        case .passo: return "Pace and degradation"
+        case .aero: return "Aero balance"
+        case .contesto: return "Weather and race control"
+        case .classifica: return "Live timing"
+        case .auto: return "Cars on track"
+        case .cerchio: return "Gap circle"
+        case .cronaca: return "Event log"
+        case .ritmo: return "Race pace"
+        case .gomme: return "Tyre degradation"
+        case .soste: return "Pit stops"
+        case .settori: return "Sector gaps"
+        case .previsione: return "Forecast"
         }
     }
 
     static let groups: [(String, [PaneKind])] = [
-        ("Giro", [.tracce, .mappa, .valori, .dispersione, .istogramma]),
-        ("Analisi", [.confronto, .curve, .energia, .sintesi]),
-        ("Giri", [.giri, .andamento, .distacchi]),
+        ("Lap", [.tracce, .mappa, .valori, .dispersione, .istogramma]),
+        ("Analysis", [.confronto, .curve, .energia, .sintesi]),
+        ("Laps", [.giri, .andamento, .distacchi]),
         ("Replay", [.classifica, .auto, .cerchio, .cronaca]),
-        ("Sessione", [.qualifica, .passo, .aero, .contesto]),
+        ("Strategy", [.ritmo, .gomme, .soste, .passo, .previsione]),
+        ("Session", [.qualifica, .settori, .aero, .contesto]),
     ]
 
     var needsComparison: Bool {
@@ -55,6 +61,7 @@ extension Pane {
 
     mutating func prepare() {
         if kind == .tracce && channels.isEmpty { channels = ["speed", "delta", "throttle", "brake", "gear"] }
+        if kind == .ritmo && channels.isEmpty { channels = ["clear"] }
         if kind == .istogramma && channels.isEmpty { channels = ["speed"] }
         if kind == .dispersione && (Channel(rawValue: x) == nil || Channel(rawValue: y) == nil) { (x, y) = ("speed", "accel") }
     }
@@ -228,7 +235,7 @@ private struct PaneContent: View {
             if let cmp = vm.comparison {
                 lap(cmp)
             } else {
-                empty(vm.session == nil ? "Apri una sessione con ⌘O." : vm.isLoading ? vm.status : "Scegli un pilota nel navigatore.")
+                empty(vm.session == nil ? "Open a session with ⌘O." : vm.isLoading ? vm.status : "Choose a driver in the sidebar.")
             }
         } else {
             session
@@ -270,7 +277,7 @@ private struct PaneContent: View {
     private var session: some View {
         switch pane.kind {
         case .giri:
-            if vm.selected.isEmpty { empty("Scegli un pilota nel navigatore.") } else { LapTable(vm: vm) }
+            if vm.selected.isEmpty { empty("Choose a driver in the sidebar.") } else { LapTable(vm: vm) }
         case .andamento: LapTimesPlot(vm: vm)
         case .distacchi:
             if vm.gaps.isEmpty { empty(noGaps) } else { GapsPlot(vm: vm, fromReference: pane.x == "rif") }
@@ -278,8 +285,18 @@ private struct PaneContent: View {
         case .passo: PacePane(vm: vm, width: size.width).task(id: vm.epoch) { await vm.load(.passo) }
         case .aero: AeroPane(vm: vm, size: size).task(id: vm.epoch) { await vm.load(.aero) }
         case .contesto: ContextPane(vm: vm, size: size).task(id: vm.epoch) { await vm.load(.contesto) }
+        case .settori: SectorPane(vm: vm, size: size).task(id: vm.epoch) { await vm.load(.qualifica) }
+        case .ritmo: RacePacePane(vm: vm, size: size, options: options)
+        case .gomme: TyrePane(vm: vm, size: size, options: options)
+        case .soste: StopsPane(vm: vm, size: size, options: options)
+        case .previsione: ForecastPane(vm: vm, width: size.width)
         default: EmptyView()
         }
+    }
+
+    private var options: PaneOptions {
+        let id: Int = pane.id
+        return PaneOptions(on: pane.channels) { new in window.change(id) { $0.channels = new } }
     }
 
     @ViewBuilder
@@ -294,8 +311,8 @@ private struct PaneContent: View {
     }
 
     private var noGaps: String {
-        if vm.session == nil { return "Apri una sessione con ⌘O." }
-        return vm.isRace ? "Distacchi non ancora disponibili." : "Solo per gare e sprint: apri una gara con ⌘O."
+        if vm.session == nil { return "Open a session with ⌘O." }
+        return vm.isRace ? "Gaps not available yet." : "Races and sprints only: open a race with ⌘O."
     }
 
     private func empty(_ text: String) -> some View {
@@ -309,5 +326,20 @@ extension PlotLane {
     static func shown(_ pane: Pane, _ cmp: Comparison) -> [PlotLane] {
         let out: [PlotLane] = pane.channels.compactMap { PlotLane($0) }.filter { $0 != .delta || cmp.count > 1 }
         return out.isEmpty ? [.channel(.speed)] : out
+    }
+}
+
+/// Le caselle accese in un pannello: si salvano con il foglio e valgono anche per l'immagine condivisa.
+struct PaneOptions {
+    let on: [String]
+    let set: ([String]) -> Void
+
+    func has(_ o: String) -> Bool { on.contains(o) }
+
+    /// Accende `o` togliendo `off`, le scelte che esclude.
+    func pick(_ o: String?, off: [String]) { set(on.filter { !off.contains($0) && $0 != o } + (o.map { [$0] } ?? [])) }
+
+    func binding(_ o: String) -> Binding<Bool> {
+        Binding(get: { on.contains(o) }, set: { v in set(on.filter { $0 != o } + (v ? [o] : [])) })
     }
 }

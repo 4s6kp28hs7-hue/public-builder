@@ -19,6 +19,7 @@ final class WindowState: ObservableObject {
     @Published var showPalette = false
     @Published var renaming: Int?                   // foglio di cui si scrive il nome
     @Published var compact = false
+    @Published var narrow = false               // sotto i 900 pt le scritte della barra lasciano posto ai fogli
     @Published var sideWidth = WindowState.side
     @Published var chatWidth = WindowState.chat
     @Published var revealed: Set<Int> = []          // pannelli mostrati nonostante il blocco spoiler
@@ -28,7 +29,7 @@ final class WindowState: ObservableObject {
     private var sideWasOpen = false                 // da riaprire quando si chiude l'ingegnere
 
     /// Larghezze di partenza, pensate per 1180 pt.
-    static let side: CGFloat = 232
+    static let side: CGFloat = 250
     static let chat: CGFloat = 330
     static let sideRange: ClosedRange<CGFloat> = 160...420
     static let chatRange: ClosedRange<CGFloat> = 260...620
@@ -88,7 +89,12 @@ final class WindowState: ObservableObject {
             if let s = book.sheets.first(where: { $0.root.panes.contains { $0.kind == kind } }) {
                 select(s.id)
             } else {
-                edit { $0.addSheet(kind.title, [Pane.new(kind)]) }
+                let ofReplay: Bool = [.classifica, .auto, .cerchio, .cronaca].contains(kind)
+                if ofReplay, let l = Self.layouts.first(where: { $0.name == "Replay" }) {
+                    addLayout(l.name, l.root)       // i quattro pannelli del replay stanno insieme
+                } else {
+                    edit { $0.addSheet(kind.title, [Pane.new(kind)]) }
+                }
             }
         }
         if compact || maximised != nil, let p = book.sheet.root.panes.first(where: { $0.kind == kind }) {
@@ -97,9 +103,17 @@ final class WindowState: ObservableObject {
         }
     }
 
+    // Che cosa c'è nel foglio aperto: la barra in alto e la riga di stato lo seguono
+    private var kinds: [PaneKind] { book.sheet.root.panes.map { $0.kind } }
+    private static let lapKinds: Set<PaneKind> = [.tracce, .mappa, .valori, .dispersione, .istogramma, .confronto, .curve, .energia, .sintesi]
+    var hasLapPanes: Bool { kinds.contains { Self.lapKinds.contains($0) } }
+    var hasReplayPanes: Bool { kinds.contains { [.classifica, .auto, .cerchio, .cronaca].contains($0) } }
+    var hasTraces: Bool { kinds.contains(.tracce) }
+    var showsValues: Bool { hasTraces || kinds.contains(.valori) }
+
     func newSheet() {
         maximised = nil
-        edit { $0.addSheet("Foglio \($0.sheets.count + 1)", [Pane.new(.tracce)]) }
+        edit { $0.addSheet("Sheet \($0.sheets.count + 1)", [Pane.new(.tracce)]) }
         renaming = book.current
     }
 
@@ -225,17 +239,19 @@ private struct WorkbenchView: View {
             VStack(spacing: 0) {
                 TopBar(window: window, vm: vm)
                 HLine()
-                ToolRow(window: window, vm: vm, focus: vm.focus)
+                ToolRow(window: window, vm: vm, focus: vm.focus, replay: window.replay)
                 HLine()
                 middle(c, g.size.width)
                 ReplayBar(window: window, replay: window.replay).zIndex(1)     // la sua etichetta esce sopra la barra
                 HLine()
-                StatusLine(vm: vm, cursor: vm.cursor)
+                StatusLine(window: window, vm: vm, cursor: vm.cursor)
             }
             .onChange(of: c.compact, initial: true) { _, compact in
                 window.compact = compact
+                window.narrow = g.size.width < 900
                 window.showSidebar = g.size.width >= 900
             }
+            .onChange(of: g.size.width < 900) { _, n in window.narrow = n }
             .onChange(of: window.showAssistant) { _, on in window.assistantChanged(on, width: g.size.width) }
         }
         .background(Theme.window)
@@ -276,12 +292,12 @@ private struct WorkbenchView: View {
     }
 
     private func sideEdge(_ c: Columns) -> some View {
-        EdgeHandle(id: "edge.navigator", label: "Larghezza del navigatore", width: c.side, range: WindowState.sideRange.lowerBound...c.sideMax,
+        EdgeHandle(id: "edge.navigator", label: "Sidebar width", width: c.side, range: WindowState.sideRange.lowerBound...c.sideMax,
                    start: WindowState.side, grows: 1, change: { window.sideWidth = $0 }, done: { window.saveWidths() })
     }
 
     private func chatEdge(_ c: Columns) -> some View {
-        EdgeHandle(id: "edge.assistant", label: "Larghezza dell'ingegnere", width: c.chat, range: WindowState.chatRange.lowerBound...c.chatMax,
+        EdgeHandle(id: "edge.assistant", label: "Engineer width", width: c.chat, range: WindowState.chatRange.lowerBound...c.chatMax,
                    start: WindowState.chat, grows: -1, change: { window.chatWidth = $0 }, done: { window.saveWidths() })
     }
 }
@@ -314,7 +330,7 @@ private struct EdgeHandle: View {
             .zIndex(1)
             .accessibilityElement()
             .accessibilityLabel(label)
-            .accessibilityValue("\(Int(width)) punti")
+            .accessibilityValue("\(Int(width)) points")
             .accessibilityAdjustableAction { d in set(width + (d == .increment ? 20 : -20)) }
             .accessibilityIdentifier(id)
     }
@@ -351,7 +367,7 @@ private struct TopBar: View {
             if window.compact { BrandMark().padding(.horizontal, 4) } else { BrandName().padding(.horizontal, 5) }
             Button { window.showSidebar.toggle() } label: { Image(systemName: "sidebar.leading") }
                 .buttonStyle(BarButtonStyle(on: window.showSidebar))
-                .accessibilityLabel("Navigatore")
+                .accessibilityLabel("Sidebar")
                 .accessibilityIdentifier("bar.sidebar")
             Button { window.showSessions.toggle() } label: {
                 HStack(spacing: 5) {
@@ -365,13 +381,13 @@ private struct TopBar: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 1) {
                     ForEach(window.book.sheets) { SheetTab(window: window, sheet: $0) }
-                    DeskIconMenu(icon: "plus", label: "Nuovo foglio", id: "bar.newsheet", items: { window.sheetItems() })
+                    DeskIconMenu(icon: "plus", label: "New sheet", id: "bar.newsheet", items: { window.sheetItems() })
                 }
             }
             Button { window.showPalette = true } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "magnifyingglass")
-                    if !window.compact { Text("Cerca o chiedi  ⌘K") }
+                    if !window.narrow { Text("Search or ask  ⌘K") }
                 }
                 .foregroundStyle(Theme.dim)
             }
@@ -380,7 +396,7 @@ private struct TopBar: View {
             Button { window.showAssistant.toggle() } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "sparkles")
-                    if !window.compact { Text("Ingegnere") }
+                    if !window.narrow { Text("Engineer") }
                 }
             }
             .buttonStyle(BarButtonStyle(on: window.showAssistant))
@@ -404,7 +420,7 @@ private struct SheetTab: View {
         let on = window.book.current == sheet.id
         Group {
             if window.renaming == sheet.id {
-                TextField("Nome", text: $name)
+                TextField("Name", text: $name)
                     .textFieldStyle(.plain)
                     .font(Theme.body)
                     .frame(width: 100)
@@ -428,10 +444,10 @@ private struct SheetTab: View {
     }
 
     private func menu() -> [DeskItem] {
-        [DeskItem("Rinomina", icon: "pencil") { window.renaming = sheet.id },
-         DeskItem("Duplica", icon: "plus.square.on.square") { window.edit { $0.duplicate(sheet.id) } },
+        [DeskItem("Rename", icon: "pencil") { window.renaming = sheet.id },
+         DeskItem("Duplicate", icon: "plus.square.on.square") { window.edit { $0.duplicate(sheet.id) } },
          .separator,
-         DeskItem("Chiudi il foglio", icon: "xmark", enabled: window.book.sheets.count > 1, destructive: true) { window.edit { $0.closeSheet(sheet.id) } }]
+         DeskItem("Close sheet", icon: "xmark", enabled: window.book.sheets.count > 1, destructive: true) { window.edit { $0.closeSheet(sheet.id) } }]
     }
 
     private func done() {
@@ -447,11 +463,16 @@ private struct ToolRow: View {
     @ObservedObject var window: WindowState
     @ObservedObject var vm: ViewModel
     @ObservedObject var focus: FocusModel
+    @ObservedObject var replay: ReplayModel
 
     var body: some View {
         HStack(spacing: 2) {
-            if let cmp = vm.comparison {
-                Button("Giro") { focus.reset() }.buttonStyle(BarButtonStyle(on: focus.range == nil))
+            if window.hasReplayPanes, !window.hasLapPanes, replay.active {
+                ReplayInfoLine(state: replay.state, total: replay.totalLaps)
+            } else if !window.hasLapPanes {
+                SessionLine(vm: vm)
+            } else if let cmp = vm.comparison {
+                Button("Lap") { focus.reset() }.buttonStyle(BarButtonStyle(on: focus.range == nil))
                 if cmp.sectorMarks.count == 2 {
                     let e = [0, cmp.sectorMarks[0], cmp.sectorMarks[1], cmp.length]
                     ForEach(0..<3, id: \.self) { i in
@@ -460,11 +481,11 @@ private struct ToolRow: View {
                     }
                 }
                 Button { window.zoom(by: 1 / 0.6) } label: { Image(systemName: "minus.magnifyingglass") }
-                    .buttonStyle(BarButtonStyle()).disabled(focus.range == nil).accessibilityLabel("Riduci")
+                    .buttonStyle(BarButtonStyle()).disabled(focus.range == nil).accessibilityLabel("Zoom out")
                 Button { window.zoom(by: 0.6) } label: { Image(systemName: "plus.magnifyingglass") }
-                    .buttonStyle(BarButtonStyle()).accessibilityLabel("Ingrandisci")
+                    .buttonStyle(BarButtonStyle()).accessibilityLabel("Zoom in")
                 VLine().frame(height: 14).padding(.horizontal, 4)
-                DeskMenuButton("bar.zones", items: { zoneItems(focus) }) { MenuLabel(focus.kind?.title ?? "Evidenzia") }
+                DeskMenuButton("bar.zones", items: { zoneItems(focus) }) { MenuLabel(focus.kind?.title ?? "Highlight") }
                 if let r = focus.range {
                     Text(String(format: "%@ %.0f–%.0f m", focus.label ?? "", r.lowerBound, r.upperBound))
                         .monospacedDigit().foregroundStyle(Theme.dim).lineLimit(1).padding(.leading, 8)
@@ -474,8 +495,8 @@ private struct ToolRow: View {
             if vm.isLoading {
                 ProgressView().controlSize(.mini)
                 Text(vm.status).foregroundStyle(Theme.dim).lineLimit(1)
-                if !vm.selected.isEmpty { Button("Annulla") { vm.cancelComparison() }.buttonStyle(BarButtonStyle()) }
-            } else if let w = vm.comparison?.weatherNote, !window.compact {
+                if !vm.selected.isEmpty { Button("Cancel") { vm.cancelComparison() }.buttonStyle(BarButtonStyle()) }
+            } else if window.hasLapPanes, let w = vm.comparison?.weatherNote, !window.narrow {
                 Text(w).foregroundStyle(Theme.dim).lineLimit(1)
             }
         }
@@ -486,9 +507,32 @@ private struct ToolRow: View {
     }
 }
 
+/// Dove non c'è un giro da ingrandire, la barra dice com'è andata la sessione.
+private struct SessionLine: View {
+    @ObservedObject var vm: ViewModel
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if vm.isRace, let n = vm.lapsBy.values.compactMap({ $0.last?.lap_number }).max() { Text("\(n) laps") }
+            if vm.isRace {
+                ForEach(vm.phases.indices, id: \.self) { i in
+                    let p: NeutralPhase = vm.phases[i]
+                    Text("\(p.kind.title) L\(p.first)–\(p.last)").foregroundStyle(p.kind == .red ? Color.red : Color.yellow)
+                }
+            }
+        }
+        .monospacedDigit()
+        .foregroundStyle(Theme.dim)
+        .lineLimit(1)
+        .padding(.leading, 6)
+        .accessibilityIdentifier("bar.session.line")
+    }
+}
+
 // MARK: - Riga di stato
 
 private struct StatusLine: View {
+    @ObservedObject var window: WindowState
     @ObservedObject var vm: ViewModel
     @ObservedObject var cursor: CursorModel
 
@@ -496,20 +540,25 @@ private struct StatusLine: View {
         HStack(spacing: 12) {
             if let e = vm.errorText {
                 Label(e, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).lineLimit(1)
-                Button("Riprova") { vm.reload() }.buttonStyle(.plain).underline()
-                Button("Chiudi") { vm.errorText = nil }.buttonStyle(.plain).foregroundStyle(Theme.dim)
-            } else if let cmp = vm.comparison, let d = cursor.value {
+                Button("Retry") { vm.reload() }.buttonStyle(.plain).underline()
+                Button("Close") { vm.errorText = nil }.buttonStyle(.plain).foregroundStyle(Theme.dim)
+            } else if window.hasLapPanes, let cmp = vm.comparison, let d = cursor.value {
                 let i = cmp.index(at: d)
                 Text(String(format: "%.0f m", cmp.grid[i]))
-                if let c = cmp.corners.first(where: { ($0.lo...$0.hi).contains(i) }) { Text("Curva \(c.label)") }
-                ForEach(cmp.traces.indices, id: \.self) { k in
+                if let c = cmp.corners.first(where: { ($0.lo...$0.hi).contains(i) }) { Text("T\(c.label)").fontWeight(.semibold) }
+                if cmp.sectorMarks.count == 2 { Text(d < cmp.sectorMarks[0] ? "S1" : d < cmp.sectorMarks[1] ? "S2" : "S3") }
+                // Dove tracce o valori sono già in vista, ripeterli qui è rumore
+                ForEach(window.showsValues ? [] : Array(cmp.traces.indices), id: \.self) { k in
                     let t = cmp.traces[k]
                     Text("\(t.name) \(Int(t.speed[i]))" + (k == 0 ? "" : " " + fmtSigned(t.time[i] - cmp.traces[0].time[i])))
                         .foregroundStyle(t.color)
                 }
             }
+            if vm.errorText == nil, vm.comparison != nil, window.hasTraces, !window.narrow {
+                Text("Drag: zoom · Double-click: whole lap · Right-click: more").foregroundStyle(Theme.faint)
+            }
             Spacer(minLength: 0)
-            Text("OpenF1 · CC BY-NC-SA 4.0 · circuiti MultiViewer · app non ufficiale").foregroundStyle(Theme.faint).lineLimit(1)
+            Text("OpenF1 · CC BY-NC-SA 4.0 · circuits MultiViewer · unofficial app").foregroundStyle(Theme.faint).lineLimit(1)
                 .layoutPriority(-1)
         }
         .font(Theme.small.monospacedDigit())
@@ -530,50 +579,50 @@ struct AppCommands: Commands {
 
     var body: some Commands {
         CommandGroup(after: .newItem) {
-            Button("Apri sessione…") { window?.showSessions = true }.keyboardShortcut("o")
-            Button("Ricarica la sessione") { window?.vm.reload() }.keyboardShortcut("r")
-            Button("Cerca o chiedi…") { window?.showPalette = true }.keyboardShortcut("k")
+            Button("Open session…") { window?.showSessions = true }.keyboardShortcut("o")
+            Button("Reload session") { window?.vm.reload() }.keyboardShortcut("r")
+            Button("Search or ask…") { window?.showPalette = true }.keyboardShortcut("k")
         }
         CommandGroup(replacing: .sidebar) {
-            Button("Navigatore") { window?.showSidebar.toggle() }.keyboardShortcut("s", modifiers: [.command, .option])
-            Button("Ingegnere") { window?.showAssistant.toggle() }.keyboardShortcut("a", modifiers: [.command, .option])
+            Button("Sidebar") { window?.showSidebar.toggle() }.keyboardShortcut("s", modifiers: [.command, .option])
+            Button("Engineer") { window?.showAssistant.toggle() }.keyboardShortcut("a", modifiers: [.command, .option])
         }
-        CommandMenu("Foglio") {
-            Button("Nuovo foglio") { window?.newSheet() }.keyboardShortcut("t")
-            Button("Rinomina il foglio") { window?.renaming = window?.book.current }
-            Button("Ripristina i fogli di partenza") {
+        CommandMenu("Sheet") {
+            Button("New sheet") { window?.newSheet() }.keyboardShortcut("t")
+            Button("Rename sheet") { window?.renaming = window?.book.current }
+            Button("Restore default sheets") {
                 window?.maximised = nil
                 window?.edit { $0 = .standard }
             }
             Divider()
             ForEach(1..<10) { n in
-                Button("Vai al foglio \(n)") {
+                Button("Go to sheet \(n)") {
                     guard let w = window, w.book.sheets.count >= n else { return }
                     w.select(w.book.sheets[n - 1].id)
                 }
                 .keyboardShortcut(KeyEquivalent(Character("\(n)")))
             }
         }
-        CommandMenu("Pannello") {
-            Button("Dividi a destra") { window?.split(nil, .row) }.keyboardShortcut("d")
-            Button("Dividi in basso") { window?.split(nil, .column) }.keyboardShortcut("d", modifiers: [.command, .shift])
-            Button("Condividi il pannello come immagine…") {
+        CommandMenu("Panel") {
+            Button("Split right") { window?.split(nil, .row) }.keyboardShortcut("d")
+            Button("Split down") { window?.split(nil, .column) }.keyboardShortcut("d", modifiers: [.command, .shift])
+            Button("Share panel as image…") {
                 guard let w = window, let p = w.target.flatMap({ w.pane($0) }) else { return }
                 w.share(p)
             }
-            Button("Ingrandisci o riduci il pannello") { window?.toggleMaximised(nil) }.keyboardShortcut(.return, modifiers: [.command, .shift])
-            Button("Chiudi il pannello") { window?.close(nil) }.keyboardShortcut("w", modifiers: [.command, .control])
+            Button("Maximise or restore panel") { window?.toggleMaximised(nil) }.keyboardShortcut(.return, modifiers: [.command, .shift])
+            Button("Close panel") { window?.close(nil) }.keyboardShortcut("w", modifiers: [.command, .control])
         }
-        CommandMenu("Grafico") {
-            Button("Ingrandisci") { window?.zoom(by: 0.6) }.keyboardShortcut("+")
-            Button("Riduci") { window?.zoom(by: 1 / 0.6) }.keyboardShortcut("-")
-            Button("Giro intero") { window?.vm.focus.reset() }.keyboardShortcut("0")
+        CommandMenu("Chart") {
+            Button("Zoom in") { window?.zoom(by: 0.6) }.keyboardShortcut("+")
+            Button("Zoom out") { window?.zoom(by: 1 / 0.6) }.keyboardShortcut("-")
+            Button("Whole lap") { window?.vm.focus.reset() }.keyboardShortcut("0")
             Divider()
-            Button("Usa i giri più veloci") { window?.vm.useFastestLaps() }
+            Button("Use fastest laps") { window?.vm.useFastestLaps() }
         }
         CommandGroup(replacing: .help) {
             // ⌘/ non risulta tra le scorciatoie di sistema; la prova di avvio del runner lo conferma o la fa togliere
-            Button("Come si usa") { window?.desk.panel = .howTo("") }.keyboardShortcut("/")
+            Button("How to use Flowvis") { window?.desk.panel = .howTo("") }.keyboardShortcut("/")
         }
     }
 }

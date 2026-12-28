@@ -3,7 +3,12 @@ import Foundation
 // MARK: - Giri neutralizzati, dai messaggi della direzione gara
 
 struct NeutralPhase: Equatable {
-    enum Kind: String { case safetyCar = "SC", virtual = "VSC", red = "Bandiera rossa" }
+    enum Kind: String {
+        case safetyCar = "SC", virtual = "VSC", red = "Bandiera rossa"
+
+        /// Ciò che si mostra.
+        var title: String { self == .red ? "Red flag" : rawValue }
+    }
     let kind: Kind
     let first: Int                      // giri
     let last: Int

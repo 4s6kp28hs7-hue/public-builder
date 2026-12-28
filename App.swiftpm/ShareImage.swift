@@ -12,9 +12,9 @@ enum ShareFormat: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .portrait: return "Verticale 4:5"
-        case .square: return "Quadrata"
-        case .wide: return "Larga 16:9"
+        case .portrait: return "Portrait 4:5"
+        case .square: return "Square"
+        case .wide: return "Wide 16:9"
         }
     }
 
@@ -72,7 +72,7 @@ struct ShareWindow: View {
     @State private var copied = false
 
     var body: some View {
-        DeskWindow("Condividi: \(pane.kind.title)", id: "share", size: CGSize(width: 560, height: 560), close: { window.desk.panel = nil }) {
+        DeskWindow("Share: \(pane.kind.title)", id: "share", size: CGSize(width: 560, height: 560), close: { window.desk.panel = nil }) {
             VStack(spacing: 0) {
                 bar
                 preview
@@ -102,10 +102,10 @@ struct ShareWindow: View {
                 Image(uiImage: image).resizable().scaledToFit()
                     .overlay(Rectangle().strokeBorder(Theme.line))
                     .padding(12)
-                    .accessibilityLabel("Anteprima dell'immagine")
+                    .accessibilityLabel("Image preview")
                     .accessibilityIdentifier("share.preview")
             } else if failed {
-                PaneNote(text: "Non sono riuscito a creare l'immagine. Prova un altro formato.", kind: .problem)
+                PaneNote(text: "The image could not be created. Try another format.", kind: .problem)
             } else {
                 ProgressView().controlSize(.small)
             }
@@ -117,7 +117,7 @@ struct ShareWindow: View {
         HStack(spacing: 6) {
             Text("PNG, " + format.pixels).font(Theme.small.monospacedDigit()).foregroundStyle(Theme.dim)
             Spacer(minLength: 8)
-            Button(copied ? "Copiata" : "Copia") {
+            Button(copied ? "Copied" : "Copy") {
                 UIPasteboard.general.image = image
                 copied = true
             }
@@ -125,7 +125,7 @@ struct ShareWindow: View {
             .disabled(image == nil)
             .accessibilityIdentifier("share.copy")
             if let file, let image {
-                ShareLink(item: file, preview: SharePreview(vm.sessionTitle, image: Image(uiImage: image))) { Text("Condividi…") }
+                ShareLink(item: file, preview: SharePreview(vm.sessionTitle, image: Image(uiImage: image))) { Text("Share…") }
                     .buttonStyle(BarButtonStyle(on: true))
                     .accessibilityIdentifier("share.send")
             }
@@ -188,7 +188,7 @@ private struct ShareCard: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 BrandName(size: 12)
                 Spacer(minLength: 4)
-                Text("Dati OpenF1, CC BY-NC-SA 4.0 · App non ufficiale, non legata a Formula 1")
+                Text("Data from OpenF1, CC BY-NC-SA 4.0 · Unofficial app, not associated with Formula 1")
                     .font(.system(size: 9)).foregroundStyle(Color(white: 0.6)).lineLimit(1).minimumScaleFactor(0.7)
             }
             .frame(height: 22, alignment: .bottom)
@@ -269,7 +269,7 @@ private struct ShareContent: View {
         return VStack(spacing: 4) {
             Canvas { ctx, s in painter.drawTrack(ctx, MapLayout(cmp: cmp, size: s)) }
             HStack(spacing: 8) {
-                if painter.mode != .dominance { Text("\(painter.mode.title) di \(painter.trace.name)").foregroundStyle(Theme.dim) }
+                if painter.mode != .dominance { Text("\(painter.trace.name) · \(painter.mode.title)").foregroundStyle(Theme.dim) }
                 TrackLegend(cmp: cmp, mode: painter.mode)
             }
             .font(Theme.small)
@@ -298,15 +298,22 @@ private struct ShareContent: View {
                     WeatherTable(weather: c.weather, width: size.width)
                 }
             }
+        case .settori: SectorPane(vm: vm, size: size)
+        case .ritmo: RacePacePane(vm: vm, size: size, options: options, still: true)
+        case .gomme: ShareFit(size: size) { TyrePane(vm: vm, size: size, options: options, still: true) }
+        case .soste: ShareFit(size: size) { StopsPane(vm: vm, size: size, options: options, still: true) }
+        case .previsione: ShareFit(size: size) { ForecastPane(vm: vm, width: size.width, still: true) }
         default: EmptyView()
         }
     }
+
+    private var options: PaneOptions { PaneOptions(on: pane.channels) { _ in } }
 
     private func pace(_ p: PaceAnalysis) -> some View {
         let rows: Int = max(Int(size.height * 0.45 / Theme.row) - 1, 4)
         let stints: [StintInfo] = PacePane.shown(vm, p).flatMap { $0.stints }.filter { $0.laps.count >= 5 }
         return VStack(spacing: 6) {
-            DegradationPlot(stints: stints, fuel: Tune.fuelEffect, still: true)
+            DegradationPlot(stints: stints, fuel: p.fuel, still: true)
             PaceTable(vm: vm, pace: p, width: size.width, limit: rows)
         }
     }
@@ -323,7 +330,7 @@ private struct ShareContent: View {
             LapTableHeader(vm: vm)
             ForEach(shown, id: \.self) { n in LapTableRow(vm: vm, number: n) }
             if shown.count < all.count, let a = shown.first, let b = shown.last {
-                Text("Giri \(a)–\(b) di \(all.last ?? b)").font(Theme.small).foregroundStyle(Theme.dim).frame(height: 18)
+                Text("Laps \(a)–\(b) of \(all.last ?? b)").font(Theme.small).foregroundStyle(Theme.dim).frame(height: 18)
             }
         }
     }

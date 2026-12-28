@@ -18,7 +18,7 @@ enum PlotLane: Hashable {
         }
     }
 
-    static let all: [(id: String, title: String)] = [("speed", Channel.speed.title), ("delta", "Distacco")]
+    static let all: [(id: String, title: String)] = [("speed", Channel.speed.title), ("delta", "Delta")]
         + Channel.allCases.dropFirst().map { ($0.rawValue, $0.title) }
 
     var weight: CGFloat {
@@ -58,7 +58,7 @@ struct PlotModel {
                 let a = min(seen.min() ?? 0, 0)
                 let b = max(seen.max() ?? 0, 0)
                 let pad = max((b - a) * 0.12, 0.03)
-                return Lane(kind: k, title: "Distacco da \(cmp.traces[0].name) · s", series: s,
+                return Lane(kind: k, title: "Delta to \(cmp.traces[0].name) · s", series: s,
                             domain: (a - pad)...(b + pad), stepped: false)
             case .channel(let ch):
                 return Lane(kind: k, title: ch.unit.isEmpty ? ch.title : "\(ch.title) · \(ch.unit)",
@@ -132,7 +132,7 @@ struct TracePlot: View {
                     .accessibilityIdentifier("telemetry.plot")
                     .accessibilityLabel(spoken)
                     .accessibilityAdjustableAction { step(by: $0 == .increment ? 10 : -10) }
-                    .accessibilityAction(named: "Altre azioni") { openMenu(vm.cursor.value ?? 0, CGPoint(x: 200, y: 200)) }
+                    .accessibilityAction(named: "More actions") { openMenu(vm.cursor.value ?? 0, CGPoint(x: 200, y: 200)) }
                 LaneSpots(model: model, geo: geo)
             }
         }
@@ -140,7 +140,7 @@ struct TracePlot: View {
         .clipped()
     }
 
-    private var spoken: String { "Grafico della telemetria: " + cmp.traces.map { $0.fullName }.joined(separator: ", ") }
+    private var spoken: String { "Telemetry chart: " + cmp.traces.map { $0.fullName }.joined(separator: ", ") }
 
     private func step(by n: Int) {
         let r = focus.range ?? 0...cmp.length
@@ -159,7 +159,7 @@ struct TracePlot: View {
                 cursor.value = q
                 if done {
                     cursor.drag = nil
-                    focus.set(min(p, q)...max(p, q), label: "Tratto", length: length)
+                    focus.set(min(p, q)...max(p, q), label: "Stretch", length: length)
                 } else {
                     cursor.drag = min(p, q)...max(p, q)
                 }
@@ -181,27 +181,27 @@ struct TracePlot: View {
         var items: [DeskItem] = []
         if let c = cmp.corners.min(by: { abs($0.distance - d) < abs($1.distance - d) }) {
             let zone: ClosedRange<Double> = cmp.grid[c.lo] - 150...cmp.grid[c.hi] + 150
-            items.append(DeskItem("Ingrandisci la curva \(c.label)") { focus.set(zone, label: "Curva \(c.label)", length: length) })
+            items.append(DeskItem("Zoom to T\(c.label)") { focus.set(zone, label: "Turn \(c.label)", length: length) })
         }
         if cmp.sectorMarks.count == 2 {
             let edges: [Double] = [0, cmp.sectorMarks[0], cmp.sectorMarks[1], length]
             let i: Int = d < edges[1] ? 0 : d < edges[2] ? 1 : 2
-            items.append(DeskItem("Ingrandisci il settore \(i + 1)") { focus.set(edges[i]...edges[i + 1], label: "S\(i + 1)", length: length) })
+            items.append(DeskItem("Zoom to sector \(i + 1)") { focus.set(edges[i]...edges[i + 1], label: "S\(i + 1)", length: length) })
         }
-        items.append(DeskItem("Giro intero", detail: "⌘0", enabled: focus.range != nil) { focus.reset() })
+        items.append(DeskItem("Whole lap", detail: "⌘0", enabled: focus.range != nil) { focus.reset() })
         items.append(.separator)
-        items.append(.submenu("Evidenzia", zoneItems(focus)))
+        items.append(.submenu("Highlight", zoneItems(focus)))
         let others: [Driver] = Array(vm.selected.dropFirst())
-        items.append(.submenu("Riferimento", enabled: !others.isEmpty, vm.selected.map { drv in
+        items.append(.submenu("Reference", enabled: !others.isEmpty, vm.selected.map { drv in
             DeskItem(drv.label, checked: drv == vm.selected.first) { vm.makeReference(drv) }
         }))
         return items
     }
 }
 
-/// Le voci di "Evidenzia", comuni alla barra e al clic destro.
+/// Le voci di "Highlight", comuni alla barra e al clic destro.
 func zoneItems(_ focus: FocusModel) -> [DeskItem] {
-    [DeskItem("Niente", checked: focus.kind == nil) { focus.kind = nil }, .separator]
+    [DeskItem("None", checked: focus.kind == nil) { focus.kind = nil }, .separator]
         + ZoneKind.allCases.map { k in DeskItem(k.title, checked: focus.kind == k) { focus.kind = k } }
 }
 
@@ -321,6 +321,7 @@ struct PlotPainter {
         guard hi > lo else { return }
         var inside = ctx
         inside.clip(to: Path(r.insetBy(dx: 0, dy: -2)))
+        if lane.kind == .delta, lane.series.count == 2 { ahead(inside, lane, r, lo, hi) }
         // Il riferimento si disegna per ultimo: resta sopra gli altri
         for i in lane.series.indices.reversed() {
             if lane.kind == .delta && i == 0 { continue }
@@ -333,8 +334,24 @@ struct PlotPainter {
                 p.addLine(to: CGPoint(x: x, y: geo.y(v[k], lane.domain, r)))
             }
             inside.stroke(p, with: .color(model.cmp.traces[i].color),
-                          style: StrokeStyle(lineWidth: 1.2, lineJoin: .round, dash: model.dashed[i] ? [5, 3] : []))
+                          style: StrokeStyle(lineWidth: lane.kind == .delta ? 1.6 : 1.2, lineJoin: .round, dash: model.dashed[i] ? [5, 3] : []))
         }
+    }
+
+    /// Tra il distacco e lo zero, il colore di chi è davanti in quel punto.
+    private func ahead(_ ctx: GraphicsContext, _ lane: PlotModel.Lane, _ r: CGRect, _ lo: Int, _ hi: Int) {
+        let grid = model.cmp.grid, v = lane.series[1]
+        let zero: CGFloat = geo.y(0, lane.domain, r)
+        var area = Path()
+        area.move(to: CGPoint(x: geo.x(grid[lo]), y: zero))
+        for k in lo...hi { area.addLine(to: CGPoint(x: geo.x(grid[k]), y: geo.y(v[k], lane.domain, r))) }
+        area.addLine(to: CGPoint(x: geo.x(grid[hi]), y: zero))
+        area.closeSubpath()
+        var above = ctx, below = ctx
+        above.clip(to: Path(CGRect(x: r.minX, y: r.minY - 2, width: r.width, height: max(zero - r.minY + 2, 0))))
+        below.clip(to: Path(CGRect(x: r.minX, y: zero, width: r.width, height: max(r.maxY + 2 - zero, 0))))
+        above.fill(area, with: .color(model.cmp.traces[0].color.opacity(0.14)))      // positivo: l'altro è più lento
+        below.fill(area, with: .color(model.cmp.traces[1].color.opacity(0.14)))
     }
 
     /// Indizi di clipping: una barra per pilota in fondo alla velocità, più chiara se tocca una curva.

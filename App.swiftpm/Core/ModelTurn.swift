@@ -132,7 +132,7 @@ extension ProviderEndpoint {
     }
 
     /// Qui non c'è un campo per dire che lo strumento ha fallito: lo dice il testo.
-    private static func plain(_ r: ToolReply) -> String { r.failed ? "Errore: " + r.text : r.text }
+    private static func plain(_ r: ToolReply) -> String { r.failed ? "Error: " + r.text : r.text }
 
     // MARK: Domanda
 

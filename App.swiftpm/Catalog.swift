@@ -5,13 +5,10 @@ import Foundation
 extension Session {
     var title: String {
         let n = session_name
-        if n.hasPrefix("Practice ") { return "Prove libere " + n.dropFirst(9) }
-        if n.hasPrefix("Day ") { return "Test, giorno " + n.dropFirst(4) }
+        if n.hasPrefix("Day ") { return "Test day " + n.dropFirst(4) }
         switch n {
-        case "Qualifying": return "Qualifica"
-        case "Race": return "Gara"
-        case "Sprint": return "Sprint"
-        case "Sprint Qualifying", "Sprint Shootout": return "Qualifica sprint"
+        case "Sprint Qualifying": return "Sprint qualifying"
+        case "Sprint Shootout": return "Sprint shootout"
         default: return n
         }
     }

@@ -8,11 +8,11 @@ enum ChronicleKind: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .control: return "Direzione"
-        case .flag: return "Bandiere"
-        case .blue: return "Blu"
-        case .pit: return "Soste"
-        case .overtake: return "Sorpassi"
+        case .control: return "Control"
+        case .flag: return "Flags"
+        case .blue: return "Blue"
+        case .pit: return "Pit stops"
+        case .overtake: return "Overtakes"
         case .radio: return "Radio"
         }
     }
@@ -95,14 +95,14 @@ enum ReplayLoad {
             async let drivers: [Driver] = API.get("/drivers" + key)
             async let laps = API.raw("/laps" + key)
             async let circuit = loadCircuit(s.circuit_key, year)
-            async let position = part("posizioni in classifica", "/position" + key)
-            async let intervals = part("distacchi", isRace ? "/intervals" + key : nil)
-            async let pit = part("soste", "/pit" + key)
-            async let stints = part("gomme", "/stints" + key)
-            async let control = part("direzione gara", "/race_control" + key)
-            async let weather = part("meteo", "/weather" + key)
-            async let radio = part("radio", "/team_radio" + key)
-            async let overtakes = part("sorpassi", isRace ? "/overtakes" + key : nil)
+            async let position = part("positions", "/position" + key)
+            async let intervals = part("gaps", isRace ? "/intervals" + key : nil)
+            async let pit = part("pit stops", "/pit" + key)
+            async let stints = part("tyres", "/stints" + key)
+            async let control = part("race control", "/race_control" + key)
+            async let weather = part("weather", "/weather" + key)
+            async let radio = part("team radio", "/team_radio" + key)
+            async let overtakes = part("overtakes", isRace ? "/overtakes" + key : nil)
 
             let list = try await drivers
             let lapData = try await laps
@@ -123,8 +123,8 @@ enum ReplayLoad {
             let out = try await work.value
             try Task.checkCancellation()
             return out
-        } catch let e as APIError where e.message.hasPrefix("Sessione in corso") {
-            throw APIError(message: "Mentre si corre OpenF1 dà i dati solo a chi ha un account. Il replay si apre circa mezz'ora dopo la fine della sessione.")
+        } catch let e as APIError where e.message.hasPrefix("Session in progress") {
+            throw APIError(message: "During a session OpenF1 gives data only to account holders. The replay opens about half an hour after the session ends.")
         }
     }
 
@@ -177,21 +177,21 @@ enum ReplayLoad {
             var i = new(kind(of: m), m.driver, m.text)
             i.flag = m.flag ?? (m.category == "SafetyCar" ? "SC" : nil)
             return i
-        case .pitIn(let d, _): return new(.pit, d, "entra ai box")
+        case .pitIn(let d, _): return new(.pit, d, "enters the pits")
         case .pitOut(let d, let lane, let stop):
-            var t = "esce dai box"
-            if let stop { t += String(format: " · fermo %.1f s", stop) }
-            if let lane, lane < 600 { t += String(format: " · corsia %.1f s", lane) }
+            var t = "leaves the pits"
+            if let stop { t += String(format: " · stationary %.1f s", stop) }
+            if let lane, lane < 600 { t += String(format: " · pit lane %.1f s", lane) }
             return new(.pit, d, t)
         case .tyre(let d, let stint, let compound, let age) where stint > 1:
             guard let name = tyreName(compound) else { return nil }
-            let used = age.map { $0 == 0 ? ", nuove" : $0 == 1 ? ", usate 1 giro" : ", usate \($0) giri" } ?? ""
-            return new(.pit, d, "gomme " + name + used)
+            let used = age.map { $0 == 0 ? ", new" : $0 == 1 ? ", 1 lap old" : ", \($0) laps old" } ?? ""
+            return new(.pit, d, name + " tyres" + used)
         case .overtake(let d, let over, let place):
             let other = drivers[over]?.label ?? "#\(over)"
-            return new(.overtake, d, "passa \(other)" + (place.map { ", ora \($0)º" } ?? ""))
+            return new(.overtake, d, "passes \(other)" + (place.map { " for P\($0)" } ?? ""))
         case .radio(let d, let url):
-            var i = new(.radio, d, "messaggio radio")
+            var i = new(.radio, d, "radio message")
             i.url = url
             return i
         default: return nil
@@ -208,8 +208,8 @@ enum ReplayLoad {
         case "SOFT": return "soft"
         case "MEDIUM": return "medium"
         case "HARD": return "hard"
-        case "INTERMEDIATE": return "intermedie"
-        case "WET": return "da bagnato"
+        case "INTERMEDIATE": return "intermediate"
+        case "WET": return "wet"
         default: return nil
         }
     }

@@ -21,13 +21,13 @@ struct Navigator: View {
         let drivers: [Driver] = covered ? vm.drivers.sorted { $0.driver_number < $1.driver_number } : vm.drivers
         return ScrollView {
             LazyVStack(spacing: 0) {
-                NavTitle(title: "A confronto", detail: vm.selected.isEmpty ? "" : "\(vm.selected.count) di \(Tune.maxTelemetryDrivers)")
-                if vm.selected.isEmpty { PaneNote(text: vm.session == nil ? "Apri una sessione con ⌘O." : "Fai clic su un pilota qui sotto.") }
+                NavTitle(title: "Comparing", detail: vm.selected.isEmpty ? "" : "\(vm.selected.count) of \(Tune.maxTelemetryDrivers)")
+                if vm.selected.isEmpty { PaneNote(text: vm.session == nil ? "Open a session with ⌘O." : "Click a driver below.") }
                 // Identificativi diversi nei due elenchi: con gli stessi SwiftUI fa sparire delle righe
                 ForEach(Array(vm.selected.enumerated()), id: \.element.comparedID) { i, d in
                     ComparedRow(vm: vm, driver: d, index: i, width: width, covered: covered)
                 }
-                NavTitle(title: "Piloti", detail: covered ? "tempi coperti" : "giro migliore")
+                NavTitle(title: "Drivers", detail: covered ? "times hidden" : "best lap")
                 ForEach(Array(drivers.enumerated()), id: \.element.id) { i, d in
                     DriverRow(window: window, vm: vm, driver: d, place: i + 1, width: width, covered: covered)
                 }
@@ -70,7 +70,7 @@ private struct ComparedRow: View {
     private func time(_ d: Driver) -> Double? { vm.chosenLap[d.driver_number].flatMap { vm.lap($0, of: d)?.lap_duration } }
 
     private var gap: String {
-        guard index > 0 else { return "rif." }
+        guard index > 0 else { return "ref." }
         guard let t = time(driver), let r = vm.selected.first.flatMap(time) else { return "–" }
         return fmtSigned(t - r)
     }
@@ -80,18 +80,18 @@ private struct ComparedRow: View {
             DriverSwatch(vm: vm, driver: driver, color: vm.color(for: driver))
             Text(driver.label).fontWeight(.bold).foregroundStyle(vm.color(for: driver)).frame(width: 30, alignment: .leading)
             if !covered {
-                DeskMenuButton("lap.\(driver.label)", items: laps) { MenuLabel("G\(lap ?? 0)") }
+                DeskMenuButton("lap.\(driver.label)", items: laps) { MenuLabel("L\(lap ?? 0)") }
                 if width >= 210, let n = lap { TyreLetter(compound: vm.compound(lap: n, of: driver)) }
             }
             Spacer(minLength: 2)
             if !covered {
-                Text(time(driver).map(fmtLap) ?? "–").foregroundStyle(Theme.text)
-                if width >= 226 { Text(gap).foregroundStyle(Theme.dim).frame(width: 44, alignment: .trailing) }
+                Text(time(driver).map(fmtLap) ?? "–").foregroundStyle(Theme.text).fixedSize()
+                if width >= 244 { Text(gap).foregroundStyle(Theme.dim).frame(width: 44, alignment: .trailing) }
             }
             Button { vm.toggle(driver) } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).frame(width: 18, height: 20).contentShape(Rectangle()) }
                 .buttonStyle(.plain)
                 .foregroundStyle(Theme.dim)
-                .accessibilityLabel("Togli \(driver.label)")
+                .accessibilityLabel("Remove \(driver.label)")
                 .accessibilityIdentifier("remove.\(driver.label)")
         }
         .lineLimit(1)
@@ -105,13 +105,13 @@ private struct ComparedRow: View {
     private func laps() -> [DeskItem] {
         let best: Int? = vm.fastest(driver)?.lap_number
         let list: [Lap] = vm.lapsBy[driver.driver_number] ?? []
-        var out: [DeskItem] = [DeskItem("Il più veloce", detail: best.map { "G\($0)" } ?? "", enabled: best != nil) {
+        var out: [DeskItem] = [DeskItem("Fastest", detail: best.map { "L\($0)" } ?? "", enabled: best != nil) {
             if let best { vm.chooseLap(driver, best) }
         }, .separator]
         for l in list {
             let tyre: String = vm.compound(lap: l.lap_number, of: driver).map { "  " + String(normCompound($0).prefix(1)) } ?? ""
-            let note: String = vm.isDeleted(l, driver) ? "  cancellato" : l.is_pit_out_lap == true ? "  uscita" : ""
-            out.append(DeskItem("Giro \(l.lap_number)\(tyre)\(note)", detail: fmtLap(l.lap_duration ?? 0), checked: l.lap_number == lap) {
+            let note: String = vm.isDeleted(l, driver) ? "  deleted" : l.is_pit_out_lap == true ? "  out lap" : ""
+            out.append(DeskItem("Lap \(l.lap_number)\(tyre)\(note)", detail: fmtLap(l.lap_duration ?? 0), checked: l.lap_number == lap) {
                 vm.chooseLap(driver, l.lap_number)
             })
         }
@@ -141,7 +141,7 @@ private struct DriverRow: View {
 
     private func spoken(_ best: Lap?) -> String {
         let name: String = driver.full_name ?? driver.label
-        return covered ? name : "\(place), \(name), \(best?.lap_duration.map(fmtLap) ?? "nessun giro valido")"
+        return covered ? name : "\(place), \(name), \(best?.lap_duration.map(fmtLap) ?? "no valid lap")"
     }
 
     private var gap: String {
@@ -153,7 +153,7 @@ private struct DriverRow: View {
     private func face(_ best: Lap?) -> some View {
         HStack(spacing: 5) {
             Text(covered ? "\(driver.driver_number)" : "\(place)").foregroundStyle(Theme.dim).frame(width: 16, alignment: .trailing)
-            Rectangle().fill(vm.selected.contains(driver) ? vm.color(for: driver) : Color(hex: driver.team_colour)).frame(width: 3, height: 12)
+            Rectangle().fill(vm.color(for: driver)).frame(width: 3, height: 12)
             Text(driver.label).fontWeight(.semibold).foregroundStyle(Theme.text).frame(width: 32, alignment: .leading)
             if width >= 320 { Text(driver.full_name ?? "").foregroundStyle(Theme.dim).frame(maxWidth: .infinity, alignment: .leading) }
             if !covered, width >= 200, let best { TyreLetter(compound: vm.compound(lap: best.lap_number, of: driver)) }
@@ -172,8 +172,8 @@ private struct DriverRow: View {
         var out: [DeskItem] = driverMenu(vm, driver)
         if window.assistant.isConnected && !covered {
             out.append(.separator)
-            out.append(DeskItem("Chiedi del suo giro migliore", icon: nil) {
-                window.assistant.ask("Che cosa si vede nel giro migliore di \(driver.full_name ?? driver.label), rispetto al più veloce della sessione?")
+            out.append(DeskItem("Ask about the best lap", icon: nil) {
+                window.assistant.ask("What does \(driver.full_name ?? driver.label)'s best lap show, compared with the fastest of the session?")
             })
         }
         return out

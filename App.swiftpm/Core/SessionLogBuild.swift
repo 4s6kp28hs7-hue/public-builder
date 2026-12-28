@@ -376,16 +376,16 @@ private struct SessionBuilder {
 
     private func markers(_ events: [SessionEvent], _ phases: [StatusSpan], _ visits: [PitVisit], _ end: Double) -> [TimelineMarker] {
         typealias Draft = (kind: TimelineMarker.Kind, from: Double, to: Double, driver: Int?, text: String)
-        var out: [Draft] = [(.start, start, start, nil, isRace ? "Partenza" : "Via libera")]
+        var out: [Draft] = [(.start, start, start, nil, isRace ? "Start" : "Green light")]
         for p in phases {
             let to = max(p.from, min(p.to, end))
             switch p.status {
             case .safetyCar: out.append((.safetyCar, p.from, to, nil, "Safety car"))
-            case .virtualSafetyCar: out.append((.virtualSafetyCar, p.from, to, nil, "Safety car virtuale"))
-            case .red: out.append((.red, p.from, to, nil, "Bandiera rossa"))
+            case .virtualSafetyCar: out.append((.virtualSafetyCar, p.from, to, nil, "Virtual safety car"))
+            case .red: out.append((.red, p.from, to, nil, "Red flag"))
             case .finished:
-                out.append((.finish, p.from, p.from, nil, "Bandiera a scacchi"))
-                if !isRace, p.to < end { out.append((.start, p.to, p.to, nil, "Via libera")) }
+                out.append((.finish, p.from, p.from, nil, "Chequered flag"))
+                if !isRace, p.to < end { out.append((.start, p.to, p.to, nil, "Green light")) }
             case .green, .yellow: break
             }
         }
@@ -394,7 +394,7 @@ private struct SessionBuilder {
         func close(_ t: Double) {
             guard let o = opened else { return }
             let s = o.sectors.sorted().map(String.init).joined(separator: ", ")
-            out.append((.yellow, o.from, t, nil, s.isEmpty ? "Bandiera gialla" : "Bandiera gialla, settori \(s)"))
+            out.append((.yellow, o.from, t, nil, s.isEmpty ? "Yellow flag" : "Yellow flag, \(o.sectors.count == 1 ? "sector" : "sectors") \(s)"))
             opened = nil
         }
         for m in messages where m.time >= start {
@@ -413,7 +413,7 @@ private struct SessionBuilder {
         if isRace {
             for v in visits {
                 guard let e = v.entry, let x = v.exit, x >= start else { continue }
-                out.append((.pit, e, x, v.driver, "Sosta ai box"))     // la durata si sa solo all'uscita: è in pitOut
+                out.append((.pit, e, x, v.driver, "Pit stop"))     // la durata si sa solo all'uscita: è in pitOut
             }
         }
         // Un sorpasso su chi è ai box, o dopo la bandiera a scacchi, è solo un aggiornamento della classifica.
@@ -423,7 +423,7 @@ private struct SessionBuilder {
             case .overtake(let d, let o, let place):
                 let inPit = visits.contains { $0.driver == o && ($0.entry ?? .infinity) <= e.time && e.time <= ($0.exit ?? .infinity) + 5 }
                 if e.time <= finish, !inPit {
-                    out.append((.overtake, e.time, e.time, d, place.map { "\(d) passa \(o), è \($0)º" } ?? "\(d) passa \(o)"))
+                    out.append((.overtake, e.time, e.time, d, place.map { "\(d) passes \(o) for P\($0)" } ?? "\(d) passes \(o)"))
                 }
             case .radio(let d, _): out.append((.radio, e.time, e.time, d, "Radio"))
             default: break
@@ -600,7 +600,7 @@ enum FeedRows {
         let keys: [[UInt8]]
         var i = 0
 
-        var broken: FeedError { FeedError(text: "JSON non valido al byte \(i)") }
+        var broken: FeedError { FeedError(text: "Invalid JSON at byte \(i)") }
 
         mutating func run(_ row: (FeedRow) -> Void) throws {
             space()
@@ -608,7 +608,7 @@ enum FeedRows {
                 // OpenF1 risponde {"detail":"No results found."} quando non c'è nulla: è un elenco vuoto. Altro è un errore vero.
                 let head = String(decoding: b.prefix(300), as: UTF8.self)
                 if head.contains("No results found") { return }
-                throw FeedError(text: peek == 123 ? head : "JSON non valido: manca l'elenco")
+                throw FeedError(text: peek == 123 ? head : "Invalid JSON: no list found")
             }
             i += 1
             space()

@@ -49,12 +49,12 @@ enum ReplayTint {
 extension TrackStatus {
     var title: String {
         switch self {
-        case .green: return "Pista libera"
-        case .yellow: return "Bandiera gialla"
-        case .safetyCar: return "Safety Car"
+        case .green: return "Track clear"
+        case .yellow: return "Yellow flag"
+        case .safetyCar: return "Safety car"
         case .virtualSafetyCar: return "VSC"
-        case .red: return "Bandiera rossa"
-        case .finished: return "Finita"
+        case .red: return "Red flag"
+        case .finished: return "Finished"
         }
     }
 }
@@ -62,7 +62,7 @@ extension TrackStatus {
 enum ReplayText {
     @MainActor private static let formatter: DateFormatter = {
         let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
+        f.locale = Locale(identifier: "en_GB")
         f.dateFormat = "HH:mm:ss"
         return f
     }()
@@ -74,7 +74,7 @@ enum ReplayText {
     static func gap(_ g: GapValue?) -> String? {
         switch g {
         case .seconds(let s)?: return String(format: "%+.3f", s)
-        case .laps(let n)?: return n == 1 ? "+1 giro" : "+\(n) giri"
+        case .laps(let n)?: return n == 1 ? "+1 lap" : "+\(n) laps"
         case nil: return nil
         }
     }
@@ -112,9 +112,9 @@ private struct ReplayStart: View {
             case .loading: loading
             case .failed(let e):
                 Text(e).foregroundStyle(ReplayTint.orange)
-                start("Riprova")
+                start("Retry")
             default:
-                if vm.session == nil { Text("Apri una sessione con ⌘O.") } else { start("Avvia il replay") }
+                if vm.session == nil { Text("Open a session with ⌘O.") } else { start("Start replay") }
             }
         }
         .font(Theme.body)
@@ -127,8 +127,8 @@ private struct ReplayStart: View {
     private var loading: some View {
         HStack(spacing: 6) {
             ProgressView().controlSize(.mini)
-            Text("Preparo il replay…").foregroundStyle(.secondary)
-            Button("Annulla") { replay.close() }
+            Text("Preparing the replay…").foregroundStyle(.secondary)
+            Button("Cancel") { replay.close() }
                 .buttonStyle(BarButtonStyle())
                 .accessibilityIdentifier("\(id).cancel")
         }
@@ -152,7 +152,7 @@ struct ReplayInfoLine: View {
     var body: some View {
         HStack(spacing: 10) {
             ReplayStatusChip(state: state)
-            if let l = state.lap { Text("Giro \(l)" + (total.map { " di \($0)" } ?? "")).fontWeight(.semibold).fixedSize() }
+            if let l = state.lap { Text("Lap \(l)" + (total.map { " of \($0)" } ?? "")).fontWeight(.semibold).fixedSize() }
             if let w = state.weather { Text(Self.weather(w)).foregroundStyle(.secondary) }
             Spacer(minLength: 0)
         }
@@ -164,10 +164,10 @@ struct ReplayInfoLine: View {
 
     private static func weather(_ w: WeatherReading) -> String {
         var p: [String] = []
-        if let v = w.air { p.append(String(format: "aria %.0f°", v)) }
-        if let v = w.track { p.append(String(format: "pista %.0f°", v)) }
-        if let v = w.wind { p.append(String(format: "vento %.1f m/s", v)) }
-        if w.rain == true { p.append("pioggia") }
+        if let v = w.air { p.append(String(format: "air %.0f°C", v)) }
+        if let v = w.track { p.append(String(format: "track %.0f°C", v)) }
+        if let v = w.wind { p.append(String(format: "wind %.1f m/s", v)) }
+        if w.rain == true { p.append("rain") }
         return p.joined(separator: " · ")
     }
 }
@@ -186,7 +186,7 @@ struct ReplayStatusChip: View {
     private var title: String {
         guard state.status == .yellow, !state.yellowSectors.isEmpty else { return state.status.title }
         let list = state.yellowSectors.sorted().map { String($0) }.joined(separator: ", ")
-        return "Gialla, settori \(list)"
+        return "Yellow, \(state.yellowSectors.count == 1 ? "sector" : "sectors") \(list)"
     }
 }
 

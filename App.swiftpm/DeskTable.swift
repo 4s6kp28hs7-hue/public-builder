@@ -34,6 +34,7 @@ struct DeskRow: Identifiable {
     let cells: [DeskCell]
     var on = false
     var tint = Color.accentColor
+    var near = false                    // sotto il cursore comune
     var spoken: String?                 // per VoiceOver, se le celle non bastano
     var menu: (() -> [DeskItem])?
     var action: (() -> Void)?
@@ -164,7 +165,8 @@ struct DeskTableRow: View {
         }
         .padding(.horizontal, DeskTableLayout.pad)
         .frame(height: Theme.row)
-        .background(Color.white.opacity(odd ? 0.022 : 0))
+        .background(Color.white.opacity(row.near ? 0.07 : odd ? 0.022 : 0))
+        .overlay(alignment: .leading) { if row.near { Rectangle().fill(Color.white).frame(width: 2) } }
     }
 }
 
@@ -186,13 +188,13 @@ private struct DeskCellView: View {
         }
         .font(Theme.small.monospacedDigit())
         .frame(width: width, alignment: leading ? .leading : .trailing)
-        .background(alignment: .leading) { fill }
+        .background(alignment: .bottomLeading) { fill }
     }
 
     @ViewBuilder
     private var fill: some View {
         if let b = cell.bar {
-            Rectangle().fill(Color.white.opacity(0.10)).frame(width: max(width * CGFloat(min(max(b, 0), 1)), 1), height: 14)
+            Rectangle().fill(Color.white.opacity(0.35)).frame(width: max(width * CGFloat(min(max(b, 0), 1)), 1), height: 2).offset(y: 3)
         }
     }
 }
@@ -243,12 +245,12 @@ func bestIndex(_ vals: [Double?], lower: Bool) -> Int? {
 func driverMenu(_ vm: ViewModel, _ d: Driver, lap: Int? = nil) -> [DeskItem] {
     let on: Bool = vm.selected.contains(d)
     var out: [DeskItem] = [.title(d.full_name ?? d.label)]
-    out.append(DeskItem(on ? "Togli dal confronto" : "Aggiungi al confronto", enabled: on || vm.fastest(d) != nil) { vm.toggle(d) })
-    out.append(DeskItem("Solo \(d.label)", enabled: vm.fastest(d) != nil) { vm.solo(d) })
-    out.append(DeskItem("Usa come riferimento", checked: vm.selected.first == d, enabled: on) { vm.makeReference(d) })
+    out.append(DeskItem(on ? "Remove from comparison" : "Add to comparison", enabled: on || vm.fastest(d) != nil) { vm.toggle(d) })
+    out.append(DeskItem("Only \(d.label)", enabled: vm.fastest(d) != nil) { vm.solo(d) })
+    out.append(DeskItem("Use as reference", checked: vm.selected.first == d, enabled: on) { vm.makeReference(d) })
     if let lap {
         out.append(.separator)
-        out.append(DeskItem("Apri il giro \(lap) nelle tracce", enabled: vm.lap(lap, of: d) != nil) {
+        out.append(DeskItem("Open lap \(lap) in the traces", enabled: vm.lap(lap, of: d) != nil) {
             Task { await vm.analyzeLap(driver: d, lap: lap) }
         })
     }

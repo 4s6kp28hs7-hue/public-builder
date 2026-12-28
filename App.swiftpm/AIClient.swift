@@ -59,7 +59,7 @@ enum AIClient {
 
     /// I modelli che si possono usare qui, letti dal fornitore: i nomi cambiano.
     static func models(_ e: ProviderEndpoint, key: String?) async throws -> [AIModel] {
-        var failure: Error = AIFailure(status: 0, message: "\(e.provider.title) non ha dato un elenco di modelli leggibile.")
+        var failure: Error = AIFailure(status: 0, message: "\(e.provider.title) did not return a readable list of models.")
         for c in e.modelCalls(key: key) {
             do {
                 let (data, response) = try await session.data(for: request(c, timeout: 30), delegate: still)
@@ -71,8 +71,8 @@ enum AIClient {
                 guard let all = AIModel.list(data, provider: e.provider) else { continue }
                 let usable = all.filter { $0.tools != false }
                 if usable.isEmpty {
-                    throw AIFailure(status: 0, message: all.isEmpty ? "\(e.provider.title) non ha modelli disponibili."
-                                    : "Nessun modello di \(e.provider.title) può usare gli strumenti, che servono per leggere i dati.")
+                    throw AIFailure(status: 0, message: all.isEmpty ? "\(e.provider.title) has no models available."
+                                    : "No \(e.provider.title) model can use tools, which are needed to read the data.")
                 }
                 return usable
             } catch let error as URLError {
@@ -102,7 +102,7 @@ enum AIClient {
                              _ history: [[String: Any]], _ encrypted: Bool, _ timeout: Double,
                              _ onEvent: @MainActor (ClaudeStream.Event) -> Void) async throws -> ModelTurn {
         guard let c = e.ask(key: key, model: model, system: system, tools: tools, history: history, encrypted: encrypted) else {
-            throw AIFailure(status: 0, message: "Indirizzo non valido.")
+            throw AIFailure(status: 0, message: "Invalid address.")
         }
         let (bytes, response) = try await session.bytes(for: request(c, timeout: timeout), delegate: still)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -117,19 +117,19 @@ enum AIClient {
             if reader.finished { break }
         }
         try Task.checkCancellation()
-        guard reader.complete else { throw AIFailure(status: 0, message: "La risposta si è interrotta a metà.") }
+        guard reader.complete else { throw AIFailure(status: 0, message: "The reply was cut off midway.") }
         return reader.turn
     }
 
     private static func readable(_ error: URLError, _ e: ProviderEndpoint) -> Error {
         if error.code == .cancelled { return CancellationError() }
         if e.isLocal {
-            return AIFailure(status: 0, message: "\(e.host) non risponde. Controlla che il server sia acceso e aperto alla rete, che i due dispositivi siano sulla stessa rete e che l'app abbia il permesso “Rete locale” nelle Impostazioni; se il permesso è stato chiesto adesso, riprova.")
+            return AIFailure(status: 0, message: "\(e.host) is not responding. Check that the server is on and open to the network, that both devices are on the same network and that the app has the “Local Network” permission in Settings; if you have just been asked for the permission, try again.")
         }
         switch error.code {
-        case .notConnectedToInternet, .networkConnectionLost: return AIFailure(status: 0, message: "Non c'è connessione a internet.")
-        case .timedOut: return AIFailure(status: 0, message: "\(e.provider.title) non risponde: riprova tra poco.")
-        default: return AIFailure(status: 0, message: "\(e.provider.title) non è raggiungibile. \(AIFailure.clean(error.localizedDescription, key: nil))")
+        case .notConnectedToInternet, .networkConnectionLost: return AIFailure(status: 0, message: "There is no internet connection.")
+        case .timedOut: return AIFailure(status: 0, message: "\(e.provider.title) is not responding: try again shortly.")
+        default: return AIFailure(status: 0, message: "\(e.provider.title) cannot be reached. \(AIFailure.clean(error.localizedDescription, key: nil))")
         }
     }
 }

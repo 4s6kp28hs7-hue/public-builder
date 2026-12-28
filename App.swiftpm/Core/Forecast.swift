@@ -21,9 +21,32 @@ enum ForecastEvidence: String, CaseIterable {
     case grid = "Griglia"
     case longRun = "Passo dei long run"
     case recentRaces = "Passo delle ultime gare"
+
+    /// Ciò che si mostra.
+    var title: String {
+        switch self {
+        case .practice: return "Ideal lap in practice"
+        case .recentQualifying: return "Recent qualifying"
+        case .lastSession: return "Time in the last session"
+        case .grid: return "Grid"
+        case .longRun: return "Long run pace"
+        case .recentRaces: return "Pace in recent races"
+        }
+    }
 }
 
-enum ForecastTrust: String { case normal = "Normale", limited = "Limitata", unreliable = "Non affidabile" }
+enum ForecastTrust: String {
+    case normal = "Normale", limited = "Limitata", unreliable = "Non affidabile"
+
+    /// Ciò che si mostra.
+    var title: String {
+        switch self {
+        case .normal: return "Normal"
+        case .limited: return "Limited"
+        case .unreliable: return "Unreliable"
+        }
+    }
+}
 
 /// Che cosa si sa del fine settimana e che cambia quanto fidarsi.
 struct ForecastSetting: Equatable {
@@ -32,7 +55,12 @@ struct ForecastSetting: Equatable {
 }
 
 struct ForecastReport: Equatable {
-    enum Kind: String { case qualifying = "Qualifica", race = "Gara" }
+    enum Kind: String {
+        case qualifying = "Qualifica", race = "Gara"
+
+        /// Ciò che si mostra.
+        var title: String { self == .race ? "Race" : "Qualifying" }
+    }
     let kind: Kind
     let version: String
     let model: [ForecastLine]
@@ -91,13 +119,13 @@ enum Forecast {
             model.errors.isEmpty ? scores : scores.map { $0 + model.errors[rng.index(model.errors.count)] }
         }
         let last = entries.map { $0.lastBest ?? .infinity }
-        var limits = ["Carburante, motore e impegno nelle libere non si conoscono", "Errori e bandiere non si prevedono"]
-        if setting.isSprint { limits.append("Con la sprint c'è una sola sessione di libere") }
+        var limits = ["Fuel, engine modes and effort in practice are unknown", "Mistakes and flags cannot be predicted"]
+        if setting.isSprint { limits.append("A sprint weekend has only one practice session") }
         return ForecastReport(
             kind: .qualifying, version: version, model: lines,
             baseline: baseline(entries.map(\.driver), last, strength: model.baselineStrength, retirement: 0,
                                missing: entries.map { $0.lastBest == nil ? [.lastSession] : [] }, count: simulations),
-            baselineName: "Ordine dell'ultima sessione",
+            baselineName: "Last session order",
             used: [(ForecastEvidence.practice, entries.contains { $0.practiceIdeal != nil }),
                    (.recentQualifying, entries.contains { !$0.recentGaps.isEmpty })].filter(\.1).map(\.0),
             limits: limits + weather(setting), trust: trust(setting, missing: missing, of: 2), proof: proof)
@@ -128,15 +156,15 @@ enum Forecast {
         let lines = simulate(entries.map(\.driver), order: strength.map { -$0 }, missing: missing, count: simulations) { rng in
             strength.map { finish($0, model.retirement, &rng) }
         }
-        var limits = ["Safety car, guasti, contatti e strategie non sono nel modello",
-                      "Il ritiro ha la stessa probabilità per tutti", "Carburante dei long run ignoto"]
-        if setting.isSprint { limits.append("Con la sprint c'è una sola sessione di libere") }
+        var limits = ["Safety cars, failures, contact and strategy are not in the model",
+                      "Retirement is equally likely for everyone", "Fuel load in long runs is unknown"]
+        if setting.isSprint { limits.append("A sprint weekend has only one practice session") }
         return ForecastReport(
             kind: .race, version: version, model: lines,
             baseline: baseline(entries.map(\.driver), entries.map { $0.grid.map(Double.init) ?? .infinity },
                                strength: model.baselineStrength, retirement: model.retirement,
                                missing: entries.map { $0.grid == nil ? [.grid] : [] }, count: simulations),
-            baselineName: "Ordine di griglia",
+            baselineName: "Grid order",
             used: [(ForecastEvidence.grid, entries.contains { $0.grid != nil }), (.longRun, entries.contains { $0.longRun != nil }),
                    (.recentRaces, entries.contains { !$0.recentPace.isEmpty })].filter(\.1).map(\.0),
             limits: limits + weather(setting), trust: trust(setting, missing: missing, of: 3), proof: proof)
@@ -199,7 +227,7 @@ enum Forecast {
     }
 
     private static func weather(_ s: ForecastSetting) -> [String] {
-        s.isWet ? ["Pista bagnata: il modello è tarato sull'asciutto"] : []
+        s.isWet ? ["Wet track: the model is tuned for dry running"] : []
     }
 
     private static func trust(_ s: ForecastSetting, missing: [[ForecastEvidence]], of kinds: Int) -> ForecastTrust {

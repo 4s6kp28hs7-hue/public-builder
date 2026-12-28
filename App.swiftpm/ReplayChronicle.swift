@@ -9,7 +9,7 @@ struct ChroniclePane: View {
 
     var body: some View {
         ReplayGate(window: window, replay: replay, id: "chronicle",
-                   text: "Che cosa succede, in ordine: direzione gara, bandiere, soste, sorpassi, radio.") {
+                   text: "What happens, in order: race control, flags, pit stops, overtakes, team radio.") {
             GeometryReader { g in
                 VStack(spacing: 0) {
                     ChronicleFilter(saved: $saved, short: g.size.width < 480)
@@ -92,7 +92,7 @@ private struct ChronicleList: View {
         let rows: [ChronicleItem] = replay.items.prefix(seen).filter { kinds.contains($0.kind) }.reversed()
         ScrollView {
             LazyVStack(spacing: 0) {
-                if rows.isEmpty { Text("Ancora niente.").foregroundStyle(.secondary).padding(8) }
+                if rows.isEmpty { Text("Nothing yet.").foregroundStyle(.secondary).padding(8) }
                 ForEach(rows) { row($0) }
             }
         }
@@ -106,7 +106,7 @@ private struct ChronicleList: View {
                 ChronicleLine(item: i, name: i.driver.map { replay.label($0) }, tint: i.driver.map { replay.tint($0, vm) } ?? .gray)
             }
             .buttonStyle(RowButtonStyle())
-            .help("Porta il replay a questo istante")
+            .help("Take the replay to this moment")
             .accessibilityIdentifier("chronicle.row.\(i.id)")
             if let u = i.url { listen(u, i.id) }
         }
@@ -119,8 +119,8 @@ private struct ChronicleList: View {
             Image(systemName: on ? "stop.fill" : bad ? "exclamationmark.triangle" : "play.fill").font(.system(size: 9))
         }
         .buttonStyle(BarButtonStyle(on: on))
-        .help(bad ? "Messaggio non disponibile: riprova" : on ? "Ferma" : "Ascolta")
-        .accessibilityLabel(on ? "Ferma il messaggio radio" : "Ascolta il messaggio radio")
+        .help(bad ? "Message not available: try again" : on ? "Stop" : "Listen")
+        .accessibilityLabel(on ? "Stop the radio message" : "Listen to the radio message")
         .accessibilityIdentifier("chronicle.radio.\(id)")
     }
 }
@@ -133,7 +133,7 @@ private struct ChronicleLine: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(ReplayText.time(item.time)).foregroundStyle(.secondary).fixedSize()
-            if let l = item.lap { Text("G\(l)").foregroundStyle(.secondary).frame(width: 26, alignment: .leading) }
+            if let l = item.lap { Text("L\(l)").foregroundStyle(.secondary).frame(width: 26, alignment: .leading) }
             Image(systemName: item.kind.icon).font(.system(size: 9)).foregroundStyle(color).frame(width: 12)
             if let name { Text(name).fontWeight(.semibold).foregroundStyle(tint).fixedSize() }
             Text(item.text).lineLimit(3).multilineTextAlignment(.leading)

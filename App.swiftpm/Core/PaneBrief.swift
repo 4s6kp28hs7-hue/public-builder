@@ -9,7 +9,7 @@ enum PaneBrief {
 
     static func fit(_ text: String, characters limit: Int) -> String {
         guard text.count > limit else { return text }
-        let end = "(altri dati non mostrati)"
+        let end = "(more data not shown)"
         var out: [Substring] = [], used = end.count
         for l in text.split(separator: "\n") {
             guard used + l.count + 1 <= limit else { break }
@@ -22,31 +22,31 @@ enum PaneBrief {
     /// La gara com'è all'istante del replay: nulla di ciò che succede dopo.
     static func replay(_ s: SessionState, names: [Int: String]) -> String {
         var out: [String] = []
-        if let lap = s.lap { out.append("Giro \(lap)" + (s.totalLaps.map { " di \($0)" } ?? "")) }
-        let status: [TrackStatus: String] = [.green: "pista libera", .yellow: "bandiera gialla", .safetyCar: "safety car",
-                                             .virtualSafetyCar: "virtual safety car", .red: "bandiera rossa", .finished: "finita"]
-        out.append("Stato: " + (status[s.status] ?? "sconosciuto"))
+        if let lap = s.lap { out.append("Lap \(lap)" + (s.totalLaps.map { " of \($0)" } ?? "")) }
+        let status: [TrackStatus: String] = [.green: "track clear", .yellow: "yellow flag", .safetyCar: "safety car",
+                                             .virtualSafetyCar: "virtual safety car", .red: "red flag", .finished: "finished"]
+        out.append("Status: " + (status[s.status] ?? "unknown"))
         if let w = s.weather {
             var l: [String] = []
-            if let t = w.track { l.append(String(format: "pista %.1f °C", t)) }
-            if let t = w.air { l.append(String(format: "aria %.1f °C", t)) }
-            if let r = w.rain { l.append(r ? "piove" : "asciutto") }
-            if !l.isEmpty { out.append("Meteo: " + l.joined(separator: ", ")) }
+            if let t = w.track { l.append(String(format: "track %.1f °C", t)) }
+            if let t = w.air { l.append(String(format: "air %.1f °C", t)) }
+            if let r = w.rain { l.append(r ? "raining" : "dry") }
+            if !l.isEmpty { out.append("Weather: " + l.joined(separator: ", ")) }
         }
-        out.append("Classifica in questo istante (posizione, distacco dal primo, ultimo giro, miglior giro, gomma ed età):")
+        out.append("Order at this moment (position, gap to the leader, last lap, best lap, tyre and age):")
         for d in s.drivers {
             var l = (d.place.map { "P\($0) " } ?? "") + (names[d.driver] ?? "\(d.driver)")
             switch d.toLeader {
             case .seconds(let g): l += String(format: ", +%.1f s", g)
-            case .laps(let n): l += ", +\(n) giri"
+            case .laps(let n): l += ", +\(n) \(n == 1 ? "lap" : "laps")"
             case nil: break
             }
-            if let t = d.lastLap { l += ", ultimo " + time(t) }
-            if let t = d.bestLap { l += ", migliore " + time(t) }
-            if let c = d.compound { l += ", \(c)" + (d.tyreAge.map { " di \($0) giri" } ?? "") }
-            if d.stops > 0 { l += ", soste \(d.stops)" }
-            if d.inPit { l += ", ai box" }
-            if d.stopped { l += ", probabilmente fermo" }
+            if let t = d.lastLap { l += ", last " + time(t) }
+            if let t = d.bestLap { l += ", best " + time(t) }
+            if let c = d.compound { l += ", \(c)" + (d.tyreAge.map { ", \($0) \($0 == 1 ? "lap" : "laps") old" } ?? "") }
+            if d.stops > 0 { l += ", pit stops \(d.stops)" }
+            if d.inPit { l += ", in the pits" }
+            if d.stopped { l += ", likely stopped" }
             out.append(l)
         }
         return out.joined(separator: "\n")

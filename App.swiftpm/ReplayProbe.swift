@@ -35,16 +35,10 @@ extension Probe {
               + "posizioni \(ready ? "pronte" : "mancanti: \(replay.positionsError ?? "?")"), non scaricati \(replay.missing)")
     }
 
-    /// Il foglio con la classifica; se è da sola, gli altri pannelli del replay accanto.
+    /// Il foglio "Replay": classifica, auto in pista, cerchio dei distacchi e cronaca.
     @MainActor
     private static func showPanes(_ window: WindowState) {
         window.show(.classifica)
-        let panes = window.book.sheet.root.panes
-        guard panes.count == 1, let first = panes.first?.id else { return }
-        window.split(first, .row, .auto)
-        let map = window.active
-        window.split(first, .column, .cronaca)
-        window.split(map, .column, .cerchio)
         window.active = nil
     }
 }

@@ -27,7 +27,7 @@ struct ReplayBar: View {
         switch replay.phase {
         case .active: GeometryReader { g in ReplayControls(vm: window.vm, replay: replay, width: g.size.width) }
         case .failed(let e): ReplayBarNote(replay: replay, text: e, busy: false)
-        default: ReplayBarNote(replay: replay, text: "Preparo il replay…", busy: true)
+        default: ReplayBarNote(replay: replay, text: "Preparing the replay…", busy: true)
         }
     }
 }
@@ -42,9 +42,9 @@ private struct ReplayBarNote: View {
             if busy { ProgressView().controlSize(.mini) }
             Text(text).foregroundStyle(busy ? Color.secondary : ReplayTint.orange).lineLimit(2)
             if !busy {
-                Button("Riprova") { replay.open() }.buttonStyle(BarButtonStyle(on: true)).accessibilityIdentifier("replay.retry")
+                Button("Retry") { replay.open() }.buttonStyle(BarButtonStyle(on: true)).accessibilityIdentifier("replay.retry")
             }
-            Button(busy ? "Annulla" : "Chiudi") { replay.close() }.buttonStyle(BarButtonStyle()).accessibilityIdentifier("replay.dismiss")
+            Button(busy ? "Cancel" : "Close") { replay.close() }.buttonStyle(BarButtonStyle()).accessibilityIdentifier("replay.dismiss")
             Spacer(minLength: 0)
         }
         .font(Theme.small)
@@ -75,20 +75,20 @@ private struct ReplayControls: View {
     @ViewBuilder
     private var transport: some View {
         if width >= 700 {
-            ReplayButton(icon: "arrow.left.to.line", title: "Evento precedente", id: "replay.event.previous") { replay.previousEvent() }
-            ReplayButton(icon: "backward.end.fill", title: "Giro precedente", id: "replay.lap.previous") { replay.previousLap() }
+            ReplayButton(icon: "arrow.left.to.line", title: "Previous event", id: "replay.event.previous") { replay.previousEvent() }
+            ReplayButton(icon: "backward.end.fill", title: "Previous lap", id: "replay.lap.previous") { replay.previousLap() }
         }
         if width >= 440 {
-            ReplayButton(icon: "gobackward.10", title: "Indietro di 10 secondi", id: "replay.back") { replay.step(-10) }
+            ReplayButton(icon: "gobackward.10", title: "Back 10 seconds", id: "replay.back") { replay.step(-10) }
         }
-        ReplayButton(icon: replay.clock.playing ? "pause.fill" : "play.fill", title: replay.clock.playing ? "Pausa" : "Riproduci",
+        ReplayButton(icon: replay.clock.playing ? "pause.fill" : "play.fill", title: replay.clock.playing ? "Pause" : "Play",
                      id: "replay.play") { replay.togglePlay() }
         if width >= 440 {
-            ReplayButton(icon: "goforward.10", title: "Avanti di 10 secondi", id: "replay.forward") { replay.step(10) }
+            ReplayButton(icon: "goforward.10", title: "Forward 10 seconds", id: "replay.forward") { replay.step(10) }
         }
         if width >= 700 {
-            ReplayButton(icon: "forward.end.fill", title: "Giro successivo", id: "replay.lap.next") { replay.nextLap() }
-            ReplayButton(icon: "arrow.right.to.line", title: "Evento successivo", id: "replay.event.next") { replay.nextEvent() }
+            ReplayButton(icon: "forward.end.fill", title: "Next lap", id: "replay.lap.next") { replay.nextLap() }
+            ReplayButton(icon: "arrow.right.to.line", title: "Next event", id: "replay.event.next") { replay.nextEvent() }
         }
     }
 
@@ -98,14 +98,14 @@ private struct ReplayControls: View {
             ForEach(ReplayClock.rates, id: \.self) { r in
                 Button(ReplayText.rate(r)) { replay.setRate(r) }
                     .buttonStyle(BarButtonStyle(on: replay.clock.rate == r))
-                    .accessibilityLabel("Velocità \(ReplayText.rate(r))")
+                    .accessibilityLabel("Speed \(ReplayText.rate(r))")
                     .accessibilityIdentifier("replay.rate.\(ReplayText.rate(r))")
             }
         } else {
             Button(ReplayText.rate(replay.clock.rate)) { replay.cycleRate() }
                 .buttonStyle(BarButtonStyle())
-                .help("Velocità: clic per la successiva")
-                .accessibilityLabel("Velocità \(ReplayText.rate(replay.clock.rate)), passa alla successiva")
+                .help("Speed: click for the next one")
+                .accessibilityLabel("Speed \(ReplayText.rate(replay.clock.rate)), switch to the next one")
                 .accessibilityIdentifier("replay.rate")
         }
     }
@@ -116,13 +116,13 @@ private struct ReplayControls: View {
             Image(systemName: "exclamationmark.triangle").font(.system(size: 10)).foregroundStyle(ReplayTint.orange)
                 .frame(width: 20, height: 22)
                 .contentShape(Rectangle())
-                .help("Non scaricati: " + replay.missing.joined(separator: ", ") + ". Chiudi e riapri il replay per riprovare.")
-                .accessibilityLabel("Dati non scaricati: " + replay.missing.joined(separator: ", "))
+                .help("Not downloaded: " + replay.missing.joined(separator: ", ") + ". Close and reopen the replay to try again.")
+                .accessibilityLabel("Data not downloaded: " + replay.missing.joined(separator: ", "))
         }
         ReplayButton(icon: replay.spoilerGuard ? "eye.slash" : "eye",
-                     title: replay.spoilerGuard ? "Blocco spoiler attivo: il futuro è nascosto" : "Blocco spoiler spento",
+                     title: replay.spoilerGuard ? "Spoiler block on: the future is hidden" : "Spoiler block off",
                      id: "replay.spoiler", on: replay.spoilerGuard) { replay.setSpoilerGuard(!replay.spoilerGuard) }
-        ReplayButton(icon: "xmark", title: "Chiudi il replay", id: "replay.close") { replay.close() }
+        ReplayButton(icon: "xmark", title: "Close replay", id: "replay.close") { replay.close() }
     }
 }
 
@@ -154,7 +154,7 @@ private struct ReplayClockText: View {
             TimelineView(.animation(minimumInterval: 0.2, paused: !clock.playing)) { tl in
                 Text(ReplayText.time(clock.now(tl.date.timeIntervalSince1970)))
             }
-            if let lap { Text("G\(lap)" + (total.map { "/\($0)" } ?? "")).fontWeight(.semibold) }
+            if let lap { Text("L\(lap)" + (total.map { "/\($0)" } ?? "")).fontWeight(.semibold) }
         }
         .font(Theme.small.monospacedDigit())
         .fixedSize()
@@ -190,7 +190,7 @@ private struct ReplayTimeline: View {
         }
         .frame(height: Self.height)
         .accessibilityElement()
-        .accessibilityLabel("Linea del tempo")
+        .accessibilityLabel("Timeline")
         .accessibilityValue(ReplayText.time(replay.now))
         .accessibilityAdjustableAction { d in replay.step(d == .increment ? 10 : -10) }
         .accessibilityIdentifier("replay.timeline")
@@ -218,7 +218,7 @@ private struct ReplayTimeline: View {
     private func text(at t: Double, _ s: TimeScale) -> String {
         var p = [ReplayText.time(t)]
         if replay.spoilerGuard && t > replay.now { return p[0] }
-        if let l = replay.lap(at: t) { p.append("G\(l)") }
+        if let l = replay.lap(at: t) { p.append("L\(l)") }
         if let m = marker(near: t, s) {
             p.append(words(m))
         }
@@ -228,8 +228,8 @@ private struct ReplayTimeline: View {
     private func words(_ m: TimelineMarker) -> String {
         // Il testo di una sosta o di una bandiera ancora in corso direbbe già come finisce
         let open = replay.spoilerGuard && m.to > replay.now
-        guard let d = m.driver else { return open && m.kind == .yellow ? "Bandiera gialla" : m.text }
-        if open && m.kind == .pit { return "\(replay.label(d)) · ai box" }
+        guard let d = m.driver else { return open && m.kind == .yellow ? "Yellow flag" : m.text }
+        if open && m.kind == .pit { return "\(replay.label(d)) · in the pits" }
         let who = replay.label(d)
         if m.kind == .overtake, let i = replay.items.first(where: { $0.kind == .overtake && $0.time == m.from && $0.driver == d }) {
             return "\(who) \(i.text)"              // con le sigle, non i numeri

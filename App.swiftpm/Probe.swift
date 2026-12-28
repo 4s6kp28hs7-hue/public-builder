@@ -14,18 +14,20 @@ enum Probe {
         guard let cmp = vm.comparison else { return }
         vm.cursor.value = cmp.length * 0.42
         window.edit { $0 = .standard }
+        // Le scene hanno nomi italiani, i fogli di partenza (Core/PaneLayout.swift) inglesi
+        let sheets = ["guida": "Driving", "energia": "Energy", "qualifica": "Qualifying", "assetto": "Setup", "sessione": "Session", "gara": "Race", "strategia": "Strategy"]
         func sheet(_ name: String) { if let s = window.book.sheets.first(where: { $0.name == name }) { window.select(s.id) } }
         switch scene {
         case "cinque":
             for d in vm.drivers.filter({ !vm.selected.contains($0) }).prefix(3) { vm.toggle(d) }
         case "zoom":
-            vm.focus.set(1500...2700, label: "Tratto", length: cmp.length)
+            vm.focus.set(1500...2700, label: "Stretch", length: cmp.length)
             vm.cursor.value = 2100
         case "cerca": window.showPalette = true
         case "sessioni": window.showSessions = true
-        case "guida", "energia", "qualifica", "assetto", "sessione": sheet(scene.capitalized)
-        case "gara":
-            sheet("Gara")
+        case "guida", "energia", "qualifica", "assetto", "sessione": sheet(sheets[scene] ?? "")
+        case "gara", "strategia":
+            sheet(sheets[scene] ?? "")
             let catalog = Catalog.shared
             if let y = vm.meeting?.year { await catalog.load(y) }
             if let m = vm.meeting, let s = catalog.sessions[m.meeting_key]?.last(where: { $0.session_name == "Race" }) { vm.open(s, m) }
@@ -39,9 +41,9 @@ enum Probe {
             let m = await tools.run("mostra", ["pannello": "tracce", "da": 1900, "a": 2700])
             print("STRUMENTI\n\(c.text)\n\(t.text)\n\(m.text)")
             window.assistant.rehearse([
-                ChatItem(role: .user, text: "Dove guadagna \(names.first ?? "") nel secondo settore?"),
+                ChatItem(role: .user, text: "Where does \(names.first ?? "") gain in the second sector?"),
                 ChatItem(role: .tool, text: c.label, again: c.again), ChatItem(role: .tool, text: t.label, again: t.again),
-                ChatItem(role: .answer, text: "**Prova dell'aspetto, non è una risposta vera.**\n" + t.text, unsourced: ["0,2 s"]),
+                ChatItem(role: .answer, text: "**Layout test, not a real answer.**\n" + t.text, unsourced: ["0.2 s"]),
                 ChatItem(role: .tool, text: m.label, again: m.again),
             ])
         case "chiave": window.showAssistant = true
@@ -64,7 +66,8 @@ enum Probe {
         case "menu": window.desk.open(at: more) { window.paneItems(pane.id, at: { more }) }
         case "sottomenu":
             window.desk.open(at: more) { window.paneItems(pane.id, at: { more }) }
-            if let i = window.desk.items.firstIndex(where: { $0.text == "Sostituisci con" }) { window.desk.choose(0, i, first: true) }
+            try? await Task.sleep(nanoseconds: 800_000_000)     // il sottomenu si aggancia alla riga: deve esserci
+            if let i = window.desk.items.firstIndex(where: { $0.text == "Replace with" }) { window.desk.choose(0, i, first: true) }
         case "destro":
             if let d = window.vm.drivers.dropFirst(4).first {
                 window.desk.open(at: CGRect(x: 120, y: 320, width: 0, height: 0)) { driverMenu(window.vm, d) }

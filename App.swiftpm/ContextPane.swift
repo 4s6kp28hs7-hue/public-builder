@@ -22,17 +22,17 @@ struct ContextPane: View {
                 }
             }
         } else {
-            PartNote(vm: vm, part: .contesto, wait: "Carico meteo e direzione gara…")
+            PartNote(vm: vm, part: .contesto, wait: "Loading weather and race control…")
         }
     }
 
     private func left(_ c: ContextData, _ s: Session, _ width: CGFloat) -> some View {
         VStack(spacing: 0) {
-            DeskHeading(title: "Sessione", detail: s.title)
+            DeskHeading(title: "Session", detail: s.title)
             ForEach(facts(c, s), id: \.0) { f in FactRow(name: f.0, value: f.1) }
-            DeskHeading(title: "Meteo", term: .trackTemp, detail: "durante la sessione")
+            DeskHeading(title: "Weather", term: .trackTemp, detail: "during the session")
             if c.weather.isEmpty {
-                PaneNote(text: "Nessun dato meteo per questa sessione.")
+                PaneNote(text: "No weather data for this session.")
             } else {
                 WeatherTable(weather: c.weather, width: width)
                 WeatherPlot(weather: c.weather).frame(height: 170)
@@ -42,11 +42,11 @@ struct ContextPane: View {
 
     private func facts(_ c: ContextData, _ s: Session) -> [(String, String)] {
         var out: [(String, String)] = []
-        if let n = s.circuit_short_name { out.append(("Circuito", n)) }
-        if let l = s.location { out.append(("Luogo", [l, s.country_name].compactMap { $0 }.joined(separator: ", "))) }
-        if let d = s.date_start { out.append(("Inizio", d.formatted(date: .abbreviated, time: .shortened))) }
-        if let n = c.cornerCount { out.append(("Curve", "\(n)")) } else if let n = vm.comparison?.cornerCount { out.append(("Curve, dalla telemetria", "\(n)")) }
-        if vm.isRace, let t = c.totalLaps { out.append(("Giri percorsi", "\(t)")) }
+        if let n = s.circuit_short_name { out.append(("Circuit", n)) }
+        if let l = s.location { out.append(("Location", [l, s.country_name].compactMap { $0 }.joined(separator: ", "))) }
+        if let d = s.date_start { out.append(("Start", Dates.full(d))) }
+        if let n = c.cornerCount { out.append(("Corners", "\(n)")) } else if let n = vm.comparison?.cornerCount { out.append(("Corners, from telemetry", "\(n)")) }
+        if vm.isRace, let t = c.totalLaps { out.append(("Laps completed", "\(t)")) }
         return out
     }
 }
@@ -57,9 +57,9 @@ private struct FactRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(name).foregroundStyle(Theme.dim)
-            Spacer(minLength: 4)
+            Text(name).foregroundStyle(Theme.dim).frame(width: 110, alignment: .leading)
             Text(value).foregroundStyle(Theme.text).textSelection(.enabled)
+            Spacer(minLength: 4)
         }
         .font(Theme.small.monospacedDigit())
         .lineLimit(1)
@@ -75,17 +75,17 @@ struct WeatherTable: View {
 
     private let columns: [DeskColumn] = [
         DeskColumn(title: "", width: 104, leading: true),
-        DeskColumn(title: "Minimo", width: 46), DeskColumn(title: "Medio", width: 46), DeskColumn(title: "Massimo", width: 46),
+        DeskColumn(title: "Min", width: 46), DeskColumn(title: "Average", width: 46), DeskColumn(title: "Max", width: 46),
     ]
 
     var body: some View { DeskTable(columns: columns, rows: rows, width: width, id: "weather") }
 
     private var rows: [DeskRow] {
         let lines: [(String, Term, [Double])] = [
-            ("Pista, °C", .trackTemp, weather.compactMap { $0.track_temperature }),
-            ("Aria, °C", .airTemp, weather.compactMap { $0.air_temperature }),
-            ("Umidità, %", .humidity, weather.compactMap { $0.humidity }),
-            ("Vento, m/s", .wind, weather.compactMap { $0.wind_speed }),
+            ("Track, °C", .trackTemp, weather.compactMap { $0.track_temperature }),
+            ("Air, °C", .airTemp, weather.compactMap { $0.air_temperature }),
+            ("Humidity, %", .humidity, weather.compactMap { $0.humidity }),
+            ("Wind, m/s", .wind, weather.compactMap { $0.wind_speed }),
         ]
         var out: [DeskRow] = lines.enumerated().map { i, l in
             let v: [Double] = l.2
@@ -100,7 +100,7 @@ struct WeatherTable: View {
         let share: Double = Double(wet) / Double(max(known.count, 1)) * 100
         var rain = known.isEmpty ? "–" : "no"
         if wet > 0 { rain = "\(max(Int(share), 1))%" }
-        out.append(DeskRow(id: 9, cells: [.name("Pioggia", .rain), DeskCell(), DeskCell(text: rain), DeskCell()]))
+        out.append(DeskRow(id: 9, cells: [.name("Rain", .rain), DeskCell(), DeskCell(text: rain), DeskCell()]))
         return out
     }
 }
@@ -127,14 +127,14 @@ struct WeatherPlot: View {
                 }
             }
             .background(Theme.plot)
-            .accessibilityLabel("Temperatura di pista e aria durante la sessione")
+            .accessibilityLabel("Track and air temperature during the session")
         }
     }
 
     private func draw(_ ctx: GraphicsContext, _ a: GraphAxes, _ list: [Weather], _ first: Date) {
-        a.draw(ctx, xTitle: "minuti", yTitle: "°C", xText: { String(format: "%.0f", $0) }, yText: GraphAxes.plain)
-        line(ctx, a, list.map { ($0.date, $0.track_temperature) }, first, "pista", Self.track)
-        line(ctx, a, list.map { ($0.date, $0.air_temperature) }, first, "aria", Self.air)
+        a.draw(ctx, xTitle: "minutes", yTitle: "°C", xText: { String(format: "%.0f", $0) }, yText: GraphAxes.plain)
+        line(ctx, a, list.map { ($0.date, $0.track_temperature) }, first, "track", Self.track)
+        line(ctx, a, list.map { ($0.date, $0.air_temperature) }, first, "air", Self.air)
     }
 
     private func line(_ ctx: GraphicsContext, _ a: GraphAxes, _ v: [(Date, Double?)], _ first: Date, _ name: String, _ color: Color) {
@@ -178,12 +178,12 @@ private struct WeatherHover: View {
     }
 
     private func text(_ w: Weather) -> String {
-        var out: [String] = [w.date.formatted(date: .omitted, time: .shortened)]
-        if let t = w.track_temperature { out.append("pista \(f1(t))") }
-        if let t = w.air_temperature { out.append("aria \(f1(t))") }
-        if let h = w.humidity { out.append("umidità \(Int(h))%") }
-        if let v = w.wind_speed { out.append("vento \(f1(v))") }
-        if let r = w.rainfall, r > 0 { out.append("pioggia") }
+        var out: [String] = [Dates.clock(w.date)]
+        if let t = w.track_temperature { out.append("track \(f1(t))") }
+        if let t = w.air_temperature { out.append("air \(f1(t))") }
+        if let h = w.humidity { out.append("humidity \(Int(h))%") }
+        if let v = w.wind_speed { out.append("wind \(f1(v))") }
+        if let r = w.rainfall, r > 0 { out.append("rain") }
         return out.joined(separator: " · ")
     }
 }
@@ -203,18 +203,18 @@ struct RaceControlLog: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            DeskHeading(title: "Direzione gara", term: .raceControl)
+            DeskHeading(title: "Race control", term: .raceControl)
             if let messages {
                 let list: [RaceControl] = messages.filter { all || Self.isMain($0) }.sorted { $0.date < $1.date }
                 bar(messages)
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        if list.isEmpty { PaneNote(text: "Nessun messaggio.") }
+                        if list.isEmpty { PaneNote(text: "No messages.") }
                         ForEach(list.indices, id: \.self) { i in MessageRow(message: list[i], odd: i % 2 == 1) }
                     }
                 }
             } else {
-                PaneNote(text: "Direzione gara non disponibile. Riprova con ⌘R.", kind: .problem)
+                PaneNote(text: "Race control not available. Try again with ⌘R.", kind: .problem)
                 Spacer(minLength: 0)
             }
         }
@@ -223,8 +223,8 @@ struct RaceControlLog: View {
 
     private func bar(_ m: [RaceControl]) -> some View {
         ThinBar {
-            Button("Principali") { all = false }.buttonStyle(BarButtonStyle(on: !all)).accessibilityIdentifier("rc.main")
-            Button("Tutti") { all = true }.buttonStyle(BarButtonStyle(on: all)).accessibilityIdentifier("rc.all")
+            Button("Main") { all = false }.buttonStyle(BarButtonStyle(on: !all)).accessibilityIdentifier("rc.main")
+            Button("All") { all = true }.buttonStyle(BarButtonStyle(on: all)).accessibilityIdentifier("rc.all")
             VLine().frame(height: 14)
             ForEach(Self.counts(m), id: \.0) { c in
                 HStack(spacing: 3) {
@@ -241,10 +241,10 @@ struct RaceControlLog: View {
         return [
             ("SC", t.filter { $0.contains("SAFETY CAR DEPLOYED") && !$0.contains("VIRTUAL") }.count),
             ("VSC", t.filter { $0.contains("VIRTUAL SAFETY CAR DEPLOYED") || $0.hasPrefix("VSC DEPLOYED") }.count),
-            ("Rosse", m.filter { ($0.flag ?? "").uppercased() == "RED" }.count),
-            ("Gialle", m.filter { ($0.flag ?? "").uppercased().contains("YELLOW") }.count),
-            ("Penalità", t.filter { $0.contains("PENALTY") }.count),
-            ("Indagini", t.filter { $0.contains("INVESTIGATION") }.count),
+            ("Red flags", m.filter { ($0.flag ?? "").uppercased() == "RED" }.count),
+            ("Yellow flags", m.filter { ($0.flag ?? "").uppercased().contains("YELLOW") }.count),
+            ("Penalties", t.filter { $0.contains("PENALTY") }.count),
+            ("Investigations", t.filter { $0.contains("INVESTIGATION") }.count),
         ]
     }
 }
@@ -263,8 +263,8 @@ private struct MessageRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(message.date.formatted(date: .omitted, time: .shortened)).foregroundStyle(Theme.dim).frame(width: 40, alignment: .leading)
-            Text(message.lap_number.map { "G\($0)" } ?? "").foregroundStyle(Theme.dim).frame(width: 26, alignment: .leading)
+            Text(Dates.clock(message.date)).foregroundStyle(Theme.dim).frame(width: 40, alignment: .leading)
+            Text(message.lap_number.map { "L\($0)" } ?? "").foregroundStyle(Theme.dim).frame(width: 26, alignment: .leading)
             Text(message.message ?? "").foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }

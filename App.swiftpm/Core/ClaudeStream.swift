@@ -63,7 +63,7 @@ struct ClaudeStream {
             finished = true
         case "error":
             let e = o["error"] as? [String: Any] ?? [:]
-            throw Failure(type: e["type"] as? String ?? "", message: e["message"] as? String ?? "La risposta si è interrotta.")
+            throw Failure(type: e["type"] as? String ?? "", message: e["message"] as? String ?? "The reply was cut off.")
         default: break
         }
         return nil
@@ -116,9 +116,9 @@ enum ToolInput {
     /// nil = va bene. `schema`: JSON Schema con type, properties, required, items ed enum.
     static func problem(_ input: [String: Any], schema: [String: Any]) -> String? {
         let props = schema["properties"] as? [String: [String: Any]] ?? [:]
-        for r in schema["required"] as? [String] ?? [] where input[r] == nil { return "Manca \(r)." }
+        for r in schema["required"] as? [String] ?? [] where input[r] == nil { return "\(r) is missing." }
         for (k, v) in input {
-            guard let p = props[k] else { return "\(k) non esiste." }
+            guard let p = props[k] else { return "\(k) does not exist." }
             if let e = check(v, p) { return "\(k): \(e)" }
         }
         return nil
@@ -127,14 +127,14 @@ enum ToolInput {
     private static func check(_ v: Any, _ p: [String: Any]) -> String? {
         switch p["type"] as? String {
         case "string":
-            guard let s = v as? String else { return "serve un testo." }
-            if let list = p["enum"] as? [String], !list.contains(s) { return "valori ammessi: \(list.joined(separator: ", "))." }
+            guard let s = v as? String else { return "must be text." }
+            if let list = p["enum"] as? [String], !list.contains(s) { return "allowed values: \(list.joined(separator: ", "))." }
         case "integer":
-            guard let n = v as? Double ?? (v as? Int).map(Double.init), n == n.rounded(), abs(n) < 1e9 else { return "serve un numero intero." }
+            guard let n = v as? Double ?? (v as? Int).map(Double.init), n == n.rounded(), abs(n) < 1e9 else { return "must be a whole number." }
         case "number":
-            guard v as? Double != nil || v as? Int != nil else { return "serve un numero." }
+            guard v as? Double != nil || v as? Int != nil else { return "must be a number." }
         case "array":
-            guard let list = v as? [Any] else { return "serve un elenco." }
+            guard let list = v as? [Any] else { return "must be a list." }
             for x in list { if let e = check(x, p["items"] as? [String: Any] ?? [:]) { return e } }
         default: break
         }

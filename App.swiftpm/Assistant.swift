@@ -73,7 +73,7 @@ final class Assistant: ObservableObject {
         switch engine {
         case .provider(let e): return e.provider == .custom ? e.host : e.provider.title
         case .device: return DeviceEngineer.name
-        case nil: return "Nessuno"
+        case nil: return "None"
         }
     }
 
@@ -105,8 +105,8 @@ final class Assistant: ObservableObject {
     /// Restituisce che cosa non va, nil se è andata bene.
     func connect(_ p: AIProvider, key text: String, address: String = "") async -> String? {
         let key = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty || !p.needsKey else { return "Incolla la chiave." }
-        guard key.allSatisfy({ $0.isASCII && !$0.isWhitespace }) else { return "La chiave contiene spazi o caratteri non validi: copiala di nuovo." }
+        guard !key.isEmpty || !p.needsKey else { return "Paste the key." }
+        guard key.allSatisfy({ $0.isASCII && !$0.isWhitespace }) else { return "The key contains spaces or invalid characters: copy it again." }
         let list: [AIModel], e: ProviderEndpoint
         do {
             e = try ProviderEndpoint(p, address: address)
@@ -115,7 +115,7 @@ final class Assistant: ObservableObject {
             return error.localizedDescription
         }
         if let old = endpoint(p), old.account != e.account { KeyStore.delete(old.account) }
-        if key.isEmpty { KeyStore.delete(e.account) } else if !KeyStore.write(key, e.account) { return "Il Portachiavi non ha accettato la chiave." }
+        if key.isEmpty { KeyStore.delete(e.account) } else if !KeyStore.write(key, e.account) { return "The Keychain did not accept the key." }
         if p == provider { reset() }                // chiave o indirizzo nuovi: anche chi riceve può essere cambiato
         if p.hasOwnAddress { defaults.set(e.base, forKey: "indirizzoIA." + p.rawValue) }
         choose(p)
@@ -135,17 +135,17 @@ final class Assistant: ObservableObject {
 
     /// Una richiesta vera e piccola: il modello risponde e usa gli strumenti?
     func test() async -> (ok: Bool, text: String) {
-        guard hasKey, let e = endpoint(provider) else { return (false, "Attiva prima un fornitore.") }
-        guard !model.isEmpty else { return (false, "Scegli un modello.") }
-        let tool = ToolDefinition(name: "prova_collegamento", description: "Conferma che gli strumenti funzionano.",
-                                  parameters: ["type": "object", "properties": ["numero": ["type": "integer", "description": "Il numero ricevuto"]],
+        guard hasKey, let e = endpoint(provider) else { return (false, "Set up a provider first.") }
+        guard !model.isEmpty else { return (false, "Choose a model.") }
+        let tool = ToolDefinition(name: "prova_collegamento", description: "Confirms that tools work.",
+                                  parameters: ["type": "object", "properties": ["numero": ["type": "integer", "description": "The number received"]],
                                                "required": ["numero"], "additionalProperties": false])
         do {
-            let t = try await AIClient.stream(e, key: KeyStore.read(e.account), model: model, system: "Sei una prova di collegamento.", tools: [tool],
-                                              history: [e.user("Chiama lo strumento prova_collegamento con numero 7. Non scrivere altro.")], timeout: 90) { _ in }
+            let t = try await AIClient.stream(e, key: KeyStore.read(e.account), model: model, system: "You are a connection test.", tools: [tool],
+                                              history: [e.user("Call the prova_collegamento tool with numero 7. Write nothing else.")], timeout: 90) { _ in }
             let used = t.calls.contains { $0.name == tool.name && ($0.input?["numero"] as? NSNumber)?.intValue == 7 }
-            return used ? (true, "Funziona: \(model) risponde e usa gli strumenti.")
-                : (false, "\(model) risponde ma non ha usato lo strumento di prova: l'ingegnere potrebbe non leggere i dati. Meglio un altro modello.")
+            return used ? (true, "It works: \(model) replies and uses tools.")
+                : (false, "\(model) replies but did not use the test tool: the engineer might not read the data. Better to pick another model.")
         } catch {
             return (false, error.localizedDescription)
         }
@@ -204,7 +204,7 @@ final class Assistant: ObservableObject {
                 let w = self.window
                 let kind = w?.book.sheet.root.panes.first { $0.id == w?.target }?.kind ?? .confronto
                 guard !Self.replayPanes.contains(kind) else {
-                    self.note("Qui il modello del dispositivo spiega un pannello alla volta: usa il pulsante Ingegnere del pannello.")
+                    self.note("Here the on-device model explains one panel at a time: use the panel's Engineer button.")
                     return
                 }
                 await self.runDevice(question, await self.data(kind, nil), me)
@@ -224,8 +224,8 @@ final class Assistant: ObservableObject {
             return
         }
         waiting = nil
-        let question = "Spiegami il pannello “\(kind.title)”: che cosa mostra, la cosa più importante che si vede e che cosa guardare dopo."
-        start("Spiega: \(kind.title)") { me in
+        let question = "Explain the “\(kind.title)” panel: what it shows, the most important thing in it and what to look at next."
+        start("Explain: \(kind.title)") { me in
             let d = await self.data(kind, snapshot)
             guard me == self.generation else { return }
             switch engine {
@@ -244,7 +244,7 @@ final class Assistant: ObservableObject {
     private func usable() -> AIEngine? {
         guard !busy, let e = engine else { return nil }
         guard case .provider = e, model.isEmpty else { return e }
-        let t = "Scegli prima un modello di \(provider.title)."
+        let t = "Choose a \(provider.title) model first."
         if items.last?.text != t { note(t) }
         return nil
     }
@@ -252,7 +252,7 @@ final class Assistant: ObservableObject {
     private func start(_ shown: String, _ work: @escaping @MainActor (Int) async -> Void) {
         items.append(ChatItem(role: .user, text: shown))
         busy = true
-        status = "Preparo i dati…"
+        status = "Preparing the data…"
         let me = generation
         task = Task {
             await work(me)
@@ -264,8 +264,8 @@ final class Assistant: ObservableObject {
 
     private func data(_ kind: PaneKind, _ snapshot: String?) async -> ToolOutcome {
         if let snapshot { return ToolOutcome(text: snapshot) }
-        guard let window else { return .fail("Finestra chiusa.") }
-        if Self.replayPanes.contains(kind) { return .fail("Avvia il replay: questo pannello si spiega con i dati dell'istante che stai guardando.") }
+        guard let window else { return .fail("Window closed.") }
+        if Self.replayPanes.contains(kind) { return .fail("Start the replay: this panel is explained with the data at the moment you are watching.") }
         return await AssistantTools(window: window).brief(kind)
     }
 
@@ -274,7 +274,7 @@ final class Assistant: ObservableObject {
     private func runDevice(_ question: String, _ d: ToolOutcome, _ me: Int) async {
         guard me == generation else { return }
         guard !d.failed else { return note(d.text) }
-        status = "Penso…"
+        status = "Thinking…"
         var answer: Int?
         do {
             try await DeviceEngineer.answer(question, data: d.text) { text in
@@ -300,14 +300,14 @@ final class Assistant: ObservableObject {
         if let brief, brief.failed { return note(brief.text) }
         let before = history, key = KeyStore.read(e.account)
         let tools = AssistantTools(window: window)
-        let state = isolated ? "Replay in corso: si conosce solo ciò che è successo fino a questo istante. Per questa domanda non hai strumenti: bastano i dati qui sotto." : tools.state()
+        let state = isolated ? "Replay in progress: only what has happened up to this moment is known. You have no tools for this question: the data below is enough." : tools.state()
         if isolated { history = [] }
-        var text = "<stato_app>\n\(state)\n</stato_app>\n\n"
-        if let brief { text += "<dati_pannello>\n\(PaneBrief.fit(brief.text, characters: 24_000))\n</dati_pannello>\n\n" }
+        var text = "<app_state>\n\(state)\n</app_state>\n\n"
+        if let brief { text += "<panel_data>\n\(PaneBrief.fit(brief.text, characters: 24_000))\n</panel_data>\n\n" }
         sources += [question, state, brief?.text ?? ""]
         history.append(e.user(text + question))
         defer { if isolated, me == generation { history = before } }
-        status = "Penso…"
+        status = "Thinking…"
         var worked = false                          // ha usato almeno uno strumento: può finire anche senza parole
         do {
             for _ in 0..<Self.maxSteps {
@@ -321,7 +321,7 @@ final class Assistant: ObservableObject {
                             items.append(ChatItem(role: .answer, text: t))
                             answer = items.count - 1
                         }
-                    case .tool: status = "Preparo i dati…"
+                    case .tool: status = "Preparing the data…"
                     }
                 }
                 guard me == generation else { return }
@@ -337,18 +337,18 @@ final class Assistant: ObservableObject {
                     }
                     history += e.replies(results)
                     try Task.checkCancellation()
-                    status = "Penso…"
+                    status = "Thinking…"
                 case .refusal:
-                    note("Il modello non ha voluto rispondere. Prova a riformulare.")
+                    note("The model declined to answer. Try rephrasing.")
                     history = before
                     return
                 case .length:
-                    note("Risposta troppo lunga, interrotta. Chiedi una cosa più precisa.")
+                    note("Answer too long, cut off. Ask something more specific.")
                     history = before
                     return
                 case .done:
                     if answer == nil, !worked {
-                        note("Il modello non ha scritto nulla. Riprova o scegline un altro.")
+                        note("The model wrote nothing. Try again or choose another one.")
                         history = before
                     } else {
                         history += turn.history
@@ -356,7 +356,7 @@ final class Assistant: ObservableObject {
                     return
                 }
             }
-            note("Mi sono fermato dopo \(Self.maxSteps) passaggi. Scrivi “continua” per andare avanti.")
+            note("Stopped after \(Self.maxSteps) steps. Type “continue” to carry on.")
         } catch {
             guard me == generation else { return }
             history = before                        // una domanda a metà non resta nella conversazione
@@ -365,24 +365,24 @@ final class Assistant: ObservableObject {
     }
 
     private func explainFailure(_ error: Error, question: String?) {
-        if error is CancellationError || (error as? URLError)?.code == .cancelled { return note("Interrotto.") }
+        if error is CancellationError || (error as? URLError)?.code == .cancelled { return note("Stopped.") }
         note(error.localizedDescription)
         if let question, draft.isEmpty { draft = question }
     }
 
     private func result(of c: ClaudeCall, _ tools: AssistantTools) async -> ToolReply {
         func fail(_ t: String) -> ToolReply { ToolReply(id: c.id, text: t, failed: true) }
-        guard !Task.isCancelled else { return fail("Interrotto dall'utente.") }
-        guard let spec = AssistantTools.specs.first(where: { $0.name == c.name }) else { return fail("Strumento sconosciuto.") }
+        guard !Task.isCancelled else { return fail("Stopped by the user.") }
+        guard let spec = AssistantTools.specs.first(where: { $0.name == c.name }) else { return fail("Unknown tool.") }
         guard let input = c.input else {
             let bad = (try? JSONSerialization.data(withJSONObject: ["INVALID_JSON": c.raw])).flatMap { String(data: $0, encoding: .utf8) }
-            return fail(bad ?? "JSON non valido.")
+            return fail(bad ?? "Invalid JSON.")
         }
         if let p = ToolInput.problem(input, schema: spec.schema) { return fail(p) }
         status = spec.doing + "…"
         let me = generation
         let r = await tools.run(c.name, input)
-        guard me == generation else { return fail("Interrotto dall'utente.") }
+        guard me == generation else { return fail("Stopped by the user.") }
         if r.failed { return fail(r.text) }
         items.append(ChatItem(role: .tool, text: r.label, again: r.again))
         sources.append(r.text)

@@ -58,13 +58,13 @@ extension WindowState {
         if !out.contains(where: { $0.name == "Replay" }) {
             out.append(("Replay", split(.row, 0.42, p(.classifica), split(.column, 0.6, p(.auto), split(.row, 0.5, p(.cerchio), p(.cronaca))))))
         }
-        out.append(("Tracce e pista", split(.row, 0.68, p(.tracce), split(.column, 0.55, p(.mappa), p(.valori)))))
-        out.append(("Quattro parti", split(.row, 0.5, split(.column, 0.5, p(.tracce), p(.andamento)), split(.column, 0.5, p(.mappa), p(.giri)))))
+        out.append(("Traces and track map", split(.row, 0.68, p(.tracce), split(.column, 0.55, p(.mappa), p(.valori)))))
+        out.append(("Four panels", split(.row, 0.5, split(.column, 0.5, p(.tracce), p(.andamento)), split(.column, 0.5, p(.mappa), p(.giri)))))
         return out
     }()
 
     func sheetItems() -> [DeskItem] {
-        [DeskItem("Foglio nuovo", detail: "⌘T", icon: "plus") { self.newSheet() }, .separator, .title("Disposizioni pronte")]
+        [DeskItem("New sheet", detail: "⌘T", icon: "plus") { self.newSheet() }, .separator, .title("Ready-made layouts")]
             + Self.layouts.map { l in DeskItem(l.name, icon: "rectangle.split.3x1") { self.addLayout(l.name, l.root) } }
     }
 
@@ -80,11 +80,11 @@ extension WindowState {
     }
 
     func splitItems(_ id: Int) -> [DeskItem] {
-        [DeskItem("Dividi a destra", detail: "⌘D", icon: "rectangle.split.2x1") { self.split(id, .row) },
-         DeskItem("Dividi in basso", detail: "⇧⌘D", icon: "rectangle.split.1x2") { self.split(id, .column) },
+        [DeskItem("Split right", detail: "⌘D", icon: "rectangle.split.2x1") { self.split(id, .row) },
+         DeskItem("Split down", detail: "⇧⌘D", icon: "rectangle.split.1x2") { self.split(id, .column) },
          .separator,
-         .submenu("A destra con", icon: "arrow.right", kindItems(nil) { self.split(id, .row, $0) }),
-         .submenu("In basso con", icon: "arrow.down", kindItems(nil) { self.split(id, .column, $0) })]
+         .submenu("Split right with", icon: "arrow.right", kindItems(nil) { self.split(id, .row, $0) }),
+         .submenu("Split down with", icon: "arrow.down", kindItems(nil) { self.split(id, .column, $0) })]
     }
 
     /// Le scelte proprie del pannello, per la barra e per il menu nei pannelli stretti.
@@ -97,8 +97,8 @@ extension WindowState {
             }
         case .istogramma: return channelItems(p.channels.first ?? "") { c in self.change(id) { $0.channels = [c] } }
         case .distacchi:
-            return [DeskItem("Dal primo in pista", checked: p.x != "rif") { self.change(id) { $0.x = "" } },
-                    DeskItem("Dal pilota di riferimento", checked: p.x == "rif") { self.change(id) { $0.x = "rif" } }]
+            return [DeskItem("To the leader on track", checked: p.x != "rif") { self.change(id) { $0.x = "" } },
+                    DeskItem("To the reference driver", checked: p.x == "rif") { self.change(id) { $0.x = "rif" } }]
         default: return []
         }
     }
@@ -120,11 +120,11 @@ extension WindowState {
 
     private func optionMenus(_ p: Pane) -> [DeskItem] {
         switch p.kind {
-        case .tracce, .istogramma: return [.submenu(p.kind == .tracce ? "Canali" : "Canale", icon: "slider.horizontal.3", optionItems(p.id))]
-        case .distacchi: return [.submenu("Distacchi", icon: "slider.horizontal.3", optionItems(p.id))]
+        case .tracce, .istogramma: return [.submenu(p.kind == .tracce ? "Channels" : "Channel", icon: "slider.horizontal.3", optionItems(p.id))]
+        case .distacchi: return [.submenu("Gaps", icon: "slider.horizontal.3", optionItems(p.id))]
         case .dispersione:
-            return [.submenu("Asse orizzontale", icon: "arrow.left.and.right", axisItems(p.id, vertical: false)),
-                    .submenu("Asse verticale", icon: "arrow.up.and.down", axisItems(p.id, vertical: true))]
+            return [.submenu("Horizontal axis", icon: "arrow.left.and.right", axisItems(p.id, vertical: false)),
+                    .submenu("Vertical axis", icon: "arrow.up.and.down", axisItems(p.id, vertical: true))]
         default: return []
         }
     }
@@ -135,20 +135,20 @@ extension WindowState {
         let alone: Bool = book.sheet.root.panes.count < 2
         let ready: Bool = hasData(p)
         var out: [DeskItem] = [.title(p.kind.title)]
-        if assistant.isConnected { out.append(DeskItem("Chiedi all'ingegnere", icon: "sparkles", enabled: ready && !assistant.busy) { self.askEngineer(p) }) }
-        out.append(DeskItem("Condividi immagine…", icon: "square.and.arrow.up", enabled: ready) { self.share(p) })
-        out.append(DeskItem("Che cosa mostra", icon: "questionmark.circle") { self.desk.explain(p.kind, at: rect()) })
+        if assistant.isConnected { out.append(DeskItem("Ask the engineer", icon: "sparkles", enabled: ready && !assistant.busy) { self.askEngineer(p) }) }
+        out.append(DeskItem("Share image…", icon: "square.and.arrow.up", enabled: ready) { self.share(p) })
+        out.append(DeskItem("What it shows", icon: "questionmark.circle") { self.desk.explain(p.kind, at: rect()) })
         out.append(.separator)
         out += optionMenus(p)
-        out.append(.submenu("Sostituisci con", icon: "arrow.triangle.2.circlepath", kindItems(p.kind) { self.replace(id, with: $0) }))
+        out.append(.submenu("Replace with", icon: "arrow.triangle.2.circlepath", kindItems(p.kind) { self.replace(id, with: $0) }))
         out.append(.separator)
         out += splitItems(id)
         out.append(.separator)
-        out.append(DeskItem("Sposta in un foglio nuovo", icon: "arrow.up.forward.square", enabled: !alone) { self.detach(id, copy: false) })
-        out.append(DeskItem("Duplica in un foglio nuovo", icon: "plus.square.on.square") { self.detach(id, copy: true) })
+        out.append(DeskItem("Move to a new sheet", icon: "arrow.up.forward.square", enabled: !alone) { self.detach(id, copy: false) })
+        out.append(DeskItem("Duplicate to a new sheet", icon: "plus.square.on.square") { self.detach(id, copy: true) })
         out.append(.separator)
-        out.append(DeskItem(maximised == id ? "Riduci" : "Ingrandisci", detail: "⇧⌘↩", icon: "arrow.up.left.and.arrow.down.right") { self.toggleMaximised(id) })
-        out.append(DeskItem("Chiudi", detail: "⌃⌘W", icon: "xmark", enabled: !alone, destructive: true) { self.close(id) })
+        out.append(DeskItem(maximised == id ? "Restore" : "Maximise", detail: "⇧⌘↩\u{FE0E}", icon: "arrow.up.left.and.arrow.down.right") { self.toggleMaximised(id) })
+        out.append(DeskItem("Close", detail: "⌃⌘W", icon: "xmark", enabled: !alone, destructive: true) { self.close(id) })
         return out
     }
 
@@ -170,6 +170,10 @@ extension WindowState {
         case .passo: return vm.paceResult?.drivers.isEmpty == false
         case .aero: return (vm.aeroResult?.points.count ?? 0) > 1
         case .contesto: return vm.contextData != nil
+        case .settori: return vm.qualiResult?.rows.isEmpty == false
+        case .ritmo, .gomme: return vm.session.map { AnalysisStore.shared.ready[$0.session_key] != nil } ?? false
+        case .soste: return vm.isRace && vm.session.map { AnalysisStore.shared.ready[$0.session_key]?.costs.isEmpty == false } ?? false
+        case .previsione: return ForecastModel.shared.report(vm.session) != nil
         default: return replay.active
         }
     }
@@ -229,8 +233,8 @@ struct SpoilerNote: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            Text("Coperto dal blocco spoiler: questi dati sono della sessione finita.").foregroundStyle(Theme.dim)
-            Button("Mostra lo stesso", action: show)
+            Text("Hidden by the spoiler block: this data is from the finished session.").foregroundStyle(Theme.dim)
+            Button("Show anyway", action: show)
                 .buttonStyle(BarButtonStyle(on: true))
                 .accessibilityIdentifier("spoiler.show")
         }

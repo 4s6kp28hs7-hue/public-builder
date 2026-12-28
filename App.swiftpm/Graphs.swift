@@ -28,17 +28,17 @@ struct GraphAxes {
     }
 
     func draw(_ ctx: GraphicsContext, xTitle: String, yTitle: String, xText: (Double) -> String, yText: (Double) -> String) {
-        for v in PlotMath.ticks(x.lowerBound, x.upperBound, count: max(2, Int(rect.width / 60))) {
+        for v in PlotMath.ticks(x.lowerBound, x.upperBound, count: max(2, Int(rect.width / 80))) {
             line(ctx, CGPoint(x: px(v), y: rect.minY), CGPoint(x: px(v), y: rect.maxY))
             ctx.draw(label(xText(v)), at: CGPoint(x: px(v), y: rect.maxY + 9))
         }
-        for v in PlotMath.ticks(y.lowerBound, y.upperBound, count: max(2, Int(rect.height / 34))) {
+        for v in PlotMath.ticks(y.lowerBound, y.upperBound, count: max(2, Int(rect.height / 56))) {
             line(ctx, CGPoint(x: rect.minX, y: py(v)), CGPoint(x: rect.maxX, y: py(v)))
             ctx.draw(label(yText(v)), at: CGPoint(x: rect.minX - 4, y: py(v)), anchor: .trailing)
         }
-        ctx.draw(label(yTitle), at: CGPoint(x: 4, y: 8), anchor: .leading)
+        ctx.draw(name(yTitle), at: CGPoint(x: 4, y: 8), anchor: .leading)
         // Sotto i numeri dell'asse: dentro il grafico copriva i dati
-        ctx.draw(label(xTitle), at: CGPoint(x: rect.maxX, y: rect.maxY + 21), anchor: .trailing)
+        ctx.draw(name(xTitle), at: CGPoint(x: rect.maxX, y: rect.maxY + 21), anchor: .trailing)
     }
 
     /// Interi dove basta, un decimale dove il passo è più fitto: due tacche non hanno mai lo stesso testo.
@@ -46,6 +46,8 @@ struct GraphAxes {
         if abs(v) < 1e-9 { return "0" }
         return String(format: abs(v - v.rounded()) < 1e-6 ? "%.0f" : "%.1f", v)
     }
+
+    private func name(_ s: String) -> Text { Text(s).font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.dim) }
 
     private func label(_ s: String) -> Text { Text(s).font(.system(size: 9)).monospacedDigit().foregroundStyle(Theme.dim) }
 
@@ -66,10 +68,12 @@ struct AxisSpots: View {
     var body: some View {
         ZStack {
             if let y {
-                TermSpot(text: y.text, term: y.term).position(x: 1 + TermSpot(text: y.text, term: y.term).width / 2, y: 8)
+                let spot = TermSpot(text: y.text, term: y.term, size: 10)
+                spot.position(x: 1 + spot.width / 2, y: 8)
             }
             if let x {
-                TermSpot(text: x.text, term: x.term).position(x: axes.rect.maxX - TermSpot(text: x.text, term: x.term).width / 2, y: axes.rect.maxY + 20)
+                let spot = TermSpot(text: x.text, term: x.term, size: 10)
+                spot.position(x: axes.rect.maxX - spot.width / 2, y: axes.rect.maxY + 20)
             }
         }
     }
@@ -86,7 +90,7 @@ struct LapSeries: Identifiable {
         var faded = false               // giro che non conta per il passo
     }
 
-    /// Una sosta, segnata sul giro di ripartenza con la gomma nuova.
+    /// L'inizio di uno stint: il via o il giro di ripartenza dopo una sosta.
     struct Stop {
         let lap: Int
         let tyre: String?
@@ -102,7 +106,8 @@ struct LapSeries: Identifiable {
     @MainActor
     static func stops(_ vm: ViewModel, _ d: Driver) -> [Stop] {
         guard vm.isRace else { return [] }
-        return vm.stints.filter { $0.driver_number == d.driver_number && ($0.lap_start ?? 1) > 1 }
+        return vm.stints.filter { $0.driver_number == d.driver_number }
+            .sorted { ($0.lap_start ?? 1) < ($1.lap_start ?? 1) }
             .map { Stop(lap: $0.lap_start ?? 1, tyre: $0.compound) }
     }
 }
@@ -127,7 +132,7 @@ struct LapGraph: View {
                 Canvas { ctx, _ in draw(ctx, axes) }
                 if !still {
                     LapHover(series: series, axes: axes, format: format, onPick: onPick)
-                    AxisSpots(axes: axes, x: ("giro", .lapTime), y: (title, term))
+                    AxisSpots(axes: axes, x: ("lap", .lapTime), y: (title, term))
                 }
             }
         }
@@ -136,7 +141,7 @@ struct LapGraph: View {
 
     private func draw(_ ctx: GraphicsContext, _ a: GraphAxes) {
         for p in phases { band(ctx, a, p) }
-        a.draw(ctx, xTitle: "giro", yTitle: title, xText: { String(format: "%.0f", $0) }, yText: format)
+        a.draw(ctx, xTitle: "lap", yTitle: title, xText: { String(format: "%.0f", $0) }, yText: format)
         var inside = ctx
         inside.clip(to: Path(a.rect.insetBy(dx: -4, dy: -1)))
         for s in series.filter({ !$0.strong }) + series.filter({ $0.strong }) { line(inside, a, s) }
@@ -149,7 +154,7 @@ struct LapGraph: View {
         let x0: CGFloat = a.px(Double(p.first) - 0.5), x1: CGFloat = a.px(Double(p.last) + 0.5)
         let color: Color = p.kind == .red ? .red : .yellow
         ctx.fill(Path(CGRect(x: x0, y: a.rect.minY, width: max(x1 - x0, 2), height: a.rect.height)), with: .color(color.opacity(0.13)))
-        ctx.draw(Text(p.kind.rawValue).font(.system(size: 9, weight: .semibold)).foregroundStyle(color),
+        ctx.draw(Text(p.kind.title).font(.system(size: 9, weight: .semibold)).foregroundStyle(color),
                  at: CGPoint(x: x0 + 2, y: a.rect.minY + 6), anchor: .leading)
     }
 
@@ -164,21 +169,27 @@ struct LapGraph: View {
                 if last == p.lap - 1 { path.addLine(to: q) } else { path.move(to: q) }
                 last = p.lap
             }
-            ctx.stroke(path, with: .color(s.color.opacity(s.strong ? 1 : 0.28)), lineWidth: s.strong ? 1.4 : 0.8)
+            ctx.stroke(path, with: .color(s.strong ? s.color : .white.opacity(0.14)), lineWidth: s.strong ? 1.4 : 0.8)
         }
         guard s.strong else { return }
         for p in seen {
             guard let d = p.dot else { continue }
             let q = CGPoint(x: a.px(Double(p.lap)), y: a.py(p.value))
-            ctx.fill(Path(ellipseIn: CGRect(x: q.x - 2.5, y: q.y - 2.5, width: 5, height: 5)), with: .color(d.opacity(p.faded ? 0.35 : 1)))
+            // In gara la linea è il pilota e la gomma sta nella striscia in basso; senza linea la gomma torna nel punto
+            let r: CGFloat = joined ? 1.5 : 2.5
+            ctx.fill(Path(ellipseIn: CGRect(x: q.x - r, y: q.y - r, width: 2 * r, height: 2 * r)),
+                     with: .color((joined ? s.color : d).opacity(p.faded ? 0.35 : 1)))
         }
     }
 
-    /// Soste: un trattino del colore del pilota e la lettera della gomma nuova, una riga per pilota in basso.
+    /// Una riga per pilota in basso: trattino del suo colore a ogni stint, lettera della gomma e striscia fino alla sosta.
     private func stops(_ ctx: GraphicsContext, _ a: GraphAxes, _ s: LapSeries, row: Int) {
         let y: CGFloat = a.rect.maxY - 6 - CGFloat(row) * 11
-        for p in s.stops {
+        for (i, p) in s.stops.enumerated() {
             let x: CGFloat = a.px(Double(p.lap) - 0.5)
+            let next: Int = i + 1 < s.stops.count ? s.stops[i + 1].lap : (s.points.last?.lap ?? p.lap) + 1
+            let end: CGFloat = a.px(Double(next) - 0.5)
+            ctx.fill(Path(CGRect(x: x + 13, y: y - 1.5, width: max(end - x - 16, 0), height: 3)), with: .color(compoundColor(p.tyre).opacity(0.65)))
             ctx.fill(Path(CGRect(x: x - 1, y: y - 5, width: 2, height: 10)), with: .color(s.color))
             ctx.draw(Text(String(normCompound(p.tyre).prefix(1))).font(.system(size: 9, weight: .bold)).foregroundStyle(compoundColor(p.tyre)),
                      at: CGPoint(x: x + 3, y: y), anchor: .leading)
@@ -230,7 +241,7 @@ private struct LapHover: View {
         let s = series[h.series], p = s.points[h.point]
         let q = CGPoint(x: a.px(Double(p.lap)), y: a.py(p.value))
         ctx.stroke(Path(ellipseIn: CGRect(x: q.x - 5, y: q.y - 5, width: 10, height: 10)), with: .color(.white), lineWidth: 1.2)
-        let text = "\(s.name) · giro \(p.lap) · \(format(p.value))" + (p.note.isEmpty ? "" : " · \(p.note)")
+        let text = "\(s.name) · L\(p.lap) · \(format(p.value))" + (p.note.isEmpty ? "" : " · \(p.note)")
         ctx.draw(Text(text).font(.system(size: 10, weight: .semibold)).monospacedDigit().foregroundStyle(s.color),
                  at: CGPoint(x: a.rect.maxX, y: 8), anchor: .trailing)
     }
@@ -264,10 +275,10 @@ struct LapTimesPlot: View {
             let hi = min(times[times.count - 1], median * Tune.outlier)
             let pad = max((hi - lo) * 0.06, 0.1)
             let last = shown.compactMap { $0.points.last?.lap }.max() ?? 1
-            LapGraph(series: vm.isRace ? list : shown, laps: 0...Double(last + 1), values: (lo - pad)...(hi + pad), title: "tempo sul giro",
+            LapGraph(series: vm.isRace ? list : shown, laps: 0...Double(last + 1), values: (lo - pad)...(hi + pad), title: "lap time",
                      term: .lapTime, joined: vm.isRace, phases: vm.phases, still: still, format: fmtLap) { driver, lap in pick(driver, lap) }
         } else {
-            Text("Nessun giro con un tempo.").font(Theme.body).foregroundStyle(Theme.dim).frame(maxWidth: .infinity, maxHeight: .infinity)
+            Text("No laps with a time.").font(Theme.body).foregroundStyle(Theme.dim).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -278,7 +289,7 @@ struct LapTimesPlot: View {
             let c = vm.compound(lap: l.lap_number, of: d)
             let out = l.is_pit_out_lap == true, gone = vm.isDeleted(l, d)
             return .init(lap: l.lap_number, value: t, dot: c.map { compoundColor($0) } ?? .gray,
-                         note: [c.map { normCompound($0).lowercased() }, out ? "uscita dai box" : nil, gone ? "cancellato" : nil].compactMap { $0 }.joined(separator: ", "),
+                         note: [c.map { normCompound($0).lowercased() }, out ? "out lap" : nil, gone ? "deleted" : nil].compactMap { $0 }.joined(separator: ", "),
                          faded: out || gone)
         }, stops: LapSeries.stops(vm, d))
     }
@@ -306,7 +317,7 @@ struct GapsPlot: View {
         let lo = ref == nil ? -1 : min(shown.isEmpty ? 0 : shown[Int(Double(shown.count - 1) * 0.03)], -5) * 1.12
         let last = vm.gaps.values.compactMap { $0.last?.lap }.max() ?? 1
         LapGraph(series: list, laps: 0...Double(last + 1), values: lo...hi,
-                 title: "secondi da " + (ref?.label ?? "chi è primo"), term: .raceGap, flipped: true, phases: vm.phases, still: still,
+                 title: "seconds to " + (ref?.label ?? "the leader"), term: .raceGap, flipped: true, phases: vm.phases, still: still,
                  format: { abs($0) < 1e-9 ? "0" : String(format: "%+.1f", $0) }) { driver, lap in
             guard let d = vm.drivers.first(where: { $0.driver_number == driver }) else { return }
             if !vm.selected.contains(d) { vm.toggle(d) }
@@ -430,16 +441,16 @@ struct HistogramPlot: View {
             let a = GraphAxes(size: g.size, x: domain, y: 0...top)
             ZStack {
                 Canvas { ctx, _ in draw(ctx, a, bars, domain) }
-                if !still { AxisSpots(axes: a, x: (title, channel.term), y: ("% del tempo", .timeShare)) }
+                if !still { AxisSpots(axes: a, x: (title, channel.term), y: ("% of time", .timeShare)) }
             }
         }
         .background(Theme.plot)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Distribuzione di \(channel.title)")
+        .accessibilityLabel("Distribution: \(channel.title)")
     }
 
     private func draw(_ ctx: GraphicsContext, _ a: GraphAxes, _ bars: [[Double]], _ domain: ClosedRange<Double>) {
-        a.draw(ctx, xTitle: title, yTitle: "% del tempo", xText: GraphAxes.plain, yText: GraphAxes.plain)
+        a.draw(ctx, xTitle: title, yTitle: "% of time", xText: GraphAxes.plain, yText: GraphAxes.plain)
         let width: Double = (domain.upperBound - domain.lowerBound) / Double(bins)
         for k in bars.indices.reversed() where !bars[k].isEmpty {
             var p = Path()

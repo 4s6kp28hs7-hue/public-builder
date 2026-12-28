@@ -78,7 +78,7 @@ struct SessionBrowser: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     if catalog.meetings[year] != nil {
-                        if meetings.isEmpty { PaneNote(text: "Nessuna sessione.") }
+                        if meetings.isEmpty { PaneNote(text: "No sessions.") }
                         ForEach(meetings) { m in
                             row(m.meeting_name, m.circuit_short_name ?? "", on: picked?.meeting_key == m.meeting_key) { pick(m) }
                                 .id(m.meeting_key)
@@ -87,7 +87,7 @@ struct SessionBrowser: View {
                     } else if let e = catalog.errorText {
                         PaneNote(text: e, kind: .problem)
                     } else {
-                        PaneNote(text: "Carico il calendario…", kind: .wait)
+                        PaneNote(text: "Loading the calendar…", kind: .wait)
                     }
                 }
                 .padding(.vertical, 3)

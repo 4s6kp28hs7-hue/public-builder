@@ -107,7 +107,7 @@ final class ViewModel: ObservableObject {
     var isRace: Bool { session?.session_type == "Race" }
 
     var sessionTitle: String {
-        guard let meeting, let session else { return "Scegli una sessione" }
+        guard let meeting, let session else { return "Choose a session" }
         return "\(meeting.meeting_name) \(String(year)) · \(session.title)"
     }
 
@@ -128,7 +128,7 @@ final class ViewModel: ObservableObject {
             return
         }
         isLoading = true
-        status = "Cerco l'ultima qualifica…"
+        status = "Finding the latest qualifying…"
         let latest = await Catalog.shared.latestQualifying()
         guard session == nil else { return }
         isLoading = false
@@ -136,7 +136,7 @@ final class ViewModel: ObservableObject {
         if let latest {
             open(latest.0, latest.1)
         } else {
-            errorText = Catalog.shared.errorText ?? "Nessuna sessione trovata."
+            errorText = Catalog.shared.errorText ?? "No session found."
         }
     }
 
@@ -226,7 +226,7 @@ final class ViewModel: ObservableObject {
         run += 1
         let me = run
         isLoading = true
-        status = "Piloti e giri…"
+        status = "Drivers and laps…"
         defer {
             if me == run {
                 isLoading = false
@@ -257,8 +257,8 @@ final class ViewModel: ObservableObject {
                 let b = best[$1.driver_number] ?? .infinity
                 return a == b ? $0.driver_number < $1.driver_number : a < b
             }
-            if rc == nil { errorText = "Direzione gara non disponibile: i giri cancellati non sono verificati." }
-            if timed.isEmpty { errorText = "Nessun giro con un tempo in questa sessione." }
+            if rc == nil { errorText = "Race control not available: deleted laps are not verified." }
+            if timed.isEmpty { errorText = "No laps with a time in this session." }
         } catch {
             if !isCancel(error), self.session?.session_key == sk { errorText = error.localizedDescription }
             return
@@ -324,11 +324,11 @@ final class ViewModel: ObservableObject {
             chosenLap[d.driver_number] = nil
         } else {
             guard selected.count < Tune.maxTelemetryDrivers else {
-                errorText = "Puoi confrontare al massimo \(Tune.maxTelemetryDrivers) piloti."
+                errorText = "You can compare up to \(Tune.maxTelemetryDrivers) drivers."
                 return
             }
             guard let f = fastest(d) else {
-                errorText = "Nessun giro valido per \(d.label)."
+                errorText = "No valid lap for \(d.label)."
                 return
             }
             selected.append(d)
@@ -404,7 +404,7 @@ final class ViewModel: ObservableObject {
 
     func color(for d: Driver) -> Color {
         if let c = colorOverride[d.driver_number] { return c }
-        return teamColors(selected)[d.driver_number] ?? Color(hex: d.team_colour)
+        return teamColors(drivers)[d.driver_number] ?? Color(hex: d.team_colour)
     }
 
     func setColor(_ c: Color, for d: Driver) {
@@ -415,6 +415,32 @@ final class ViewModel: ObservableObject {
             for s in selected { map[s.driver_number] = color(for: s) }
             comparison = cmp.recolored(map)
         }
+        paceResult = paceResult.map(painted)
+        qualiResult = qualiResult.map(painted)
+        aeroResult = aeroResult.map(painted)
+    }
+
+    /// Un pilota ha un colore solo in tutta la finestra, anche se lo ha scelto l'utente.
+    private func painted(_ r: PaceAnalysis) -> PaceAnalysis {
+        var out = r
+        for i in out.drivers.indices {
+            let c: Color = color(for: out.drivers[i].driver)
+            out.drivers[i].color = c
+            for k in out.drivers[i].stints.indices { out.drivers[i].stints[k].color = c }
+        }
+        return out
+    }
+
+    private func painted(_ r: QualiResult) -> QualiResult {
+        var out = r
+        for i in out.rows.indices { out.rows[i].color = color(for: out.rows[i].driver) }
+        return out
+    }
+
+    private func painted(_ r: AeroResult) -> AeroResult {
+        var out = r
+        for i in out.points.indices { out.points[i].color = color(for: out.points[i].driver) }
+        return out
     }
 
     // MARK: Confronto
@@ -484,14 +510,14 @@ final class ViewModel: ObservableObject {
         var missing: [String] = []
         for d in selected {
             guard let n = chosenLap[d.driver_number], let lap = lap(n, of: d) else { continue }
-            status = "Telemetria di \(d.label)…"
+            status = "Telemetry for \(d.label)…"
             do {
                 if let p = try await data(d, lap, session: sk) {
                     ds.append(d)
                     laps.append(lap)
                     parts.append(p)
                 } else {
-                    missing.append("\(d.label): telemetria del giro \(n) insufficiente")
+                    missing.append("\(d.label): not enough telemetry for lap \(n)")
                 }
             } catch {
                 if isCancel(error) { return }
@@ -499,7 +525,7 @@ final class ViewModel: ObservableObject {
             }
             if Task.isCancelled || me != run { return }
         }
-        let weather: [Weather] = (try? await API.get("/weather?session_key=\(sk)")) ?? []
+        let weather: [Weather] = (try? await API.weather(sk)) ?? []
         let official = await corners()
         if Task.isCancelled || me != run { return }
 
@@ -521,7 +547,7 @@ final class ViewModel: ObservableObject {
             keepFocus(result)
         } else {
             comparison = nil                        // il grafico di prima non è più quello scelto
-            if missing.isEmpty { missing.append("Dati insufficienti per il confronto.") }
+            if missing.isEmpty { missing.append("Not enough data for the comparison.") }
         }
         if !missing.isEmpty { errorText = missing.joined(separator: " · ") }
     }
@@ -592,17 +618,15 @@ final class ViewModel: ObservableObject {
             let stints: [Stint] = (try? await API.get("/stints?session_key=\(sk)")) ?? []
             let rc: [RaceControl] = try await API.get("/race_control?session_key=\(sk)")     // senza, i cancellati varrebbero
             let r = Analyzer.quali(laps: laps, stints: stints, rc: rc, drivers: drivers)
-            return { self.qualiResult = r }
+            return { self.qualiResult = self.painted(r) }
         }
     }
 
     private func loadPace() async {
+        let kind: AnalysisSession = AnalysisLoad.kind(session)
         await part(.passo) { sk in
-            let drivers: [Driver] = try await API.get("/drivers?session_key=\(sk)")
-            let laps: [Lap] = try await API.get("/laps?session_key=\(sk)")
-            let stints: [Stint] = (try? await API.get("/stints?session_key=\(sk)")) ?? []
-            let r = Analyzer.pace(laps: laps, stints: stints, drivers: drivers)
-            return { self.paceResult = r }
+            let r = Analyzer.pace(try await AnalysisLoad.session(sk, kind))
+            return { self.paceResult = self.painted(r) }
         }
     }
 
@@ -612,7 +636,7 @@ final class ViewModel: ObservableObject {
             let laps: [Lap] = try await API.get("/laps?session_key=\(sk)")
             let pts = Analyzer.aero(laps: laps, drivers: drivers)
             var length = 5000.0
-            var note = "Lunghezza del circuito stimata a 5,0 km perché la telemetria non era disponibile: le velocità medie sono indicative."
+            var note = "Circuit length assumed to be 5.0 km because telemetry was not available: average speeds are indicative only."
             if let best = pts.min(by: { $0.time < $1.time }),
                let lap = laps.first(where: {
                    $0.driver_number == best.driver.driver_number && $0.lap_number == best.lap
@@ -622,17 +646,17 @@ final class ViewModel: ObservableObject {
                     "/car_data?session_key=\(sk)&driver_number=\(best.driver.driver_number)&\(q)")) ?? []
                 if let raw = Analyzer.raw(lap: lap, car: car, loc: []), let d = raw.d.last, d > 1500 {
                     length = d
-                    note = "Lunghezza del circuito stimata dalla telemetria di \(best.driver.label): \(f2(d / 1000)) km."
+                    note = "Circuit length estimated from \(best.driver.label)'s telemetry: \(f2(d / 1000)) km."
                 }
             }
             let r = AeroResult(points: pts, length: length, note: note)
-            return { self.aeroResult = r }
+            return { self.aeroResult = self.painted(r) }
         }
     }
 
     private func loadContext() async {
         await part(.contesto) { sk in
-            let weather: [Weather] = try await API.get("/weather?session_key=\(sk)")
+            let weather: [Weather] = try await API.weather(sk)
             let rc: [RaceControl]? = try? await API.get("/race_control?session_key=\(sk)")
             let stints: [Stint] = (try? await API.get("/stints?session_key=\(sk)")) ?? []
             let numbers = Set(await corners().compactMap { $0.number })

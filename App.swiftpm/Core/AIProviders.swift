@@ -23,7 +23,7 @@ enum AIProvider: String, CaseIterable, Identifiable {
         case .groq: return "Groq"
         case .ollama: return "Ollama"
         case .lmstudio: return "LM Studio"
-        case .custom: return "Indirizzo personalizzato"
+        case .custom: return "Custom address"
         }
     }
 
@@ -36,7 +36,7 @@ enum AIProvider: String, CaseIterable, Identifiable {
         case .xai: return "xAI"
         case .mistral: return "Mistral AI"
         case .deepseek: return "DeepSeek"
-        case .openrouter: return "OpenRouter, che li passa a chi ospita il modello scelto"
+        case .openrouter: return "OpenRouter, which passes them on to whoever hosts the chosen model"
         case .groq: return "Groq"
         case .ollama, .lmstudio, .custom: return nil
         }
@@ -70,9 +70,9 @@ enum AIProvider: String, CaseIterable, Identifiable {
 
     var addressHint: String {
         switch self {
-        case .ollama: return "http://nome-del-mac.local:11434"
-        case .lmstudio: return "http://nome-del-mac.local:1234"
-        default: return "https://esempio.it/v1"
+        case .ollama: return "http://your-mac.local:11434"
+        case .lmstudio: return "http://your-mac.local:1234"
+        default: return "https://example.com/v1"
         }
     }
 
@@ -96,15 +96,15 @@ enum AIProvider: String, CaseIterable, Identifiable {
 
     var note: String {
         switch self {
-        case .anthropic: return "Si paga a consumo e non è compreso nell'abbonamento a Claude."
-        case .openai: return "Si paga a consumo e non è compreso nell'abbonamento a ChatGPT."
-        case .gemini: return "Dichiara un livello gratuito. Lì Google può usare ciò che invii per migliorare i suoi prodotti."
-        case .xai, .deepseek: return "Si paga a consumo."
-        case .mistral, .groq: return "Dichiara un livello gratuito con limiti che cambiano: controlla le condizioni sull'uso dei dati."
-        case .openrouter: return "Una chiave per molti modelli. Alcuni sono gratuiti, con pochi messaggi al giorno e condizioni diverse sull'uso dei dati."
-        case .ollama: return "Gira su un tuo computer nella stessa rete, senza costi. Va aperto alla rete con OLLAMA_HOST=0.0.0.0 e con un contesto più largo di quello di partenza (OLLAMA_CONTEXT_LENGTH=32768): con 4.096 token gli strumenti non ci stanno."
-        case .lmstudio: return "Gira su un tuo computer nella stessa rete, senza costi. Avvia il server dalla scheda Developer, permetti l'accesso dalla rete e carica il modello con un contesto largo."
-        case .custom: return "Un server che parla il formato Chat Completions, per esempio llama.cpp o vLLM. Senza cifratura (http) solo nella rete locale."
+        case .anthropic: return "Pay as you go, not included in a Claude subscription."
+        case .openai: return "Pay as you go, not included in a ChatGPT subscription."
+        case .gemini: return "Advertises a free tier. On it, Google may use what you send to improve its products."
+        case .xai, .deepseek: return "Pay as you go."
+        case .mistral, .groq: return "Advertises a free tier with limits that change: check its terms on data use."
+        case .openrouter: return "One key for many models. Some are free, with few messages a day and different terms on data use."
+        case .ollama: return "Runs on your own computer on the same network, at no cost. Open it to the network with OLLAMA_HOST=0.0.0.0 and give it a larger context than the default (OLLAMA_CONTEXT_LENGTH=32768): the tools do not fit in 4,096 tokens."
+        case .lmstudio: return "Runs on your own computer on the same network, at no cost. Start the server from the Developer tab, allow network access and load the model with a large context."
+        case .custom: return "A server that speaks the Chat Completions format, such as llama.cpp or vLLM. Unencrypted (http) only on the local network."
         }
     }
 
@@ -201,23 +201,23 @@ struct ProviderEndpoint: Equatable {
     init(_ provider: AIProvider, address: String? = nil) throws {
         self.provider = provider
         if let fixed = provider.fixedBase {
-            guard let c = URLComponents(string: fixed), let h = c.host else { throw Problem(message: "Indirizzo non valido.") }
+            guard let c = URLComponents(string: fixed), let h = c.host else { throw Problem(message: "Invalid address.") }
             (base, origin, host) = (fixed, "https://" + h, h)
             return
         }
         var text = (address ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { throw Problem(message: "Scrivi l'indirizzo del server.") }
+        guard !text.isEmpty else { throw Problem(message: "Enter the server address.") }
         if !text.contains("://") {
             let name = URLComponents(string: "http://" + text)?.host ?? ""
             text = (Self.isLocal(name) ? "http://" : "https://") + text
         }
         guard let c = URLComponents(string: text), let scheme = c.scheme?.lowercased(), let h = c.host?.lowercased(), !h.isEmpty,
-              scheme == "http" || scheme == "https" else { throw Problem(message: "Indirizzo non valido. Esempio: \(provider.addressHint)") }
+              scheme == "http" || scheme == "https" else { throw Problem(message: "Invalid address. Example: \(provider.addressHint)") }
         guard c.user == nil, c.password == nil, c.query == nil, c.fragment == nil else {
-            throw Problem(message: "Nell'indirizzo vanno solo nome, porta e percorso. La chiave ha il suo campo.")
+            throw Problem(message: "The address takes only name, port and path. The key has its own field.")
         }
         guard scheme == "https" || Self.isLocal(h) else {
-            throw Problem(message: "Fuori dalla rete locale serve https: con http chiave e domande viaggerebbero in chiaro.")
+            throw Problem(message: "Outside the local network https is required: over http your key and questions would travel unencrypted.")
         }
         var path = c.percentEncodedPath
         while path.hasSuffix("/") { path.removeLast() }
@@ -233,7 +233,7 @@ struct ProviderEndpoint: Equatable {
     /// Il nome sotto cui la chiave sta nel Portachiavi. "anthropic" è quello di sempre.
     var account: String { provider.hasOwnAddress ? provider.rawValue + "|" + origin : provider.rawValue }
 
-    var receiver: String { provider.receiver ?? (isLocal ? "il computer \(host) della tua rete" : host) }
+    var receiver: String { provider.receiver ?? (isLocal ? "the computer \(host) on your network" : host) }
 
     /// Nomi e indirizzi che non escono dalla rete di casa.
     static func isLocal(_ raw: String) -> Bool {
@@ -267,19 +267,19 @@ struct AIFailure: LocalizedError, Equatable {
 
     static func from(status: Int, body: Data, endpoint: ProviderEndpoint, model: String, key: String?) -> AIFailure {
         let text = clean(Self.text(body), key: key)
-        let tail = text.isEmpty ? "" : " Risposta: \(text)"
+        let tail = text.isEmpty ? "" : " Reply: \(text)"
         if let m = known(text, model: model, local: endpoint.isLocal) { return .init(status: status, message: m + tail) }
         let who = endpoint.provider.title
         let message: String
         switch status {
-        case 300..<400: message = "\(who) rimanda a un altro indirizzo: non lo seguo, per non mandare altrove chiave e domande."
-        case 401: message = endpoint.provider.needsKey ? "La chiave non è valida o è stata revocata." : "Il server chiede una chiave valida."
-        case 402: message = "Il credito presso \(who) è finito." + tail
-        case 403: message = "La chiave non ha accesso a questo modello." + tail
-        case 404: message = "\(who) non trova il modello o l'indirizzo: controlla la scelta." + tail
-        case 429: message = "Troppe richieste o credito al limite: riprova tra un minuto." + tail
-        case 500...: message = (endpoint.isLocal ? "Il server ha avuto un errore." : "Il servizio è sovraccarico: riprova tra poco.") + (endpoint.isLocal ? tail : "")
-        default: message = text.isEmpty ? "Errore \(status) da \(who)." : text
+        case 300..<400: message = "\(who) redirects to another address. Not followed, so your key and questions do not go elsewhere."
+        case 401: message = endpoint.provider.needsKey ? "The key is invalid or has been revoked." : "The server requires a valid key."
+        case 402: message = "Your \(who) credit has run out." + tail
+        case 403: message = "The key has no access to this model." + tail
+        case 404: message = "\(who) cannot find the model or the address: check your choice." + tail
+        case 429: message = "Too many requests or credit limit reached: try again in a minute." + tail
+        case 500...: message = (endpoint.isLocal ? "The server had an error." : "The service is overloaded: try again shortly.") + (endpoint.isLocal ? tail : "")
+        default: message = text.isEmpty ? "Error \(status) from \(who)." : text
         }
         return .init(status: status, message: message)
     }
@@ -287,18 +287,18 @@ struct AIFailure: LocalizedError, Equatable {
     /// Un errore arrivato a risposta già iniziata.
     static func midway(_ text: String, endpoint: ProviderEndpoint, model: String, key: String?) -> AIFailure {
         let t = clean(text, key: key)
-        if let m = known(t, model: model, local: endpoint.isLocal) { return .init(status: 0, message: "\(m) Risposta: \(t)") }
-        return .init(status: 0, message: t.isEmpty ? "La risposta si è interrotta." : "La risposta si è interrotta: \(t)")
+        if let m = known(t, model: model, local: endpoint.isLocal) { return .init(status: 0, message: "\(m) Reply: \(t)") }
+        return .init(status: 0, message: t.isEmpty ? "The reply was cut off." : "The reply was cut off: \(t)")
     }
 
     private static func known(_ text: String, model: String, local: Bool) -> String? {
         let t = text.lowercased()
         let no = ["not support", "unsupported", "no endpoints", "not available", "not enabled"].contains { t.contains($0) }
         if no, t.contains("tool") || t.contains("function call") {
-            return "Il modello \(model) non può usare gli strumenti, che servono per leggere i dati: scegline un altro."
+            return "\(model) cannot use tools, which are needed to read the data: choose another model."
         }
         if t.contains("context"), ["length", "window", "exceed", "too long", "size"].contains(where: { t.contains($0) }) {
-            return "I dati non stanno nella memoria del modello: apri una conversazione nuova" + (local ? " o avvialo con un contesto più largo." : ".")
+            return "The data does not fit in the model's context: start a new conversation" + (local ? " or run it with a larger context." : ".")
         }
         return nil
     }

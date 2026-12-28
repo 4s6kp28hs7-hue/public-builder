@@ -262,7 +262,7 @@ enum DeskMetrics {
         for item in items {
             h += item.height
             let right: CGFloat = item.kind == .submenu ? 18 : item.detail.isEmpty ? 0 : width(item.detail, size: 11) + 22
-            w = max(w, 46 + icons + width(item.text) + right)
+            w = max(w, 54 + icons + width(item.text) + right)
         }
         return CGSize(width: min(w, 360, bounds.width - 2 * margin), height: min(h, bounds.height - 2 * margin))
     }
@@ -392,7 +392,7 @@ private struct DeskMenuRow: View {
             .onGeometryChange(for: CGRect.self, of: { proxy in proxy.frame(in: .global) },
                               action: { new in desk.frames[[level, index]] = new })
             .accessibilityLabel(item.detail.isEmpty ? item.text : "\(item.text), \(item.detail)")
-            .accessibilityHint(item.kind == .submenu ? "Apre un sottomenu" : "")
+            .accessibilityHint(item.kind == .submenu ? "Opens a submenu" : "")
             .accessibilityAddTraits(item.checked ? .isSelected : [])
             .accessibilityIdentifier("menu.\(item.text)")
     }
@@ -494,7 +494,7 @@ struct DeskMenuButton<Face: View>: View {
         .buttonStyle(.plain)
         .onHover { hover = $0 }
         .tracked(box)
-        .accessibilityHint("Apre un menu")
+        .accessibilityHint("Opens a menu")
         .accessibilityIdentifier(id)
     }
 }
@@ -514,7 +514,7 @@ struct DeskIconMenu: View {
             .tracked(box)
             .help(label)
             .accessibilityLabel(label)
-            .accessibilityHint("Apre un menu")
+            .accessibilityHint("Opens a menu")
             .accessibilityIdentifier(id)
     }
 }
@@ -597,7 +597,7 @@ private struct DeskContext: ViewModifier {
                 open(p)
             }, ended: { DispatchQueue.main.async { held = false } }))
             .tracked(box)
-            .accessibilityAction(named: "Altre azioni") { desk?.open(at: box.rect, items) }
+            .accessibilityAction(named: "More actions") { desk?.open(at: box.rect, items) }
     }
 
     private func open(_ p: CGPoint) { desk?.open(at: CGRect(origin: p, size: .zero), items) }
@@ -706,7 +706,7 @@ struct DeskWindow<Content: View>: View {
             Button(action: close) { Image(systemName: "xmark") }
                 .buttonStyle(IconButtonStyle())
                 .keyboardShortcut(.cancelAction)
-                .accessibilityLabel("Chiudi")
+                .accessibilityLabel("Close")
                 .accessibilityIdentifier("\(id).close")
         }
         .padding(.leading, 10)
@@ -740,14 +740,14 @@ struct DriverSwatch: View {
         }
         .buttonStyle(.plain)
         .tracked(box)
-        .accessibilityLabel("Colore di \(driver.label)")
+        .accessibilityLabel("\(driver.label) colour")
         .accessibilityIdentifier("color.\(driver.label)")
     }
 
     private func open() {
-        let team: Color? = teamColors(vm.selected)[driver.driver_number]
+        let team: Color? = teamColors(vm.drivers)[driver.driver_number]
         desk?.show(at: box.rect, width: 210) {
-            PaletteCard(title: "Colore di \(driver.label)", current: color, team: team) { c in
+            PaletteCard(title: "\(driver.label) colour", current: color, team: team) { c in
                 vm.setColor(c, for: driver)
                 desk?.close()
             }
@@ -761,8 +761,8 @@ private struct PaletteCard: View {
     let team: Color?
     let pick: (Color) -> Void
 
-    private static let names: [String] = ["Rosso", "Arancio", "Ambra", "Giallo", "Lime", "Verde", "Acqua", "Ciano",
-                                          "Azzurro", "Blu", "Indaco", "Viola", "Magenta", "Rosa", "Sabbia", "Bianco"]
+    private static let names: [String] = ["Red", "Orange", "Amber", "Yellow", "Lime", "Green", "Aqua", "Cyan",
+                                          "Sky blue", "Blue", "Indigo", "Violet", "Magenta", "Pink", "Sand", "White"]
     // Tutti leggibili sul nero, a due luminosità
     private static let hex: [String] = ["FF4B3E", "FF8A1F", "FFB000", "FFE03B", "B6F03C", "3DDC6A", "2FE0B5", "35D9F2",
                                         "5CB8FF", "5E8BFF", "8E86FF", "B77BFF", "F06BFF", "FF6FB0", "D8B98A", "F2F2F2",
@@ -785,7 +785,7 @@ private struct PaletteCard: View {
         Button { pick(team) } label: {
             HStack(spacing: 6) {
                 RoundedRectangle(cornerRadius: 2).fill(team).frame(width: 12, height: 12)
-                Text("Colore della squadra")
+                Text("Team colour")
             }
         }
         .buttonStyle(BarButtonStyle())
@@ -799,6 +799,6 @@ private struct PaletteCard: View {
                 .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Color.white, lineWidth: c == current ? 2 : 0))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Self.names[i % 16] + (i < 16 ? "" : " chiaro"))
+        .accessibilityLabel(Self.names[i % 16] + (i < 16 ? "" : ", light"))
     }
 }

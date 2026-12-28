@@ -7,10 +7,10 @@ enum MapMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .dominance: return "Dominio"
-        case .speed: return "Velocità"
-        case .gear: return "Marce"
-        case .throttle: return "Gas"
+        case .dominance: return "Track dominance"
+        case .speed: return "Speed"
+        case .gear: return "Gear"
+        case .throttle: return "Throttle"
         }
     }
 }
@@ -24,16 +24,8 @@ struct MapLayout {
         let pad: CGFloat = min(size.width, size.height) < 260 ? 18 : 26
         let room = CGSize(width: max(size.width - 2 * pad, 1), height: max(size.height - 2 * pad, 1))
         let ref = cmp.traces[0]
-        // Si ruota solo se la pista diventa almeno un quarto più grande
-        var turn = 0.0
-        var fit = Self.box(cmp.traces, 0)
-        for step in 1..<12 {
-            let a = Double(step) * .pi / 12
-            let b = Self.box([ref], a)
-            let bigger = Self.scale(b, room) / Self.scale(fit, room)
-            if bigger > (turn == 0 ? 1.25 : 1) { (turn, fit) = (a, b) }
-        }
-        fit = Self.box(cmp.traces, turn)
+        let turn: Double = TrackTurn.angle(ref.x, ref.y)
+        let fit = Self.box(cmp.traces, turn)
         let scale = Self.scale(fit, room)
         let ox = (size.width - fit.width * scale) / 2
         let oy = (size.height - fit.height * scale) / 2
@@ -235,7 +227,7 @@ struct TrackMap: View {
             if cmp.hasLocation {
                 map(painter)
             } else {
-                PaneNote(text: "Dati di posizione non disponibili per questa sessione.")
+                PaneNote(text: "Position data not available for this session.")
                 Spacer(minLength: 0)
             }
         }
@@ -262,7 +254,7 @@ struct TrackMap: View {
     }
 
     private func driverItems() -> [DeskItem] {
-        cmp.traces.indices.map { i in DeskItem(cmp.traces[i].fullName, detail: "G\(cmp.traces[i].lapNumber)", checked: i == driver) { pickDriver(i) } }
+        cmp.traces.indices.map { i in DeskItem(cmp.traces[i].fullName, detail: "L\(cmp.traces[i].lapNumber)", checked: i == driver) { pickDriver(i) } }
     }
 
     private func map(_ painter: TrackPainter) -> some View {
@@ -280,7 +272,7 @@ struct TrackMap: View {
             }
         }
         .accessibilityElement()
-        .accessibilityLabel("Mappa della pista, \(painter.mode.title)")
+        .accessibilityLabel("Track map, \(painter.mode.title)")
         .accessibilityIdentifier("track.map")
     }
 }
@@ -299,17 +291,17 @@ struct TrackLegend: View {
                     ForEach(0..<cmp.count, id: \.self) { i in
                         Text(cmp.traces[i].name).fontWeight(.semibold).foregroundStyle(cmp.traces[i].color)
                     }
-                    Text("più veloce").foregroundStyle(Theme.dim)
+                    Text("fastest").foregroundStyle(Theme.dim)
                 }
             case .speed:
                 HStack {
-                    Text("lento").foregroundStyle(Theme.dim)
+                    Text("slow").foregroundStyle(Theme.dim)
                     LinearGradient(colors: [Color(hue: 0.62, saturation: 0.85, brightness: 1),
                                             Color(hue: 0.3, saturation: 0.85, brightness: 1),
                                             Color(hue: 0.0, saturation: 0.85, brightness: 1)],
                                    startPoint: .leading, endPoint: .trailing)
                     .frame(width: 60, height: 5)
-                    Text("veloce").foregroundStyle(Theme.dim)
+                    Text("fast").foregroundStyle(Theme.dim)
                 }
             case .gear:
                 HStack(spacing: 6) {

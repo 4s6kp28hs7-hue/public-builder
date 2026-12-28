@@ -34,12 +34,14 @@ enum Theme {
 /// Pulsante di una barra: piatto, si accende al passaggio del puntatore.
 struct BarButtonStyle: ButtonStyle {
     var on = false
+    var framed = false                  // un'azione, non una scelta: si vede dal bordo
 
-    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, on: on) }
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, on: on, framed: framed) }
 
     private struct Face: View {
         let configuration: Configuration
         let on: Bool
+        let framed: Bool
         @State private var hover = false
         @Environment(\.isEnabled) private var enabled
 
@@ -55,6 +57,7 @@ struct BarButtonStyle: ButtonStyle {
                 .padding(.horizontal, 7)
                 .frame(minWidth: 24, minHeight: 22)
                 .background(Color.white.opacity(light), in: RoundedRectangle(cornerRadius: 4))
+                .overlay { if framed { RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.edge, lineWidth: 1).padding(.vertical, 2) } }
                 .opacity(enabled ? 1 : 0.35)
                 .contentShape(Rectangle())
                 .onHover { hover = $0 }

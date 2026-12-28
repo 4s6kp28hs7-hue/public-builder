@@ -15,14 +15,15 @@ struct PacePane: View {
             VStack(spacing: 0) {
                 bar
                 ScrollView {
-                    PaceBody(vm: vm, pace: p, shown: Self.shown(vm, p, everyone: everyone), fuel: fuelOn ? Tune.fuelEffect : 0,
+                    if !p.hasControl { PaneNote(text: "Race control not available: laps behind the safety car may be included.", kind: .problem) }
+                    PaceBody(vm: vm, pace: p, shown: Self.shown(vm, p, everyone: everyone), fuel: fuelOn ? p.fuel : 0,
                              minLaps: minLaps, width: width)
                 }
             }
         } else if vm.paceResult != nil {
-            PaneNote(text: "Nessun giro utile in questa sessione.")
+            PaneNote(text: "No usable laps in this session.")
         } else {
-            PartNote(vm: vm, part: .passo, wait: "Analizzo il passo di tutti i piloti…")
+            PartNote(vm: vm, part: .passo, wait: "Analysing every driver's pace…")
         }
     }
 
@@ -34,22 +35,22 @@ struct PacePane: View {
 
     private var bar: some View {
         ThinBar {
-            Button("A confronto") { everyone = false }.buttonStyle(BarButtonStyle(on: !everyone)).accessibilityIdentifier("pace.selected")
-            Button("Tutti") { everyone = true }.buttonStyle(BarButtonStyle(on: everyone)).accessibilityIdentifier("pace.all")
+            Button("Comparing") { everyone = false }.buttonStyle(BarButtonStyle(on: !everyone)).accessibilityIdentifier("pace.selected")
+            Button("All") { everyone = true }.buttonStyle(BarButtonStyle(on: everyone)).accessibilityIdentifier("pace.all")
             VLine().frame(height: 14)
             Button { fuelOn.toggle() } label: {
                 HStack(spacing: 4) {
                     Image(systemName: fuelOn ? "checkmark.square" : "square").font(.system(size: 10))
-                    Text("Carburante")
+                    Text("Fuel")
                 }
             }
             .buttonStyle(BarButtonStyle(on: fuelOn))
-            .accessibilityLabel("Correzione del carburante")
+            .accessibilityLabel("Fuel correction")
             .accessibilityAddTraits(fuelOn ? .isSelected : [])
             .accessibilityIdentifier("pace.fuel")
             DeskMenuButton("pace.minlaps", items: {
-                [3, 4, 5, 6, 8, 10, 12, 15, 20].map { n in DeskItem("Almeno \(n) giri", checked: n == minLaps) { minLaps = n } }
-            }) { MenuLabel("Stint da \(minLaps) giri") }
+                [3, 4, 5, 6, 8, 10, 12, 15, 20].map { n in DeskItem("At least \(n) laps", checked: n == minLaps) { minLaps = n } }
+            }) { MenuLabel("Stints of \(minLaps)+ laps") }
         }
     }
 }
@@ -71,15 +72,15 @@ private struct PaceBody: View {
         layout {
             VStack(spacing: 0) {
                 PaceTable(vm: vm, pace: pace, width: w)
-                DeskHeading(title: "Stint e gomme", term: .stint, detail: "giri")
+                DeskHeading(title: "Stints and tyres", term: .stint, detail: "laps")
                 StrategyPlot(drivers: shown, laps: pace.totalLaps).frame(height: CGFloat(shown.count) * 16 + 20)
             }
             .frame(width: w)
             VStack(spacing: 0) {
-                DeskHeading(title: "Degrado", term: .degradation, detail: fuel > 0 ? "stimato, corretto per il carburante" : "stimato, senza correzione")
+                DeskHeading(title: "Degradation", term: .degradation, detail: fuel > 0 ? "estimated, fuel-corrected" : "estimated, not corrected")
                 DegradationPlot(stints: stints, fuel: fuel).frame(height: 210)
                 StintTable(vm: vm, stints: stints, fuel: fuel, width: w)
-                DeskHeading(title: "Distribuzione dei tempi", term: .spread, detail: "giri puliti")
+                DeskHeading(title: "Lap time spread", term: .spread, detail: "clean laps")
                 SpreadPlot(drivers: shown).frame(height: CGFloat(shown.count) * 18 + 24)
             }
             .frame(width: w)
@@ -95,12 +96,12 @@ struct PaceTable: View {
 
     private let columns: [DeskColumn] = [
         DeskColumn(title: "", width: 16),
-        DeskColumn(title: "Pilota", width: 44, leading: true),
-        DeskColumn(title: "Mediana", width: 54, term: .median),
-        DeskColumn(title: "Distacco", width: 50, term: .paceGap),
-        DeskColumn(title: "Migliore", width: 54, term: .lapTime, rank: 2),
-        DeskColumn(title: "Metà centrale", width: 68, term: .spread, rank: 3),
-        DeskColumn(title: "Giri", width: 24, term: .cleanLaps, rank: 1),
+        DeskColumn(title: "Driver", width: 44, leading: true),
+        DeskColumn(title: "Median", width: 54, term: .median),
+        DeskColumn(title: "Gap", width: 50, term: .paceGap),
+        DeskColumn(title: "Best", width: 54, term: .lapTime, rank: 2),
+        DeskColumn(title: "Middle half", width: 68, term: .spread, rank: 3),
+        DeskColumn(title: "Laps", width: 27, term: .cleanLaps, rank: 1),
     ]
 
     var body: some View { DeskTable(columns: columns, rows: rows, width: width, id: "pace.table") }
@@ -127,17 +128,17 @@ struct StintTable: View {
     let width: CGFloat
 
     private let columns: [DeskColumn] = [
-        DeskColumn(title: "Pilota", width: 38, leading: true),
+        DeskColumn(title: "Driver", width: 38, leading: true),
         DeskColumn(title: "Stint", width: 52, term: .stint, leading: true),
-        DeskColumn(title: "Giri", width: 24, term: .cleanLaps, rank: 1),
-        DeskColumn(title: "Media", width: 54, term: .lapTime),
+        DeskColumn(title: "Laps", width: 27, term: .cleanLaps, rank: 1),
+        DeskColumn(title: "Mean", width: 54, term: .lapTime),
         DeskColumn(title: "σ", width: 30, term: .sigma, rank: 2),
-        DeskColumn(title: "Degrado", width: 46, term: .degradation),
+        DeskColumn(title: "Deg.", width: 46, term: .degradation),
     ]
 
     var body: some View {
         if stints.isEmpty {
-            PaneNote(text: "Nessuno stint con abbastanza giri puliti: abbassa il minimo.")
+            PaneNote(text: "No stint with enough clean laps: lower the minimum.")
         } else {
             DeskTable(columns: columns, rows: rows, width: width, id: "pace.stints")
         }
@@ -176,7 +177,7 @@ struct StrategyPlot: View {
             }
         }
         .background(Theme.plot)
-        .accessibilityLabel("Stint e gomme dei piloti")
+        .accessibilityLabel("Drivers' stints and tyres")
     }
 
     private func row(_ ctx: GraphicsContext, _ d: DriverPace, y: CGFloat, h: CGFloat, x: (Double) -> CGFloat) {
@@ -210,17 +211,17 @@ struct DegradationPlot: View {
                 let a = GraphAxes(size: g.size, x: 0...Double(age + 1), y: (lo - 0.15)...(hi + 0.15), right: 34)
                 ZStack {
                     Canvas { ctx, _ in draw(ctx, a) }
-                    if !still { AxisSpots(axes: a, x: ("età della gomma, giri", .tyreAge), y: ("tempo sul giro", .lapTime)) }
+                    if !still { AxisSpots(axes: a, x: ("tyre age, laps", .tyreAge), y: ("lap time", .lapTime)) }
                 }
             }
             .background(Theme.plot)
         } else {
-            PaneNote(text: "Nessuno stint con abbastanza giri puliti: abbassa il minimo.")
+            PaneNote(text: "No stint with enough clean laps: lower the minimum.")
         }
     }
 
     private func draw(_ ctx: GraphicsContext, _ a: GraphAxes) {
-        a.draw(ctx, xTitle: "età della gomma, giri", yTitle: "tempo sul giro", xText: { String(format: "%.0f", $0) }, yText: fmtLap)
+        a.draw(ctx, xTitle: "tyre age, laps", yTitle: "lap time", xText: { String(format: "%.0f", $0) }, yText: fmtLap)
         for s in stints {
             for l in s.laps {
                 let p = CGPoint(x: a.px(Double(l.tyreAge)), y: a.py(s.corrected(l, fuel: fuel)))
@@ -256,7 +257,7 @@ struct SpreadPlot: View {
             for (i, d) in drivers.enumerated() { row(ctx, d, y: (CGFloat(i) + 0.5) * h + 1, x: x) }
         }
         .background(Theme.plot)
-        .accessibilityLabel("Distribuzione dei tempi sul giro")
+        .accessibilityLabel("Lap time spread")
     }
 
     private func row(_ ctx: GraphicsContext, _ d: DriverPace, y: CGFloat, x: (Double) -> CGFloat) {

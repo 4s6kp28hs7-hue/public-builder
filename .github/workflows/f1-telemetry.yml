@@ -92,7 +92,7 @@ jobs:
           APP=$(find "$RUNNER_TEMP/sim/Build/Products" -name "*.app" -maxdepth 3 | head -1)
           ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist")
           mkdir -p "$RUNNER_TEMP/foto"
-          # L'iPad Pro in orizzontale: simctl non ruota, quindi una copia dell'app che ammette solo quel verso
+          # Orizzontale: simctl non ruota, quindi una copia dell'app che ammette solo quel verso
           cp -R "$APP" "$RUNNER_TEMP/largo.app"
           PB=/usr/libexec/PlistBuddy; WP="$RUNNER_TEMP/largo.app/Info.plist"
           for k in "UISupportedInterfaceOrientations~ipad" UISupportedInterfaceOrientations; do
@@ -107,14 +107,16 @@ jobs:
             sleep "$2"
             xcrun simctl io "$3" screenshot "$RUNNER_TEMP/foto/$4.png"
             # Sul simulatore in verticale l'app orizzontale sta tra due fasce nere: si tolgono
-            if [ "$3" = "$BIG" ]; then W=$(sips -g pixelWidth "$RUNNER_TEMP/foto/$4.png" | tail -1 | grep -oE "[0-9]+$"); sips -c $((W * 3 / 4)) "$W" "$RUNNER_TEMP/foto/$4.png" >/dev/null; fi
+            if [ "$3" != "$MINI" ]; then W=$(sips -g pixelWidth "$RUNNER_TEMP/foto/$4.png" | tail -1 | grep -oE "[0-9]+$"); R="820 / 1180"; [ "$3" = "$PRO" ] && R="3 / 4"; sips -c $((W * $R)) "$W" "$RUNNER_TEMP/foto/$4.png" >/dev/null; fi
           }
           xcrun simctl list devices available | grep iPad
-          BIG=$(xcrun simctl list devices available | grep -E "iPad Pro 13" | head -1 | grep -oE "[0-9A-F-]{36}")
+          PRO=$(xcrun simctl list devices available | grep -E "iPad Pro 13" | head -1 | grep -oE "[0-9A-F-]{36}")
+          # 1180x820: iPad Air 11"; se manca, l'iPad base, che è uguale
+          BIG=$(xcrun simctl list devices available | grep -E "iPad (Air 11|\(A16\)|\(10th)" | head -1 | grep -oE "[0-9A-F-]{36}")
           MINI=$(xcrun simctl list devices available | grep -E "iPad mini" | head -1 | grep -oE "[0-9A-F-]{36}")
-          for d in "$BIG" "$MINI"; do xcrun simctl boot "$d" 2>/dev/null || true; done
-          for d in "$BIG" "$MINI"; do xcrun simctl bootstatus "$d" >/dev/null; done
-          xcrun simctl install "$BIG" "$RUNNER_TEMP/largo.app"; xcrun simctl install "$MINI" "$APP"
+          for d in "$BIG" "$PRO" "$MINI"; do xcrun simctl boot "$d" 2>/dev/null || true; done
+          for d in "$BIG" "$PRO" "$MINI"; do xcrun simctl bootstatus "$d" >/dev/null; done
+          xcrun simctl install "$BIG" "$RUNNER_TEMP/largo.app"; xcrun simctl install "$PRO" "$RUNNER_TEMP/largo.app"; xcrun simctl install "$MINI" "$APP"
           shoot base 75 "$BIG" 1-giro
           shoot guida 15 "$BIG" 2-guida
           shoot cinque 45 "$BIG" 3-cinque-piloti
@@ -134,7 +136,9 @@ jobs:
           shoot largo 20 "$BIG" 19-largo
           shoot assetto 25 "$BIG" 20-assetto
           shoot sessione 25 "$BIG" 21-sessione
+          shoot strategia 75 "$BIG" 24-strategia
           shoot replay 70 "$BIG" 22-replay
+          shoot base 60 "$PRO" 23-giro-13
           shoot base 60 "$MINI" 10-mini-verticale
           shoot chiave 15 "$MINI" 11-mini-chiave
           ls -la "$RUNNER_TEMP/foto"

@@ -41,27 +41,27 @@ private struct ReplayMenuItems: View {
     @ObservedObject private var typing = TypingWatch.shared
 
     var body: some View {
-        Button(replay.active ? "Chiudi il replay" : "Avvia il replay") {
+        Button(replay.active ? "Close replay" : "Start replay") {
             replay.attach(window.vm)
             if replay.active { replay.close() } else { replay.open() }
         }
-        Button(replay.spoilerGuard ? "Spegni il blocco spoiler" : "Attiva il blocco spoiler") {
+        Button(replay.spoilerGuard ? "Turn off spoiler block" : "Turn on spoiler block") {
             replay.setSpoilerGuard(!replay.spoilerGuard)
         }
         Divider()
         Group {
-            Button("Riproduci o metti in pausa") { replay.togglePlay() }.keyboardShortcut(.space, modifiers: [])
-            Button("Indietro di 10 secondi") { replay.step(-10) }.keyboardShortcut(.leftArrow, modifiers: [])
-            Button("Avanti di 10 secondi") { replay.step(10) }.keyboardShortcut(.rightArrow, modifiers: [])
-            Button("Giro precedente") { replay.previousLap() }.keyboardShortcut(.leftArrow, modifiers: .shift)
-            Button("Giro successivo") { replay.nextLap() }.keyboardShortcut(.rightArrow, modifiers: .shift)
-            Button("Evento precedente") { replay.previousEvent() }
-            Button("Evento successivo") { replay.nextEvent() }
+            Button("Play or pause") { replay.togglePlay() }.keyboardShortcut(.space, modifiers: [])
+            Button("Back 10 seconds") { replay.step(-10) }.keyboardShortcut(.leftArrow, modifiers: [])
+            Button("Forward 10 seconds") { replay.step(10) }.keyboardShortcut(.rightArrow, modifiers: [])
+            Button("Previous lap") { replay.previousLap() }.keyboardShortcut(.leftArrow, modifiers: .shift)
+            Button("Next lap") { replay.nextLap() }.keyboardShortcut(.rightArrow, modifiers: .shift)
+            Button("Previous event") { replay.previousEvent() }
+            Button("Next event") { replay.nextEvent() }
         }
         .disabled(!replay.active || typing.on)
         Divider()
         ForEach(ReplayClock.rates, id: \.self) { r in
-            Button("Velocità " + ReplayText.rate(r)) { replay.setRate(r) }
+            Button("Speed " + ReplayText.rate(r)) { replay.setRate(r) }
         }
         .disabled(!replay.active)
     }

@@ -7,6 +7,17 @@ struct PitCost: Equatable {
         case green = "Bandiera verde", virtual = "VSC", safetyCar = "Safety car", red = "Bandiera rossa"
         /// Il giro ha preso SC o VSC, ma la sosta è avvenuta prima o dopo: non è un vantaggio.
         case near = "Vicina a SC o VSC"
+
+        /// Ciò che si mostra.
+        var title: String {
+            switch self {
+            case .green: return "Green flag"
+            case .virtual: return "VSC"
+            case .safetyCar: return "Safety car"
+            case .red: return "Red flag"
+            case .near: return "Close to SC or VSC"
+            }
+        }
     }
 
     let driver: Int

@@ -266,12 +266,12 @@ enum Channel: String, CaseIterable, Hashable {
     
     var title: String {
         switch self {
-        case .speed: return "Velocità"
-        case .throttle: return "Acceleratore"
-        case .brake: return "Freno"
-        case .gear: return "Marcia"
-        case .rpm: return "Giri motore"
-        case .accel: return "Acc. longitudinale (stimata)"
+        case .speed: return "Speed"
+        case .throttle: return "Throttle"
+        case .brake: return "Brake"
+        case .gear: return "Gear"
+        case .rpm: return "Engine speed"
+        case .accel: return "Longitudinal accel. (est.)"
         }
     }
     
@@ -322,10 +322,10 @@ enum Channel: String, CaseIterable, Hashable {
         switch self {
         case .speed: return "\(Int(v))"
         case .throttle: return "\(Int(v))%"
-        case .brake: return v > 0 ? "FRENO" : "—"
-        case .gear: return "\(Int(v))ª"
+        case .brake: return v > 0 ? "BRAKE" : "—"
+        case .gear: return "\(Int(v))"
         case .rpm: return "\(Int(v))"
-        case .accel: return String(format: "%+.1f g", v)
+        case .accel: return zeroless(v) + " g"
         }
     }
 }
@@ -359,18 +359,18 @@ enum ZoneKind: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .slow: return "Curve lente"
-        case .medium: return "Curve medie"
-        case .fast: return "Curve veloci"
-        case .straight: return "Rettilinei"
+        case .slow: return "Slow corners"
+        case .medium: return "Medium corners"
+        case .fast: return "Fast corners"
+        case .straight: return "Straights"
         }
     }
     var short: String {
         switch self {
-        case .slow: return "L"
+        case .slow: return "S"
         case .medium: return "M"
-        case .fast: return "V"
-        case .straight: return "R"
+        case .fast: return "F"
+        case .straight: return "–"
         }
     }
     var color: Color {
@@ -529,7 +529,7 @@ struct QLap: Identifiable {
 
 struct QualiRow: Identifiable {
     let driver: Driver
-    let color: Color
+    var color: Color
     let segLaps: [[QLap]]
     let compounds: [String?]
     var id: Int { driver.driver_number }
@@ -558,7 +558,7 @@ struct QualiRow: Identifiable {
 }
 
 struct QualiResult {
-    let rows: [QualiRow]
+    var rows: [QualiRow]
     let segments: Int
     let note: String
 }
@@ -595,7 +595,7 @@ struct StintInfo: Identifiable {
     let id: String
     let driverNumber: Int
     let name: String
-    let color: Color
+    var color: Color
     let compound: String
     let lapStart: Int
     let lapEnd: Int
@@ -645,7 +645,7 @@ struct StintBar: Identifiable {
 
 struct DriverPace: Identifiable {
     let driver: Driver
-    let color: Color
+    var color: Color
     let clean: [PaceLap]
     let median: Double
     let mean: Double
@@ -654,20 +654,22 @@ struct DriverPace: Identifiable {
     let q3: Double
     let lo: Double
     let hi: Double
-    let stints: [StintInfo]
+    var stints: [StintInfo]
     let bars: [StintBar]
     var id: Int { driver.driver_number }
     var name: String { driver.label }
 }
 
 struct PaceAnalysis {
-    let drivers: [DriverPace]
+    var drivers: [DriverPace]
     let totalLaps: Int
+    let fuel: Double                    // s/giro ipotizzati
+    let hasControl: Bool                // falso: i giri con la safety car possono essere rimasti
 }
 
 struct AeroPoint: Identifiable {
     let driver: Driver
-    let color: Color
+    var color: Color
     let team: String
     let lap: Int
     let time: Double
@@ -677,7 +679,7 @@ struct AeroPoint: Identifiable {
 }
 
 struct AeroResult {
-    let points: [AeroPoint]
+    var points: [AeroPoint]
     let length: Double
     let note: String
 }
@@ -848,21 +850,21 @@ enum Analyzer {
     /// Descrive un tratto del giro con i numeri delle curve
     static func cornerSpan(_ s: Int, _ e: Int, _ corners: [Corner], _ grid: [Double]) -> String {
         let inside = corners.filter { $0.index >= s && $0.index <= e }
-        if inside.count == 1 { return "in curva \(inside[0].label)" }
+        if inside.count == 1 { return "in T\(inside[0].label)" }
         if inside.count > 1, let first = inside.first, let last = inside.last {
-            return "dalla curva \(first.label) alla curva \(last.label)"
+            return "from T\(first.label) to T\(last.label)"
         }
         let prev = corners.last(where: { $0.index < s })
         let next = corners.first(where: { $0.index > e })
         switch (prev, next) {
         case let (p?, n?):
-            return "sul tratto tra la curva \(p.label) e la curva \(n.label)"
+            return "between T\(p.label) and T\(n.label)"
         case let (p?, nil):
-            return "dopo la curva \(p.label), verso il traguardo"
+            return "after T\(p.label), on the run to the line"
         case let (nil, n?):
-            return "dal traguardo alla curva \(n.label)"
+            return "from the line to T\(n.label)"
         default:
-            return "tra \(f2(grid[s] / 1000)) e \(f2(grid[min(e, grid.count - 1)] / 1000)) km"
+            return "between \(f2(grid[s] / 1000)) and \(f2(grid[min(e, grid.count - 1)] / 1000)) km"
         }
     }
     
@@ -1058,21 +1060,21 @@ enum Analyzer {
         if n0 == 1 {
             insights.append(Insight(
                 icon: "stopwatch",
-                text: "\(names[0]): giro \(laps[0].lap_number) in \(fmtLap(durs[0]))."))
+                text: "\(names[0]): lap \(laps[0].lap_number) in \(fmtLap(durs[0]))."))
         } else {
             var parts = ["\(names[fast]) \(fmtLap(durs[fast]))"]
             for i in order.dropFirst() { parts.append("\(names[i]) +\(f3(durs[i] - durs[fast]))") }
             insights.append(Insight(icon: "stopwatch",
-                                    text: "Giro più veloce: " + parts.joined(separator: " · ") + "."))
+                                    text: "Fastest lap: " + parts.joined(separator: " · ") + "."))
         }
         
         let nSlow = corners.filter { $0.kind == .slow }.count
         let nMed = corners.filter { $0.kind == .medium }.count
         let nFast = corners.filter { $0.kind == .fast }.count
-        let source = official ? "" : " (rilevate dalla telemetria)"
+        let source = official ? "" : " (detected from telemetry)"
         insights.append(Insight(
             icon: "map",
-            text: "Il giro ha \(cornerCount) curve\(source): \(nSlow) lente, \(nMed) medie, \(nFast) veloci, più \(straights.count) rettilinei a gas pieno oltre \(Int(Tune.straightMinMeters)) m."))
+            text: "The lap has \(cornerCount) \(cornerCount == 1 ? "corner" : "corners")\(source): \(nSlow) slow, \(nMed) medium, \(nFast) fast, plus \(straights.count) full-throttle \(straights.count == 1 ? "straight" : "straights") over \(Int(Tune.straightMinMeters)) m."))
         
         // Dove si guadagna e dove si perde, raccontato con i numeri delle curve
         let win = max(1, Int(300 / step))
@@ -1091,24 +1093,24 @@ enum Analyzer {
                     let span = cornerSpan(maxLoss.k, maxLoss.k + win, corners, grid)
                     insights.append(Insight(
                         icon: "arrow.down.right",
-                        text: "\(names[i]) perde fino a \(f3(maxLoss.v)) s da \(names[fast]) \(span).",
+                        text: "\(names[i]) loses up to \(f3(maxLoss.v)) s to \(names[fast]) \(span).",
                         span: grid[maxLoss.k]...grid[min(maxLoss.k + win, n - 1)],
-                        label: "Perdita \(names[i])"))
+                        label: "\(names[i]) loss"))
                 }
                 if maxGain.v >= Tune.minGap {
                     let span = cornerSpan(maxGain.k, maxGain.k + win, corners, grid)
                     insights.append(Insight(
                         icon: "arrow.up.right",
-                        text: "\(names[i]) recupera fino a \(f3(maxGain.v)) s su \(names[fast]) \(span).",
+                        text: "\(names[i]) gains up to \(f3(maxGain.v)) s on \(names[fast]) \(span).",
                         span: grid[maxGain.k]...grid[min(maxGain.k + win, n - 1)],
-                        label: "Recupero \(names[i])"))
+                        label: "\(names[i]) gain"))
                 }
             }
         }
         
         // Tipo di zona: chi vince e di quanto
         for cs in classes where cs.count > 0 {
-            let what = cs.kind == .straight ? "Velocità di punta media" : "Velocità minima media"
+            let what = cs.kind == .straight ? "Average top speed" : "Average minimum speed"
             let speedList = (0..<n0).map { "\(names[$0]) \(Int(cs.speeds[$0]))" }.joined(separator: " · ")
             if n0 == 1 {
                 insights.append(Insight(
@@ -1122,7 +1124,7 @@ enum Analyzer {
                     .joined(separator: ", ")
                 insights.append(Insight(
                     icon: "flag.checkered",
-                    text: "\(cs.kind.title) (\(cs.count)): \(names[best]) è il più veloce in \(cs.wins[best]) su \(cs.count); \(rest). \(what): \(speedList) km/h.",
+                    text: "\(cs.kind.title) (\(cs.count)): \(names[best]) is quickest in \(cs.wins[best]) of \(cs.count); \(rest). \(what): \(speedList) km/h.",
                     kind: cs.kind))
             }
         }
@@ -1133,8 +1135,8 @@ enum Analyzer {
         }
         insights.append(Insight(
             icon: "gauge.with.dots.needle.100percent",
-            text: "Gas a fondo: " + list { "\(f1(thr[$0].mix.full))%" } + " del giro."))
-        var partialText = "Parzializzazione: " + list { "\(f1(thr[$0].mix.partial))%" } + " del giro."
+            text: "Full throttle: " + list { "\(f1(thr[$0].mix.full))%" } + " of the lap."))
+        var partialText = "Part throttle: " + list { "\(f1(thr[$0].mix.partial))%" } + " of the lap."
         var partialKind: ZoneKind?
         if n0 >= 2 {
             var bestSpread = 0.0
@@ -1148,7 +1150,7 @@ enum Analyzer {
                 }
             }
             if let k = partialKind, bestSpread >= 2 {
-                partialText += " Differenza maggiore nelle \(k.title.lowercased()): \(names[bestWho]) parzializza di più."
+                partialText += " Biggest difference \(k == .straight ? "on the" : "in") \(k.title.lowercased()): \(names[bestWho]) uses more part throttle."
             } else {
                 partialKind = nil
             }
@@ -1156,33 +1158,33 @@ enum Analyzer {
         insights.append(Insight(icon: "slider.horizontal.3", text: partialText, kind: partialKind))
         insights.append(Insight(
             icon: "arrow.down.to.line",
-            text: "Lift senza frenare (numero, lunghezza media): "
+            text: "Lifts without braking (count, average length): "
             + list { "\(thr[$0].liftEvents) (\(Int(thr[$0].liftAvg)) m)" }
-            + ". Lift prima della frenata: "
+            + ". Lifts before braking: "
             + list { "\(thr[$0].coastBeforeBrake)" } + "."))
         insights.append(Insight(
             icon: "exclamationmark.octagon",
-            text: "Frenate (numero, lunghezza media): "
+            text: "Braking zones (count, average length): "
             + list { "\(thr[$0].brakeZones) (\(Int(thr[$0].brakeAvg)) m)" } + "."))
         if !corners.isEmpty {
             insights.append(Insight(
                 icon: "arrow.up.forward",
-                text: "Gas in uscita di curva (150 m dopo l'apice): " + list { "\(Int(exitAvg[$0]))%" } + " in media."))
+                text: "Throttle on corner exit (150 m after the apex): " + list { "\(Int(exitAvg[$0]))%" } + " on average."))
         }
         insights.append(Insight(
             icon: "speedometer",
-            text: "Velocità massima: " + list { "\(Int(statsArr[$0].top))" } + " km/h."))
+            text: "Top speed: " + list { "\(Int(statsArr[$0].top))" } + " km/h."))
         
         // --- Meteo al momento del giro
         var note: String?
         if let start = laps[0].date_start,
            let w = weather.min(by: { abs($0.date.timeIntervalSince(start)) < abs($1.date.timeIntervalSince(start)) }) {
             var parts: [String] = []
-            if let t = w.track_temperature { parts.append("Pista \(Int(t))°C") }
-            if let t = w.air_temperature { parts.append("Aria \(Int(t))°C") }
-            if let h = w.humidity { parts.append("Umidità \(Int(h))%") }
-            if let ws = w.wind_speed { parts.append("Vento \(f1(ws)) m/s") }
-            if let r = w.rainfall, r > 0 { parts.append("Pioggia") }
+            if let t = w.track_temperature { parts.append("Track \(Int(t))°C") }
+            if let t = w.air_temperature { parts.append("Air \(Int(t))°C") }
+            if let h = w.humidity { parts.append("Humidity \(Int(h))%") }
+            if let ws = w.wind_speed { parts.append("Wind \(f1(ws)) m/s") }
+            if let r = w.rainfall, r > 0 { parts.append("Rain") }
             if !parts.isEmpty { note = parts.joined(separator: " · ") }
         }
         
@@ -1234,7 +1236,7 @@ enum Analyzer {
         var note = ""
         if flags.count >= 3 {
             bounds = Array(flags.prefix(3))
-            note = "Segmenti dedotti dalle bandiere a scacchi di Q1, Q2 e Q3."
+            note = "Parts inferred from the Q1, Q2 and Q3 chequered flags."
         } else {
             let starts = valid.compactMap { $0.date_start }.sorted()
             var gaps: [(Double, Date)] = []
@@ -1247,12 +1249,12 @@ enum Analyzer {
             gaps.sort { $0.0 > $1.0 }
             if gaps.count >= 2 {
                 bounds = [gaps[0].1, gaps[1].1].sorted() + [Date.distantFuture]
-                note = "Segmenti dedotti dalle pause tra i giri (stima)."
+                note = "Parts inferred from the pauses between laps (estimated)."
             }
         }
         let segCount = bounds.isEmpty ? 1 : 3
         if bounds.isEmpty {
-            note = "Segmenti Q1/Q2/Q3 non rilevati: mostro l'intera sessione come un unico segmento."
+            note = "Q1, Q2 and Q3 not detected: the whole session is shown as one part."
         }
         
         func segIndex(_ date: Date) -> Int {
@@ -1300,7 +1302,8 @@ enum Analyzer {
     
     // MARK: Passo gara / long run
     
-    static func pace(laps: [Lap], stints: [Stint], drivers: [Driver]) -> PaceAnalysis {
+    static func pace(_ s: SessionLaps) -> PaceAnalysis {
+        let (laps, stints, drivers, keep) = (s.laps, s.stints, s.drivers, s.clean)
         let colors = teamColors(drivers)
         let grouped = Dictionary(grouping: laps.filter { $0.driver_number != nil }) { $0.driver_number ?? 0 }
         var out: [DriverPace] = []
@@ -1308,15 +1311,8 @@ enum Analyzer {
         for drv in drivers {
             guard let dl = grouped[drv.driver_number] else { continue }
             let sorted = dl.sorted { $0.lap_number < $1.lap_number }
-            let pitOut = Set(sorted.filter { $0.is_pit_out_lap == true }.map { $0.lap_number })
-            var excl = pitOut
-            for p in pitOut { excl.insert(p - 1) }
-            excl.insert(1)
-            let cand = sorted.filter { $0.lap_duration != nil && !excl.contains($0.lap_number) }
-            guard cand.count >= 3 else { continue }
-            let med = percentile(cand.compactMap { $0.lap_duration }.sorted(), 0.5)
-            let clean = cand.filter { ($0.lap_duration ?? .infinity) <= med * Tune.outlier }
-            guard !clean.isEmpty else { continue }
+            let clean = sorted.filter { keep.contains(LapRef(driver: drv.driver_number, lap: $0.lap_number)) }
+            guard clean.count >= 3 else { continue }
             
             let dStints = stints
                 .filter { $0.driver_number == drv.driver_number }
@@ -1380,7 +1376,7 @@ enum Analyzer {
         }
         out.sort { $0.median < $1.median }
         let total = laps.map { $0.lap_number }.max() ?? 0
-        return PaceAnalysis(drivers: out, totalLaps: total)
+        return PaceAnalysis(drivers: out, totalLaps: total, fuel: s.kind == .race ? s.fuel.mid : Tune.fuelEffect, hasControl: s.hasControl)
     }
     
     // MARK: Aerodinamica (Downforce Map)
@@ -1396,7 +1392,7 @@ enum Analyzer {
             }
         }
         func top(_ l: Lap) -> Double? {
-            [l.st_speed, l.i1_speed, l.i2_speed].compactMap { $0 }.max()
+            l.st_speed
         }
         let grouped = Dictionary(grouping: laps.filter { $0.driver_number != nil }) { $0.driver_number ?? 0 }
         var out: [AeroPoint] = []

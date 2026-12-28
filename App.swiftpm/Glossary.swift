@@ -25,6 +25,16 @@ struct TermInfo {
         case measured = "Misurato"
         case computed = "Calcolato"
         case estimated = "Stimato"
+
+        /// Ciò che si mostra.
+        var title: String {
+            switch self {
+            case .official: return "Official"
+            case .measured: return "Measured"
+            case .computed: return "Calculated"
+            case .estimated: return "Estimated"
+            }
+        }
     }
 
     let name: String
@@ -40,167 +50,167 @@ enum Glossary {
         .merging(tyres) { a, _ in a }.merging(speeds) { a, _ in a }.merging(pedals) { a, _ in a }
         .merging(track) { a, _ in a }.merging(session) { a, _ in a }
 
-    private static let rate = "I dati arrivano circa 3,7 volte al secondo: a 300 km/h c'è un campione ogni 22 metri."
+    private static let rate = "Data arrives about 3.7 times a second: at 300 km/h that is one sample every 22 metres."
 
     private static let channels: [Term: TermInfo] = [
-        .speed: TermInfo(name: "Velocità", what: "La velocità dell'auto lungo il giro.",
-                         how: "I minimi sono le curve, i massimi la fine dei rettilinei. Una linea più alta a parità di metri è un'auto più veloce in quel punto.",
-                         unit: "km/h", limit: rate + " È un numero intero: ±1 km/h non è un segnale."),
-        .throttle: TermInfo(name: "Acceleratore", what: "Quanto è premuto il pedale del gas.",
-                            how: "100 è a fondo. Conta dove la linea torna su dopo una curva: chi riapre prima esce più forte.",
-                            unit: "%", limit: rate + " Le letture mancanti del feed vengono scartate."),
-        .brake: TermInfo(name: "Freno", what: "Se il pilota sta frenando.",
-                         how: "Linea alta: sta frenando. Confronta dove inizia e quanto dura, non quanto forte frena.",
-                         unit: "sì o no", limit: "Il feed non dà la pressione. Con un campione ogni 22 metri a 300 km/h il punto di frenata non si conosce al metro."),
-        .gear: TermInfo(name: "Marcia", what: "Il rapporto inserito.",
-                        how: "Una marcia più bassa nella stessa curva vuol dire più giri motore e di solito una velocità minore.",
+        .speed: TermInfo(name: "Speed", what: "The car's speed around the lap.",
+                         how: "The dips are the corners, the peaks the ends of the straights. A higher line at the same point on track means a faster car there.",
+                         unit: "km/h", limit: rate + " It is a whole number: ±1 km/h is not a signal."),
+        .throttle: TermInfo(name: "Throttle", what: "How far the throttle pedal is pressed.",
+                            how: "100 is flat out. What matters is where the line climbs again after a corner: the earlier it does, the stronger the exit.",
+                            unit: "%", limit: rate + " Readings missing from the feed are discarded."),
+        .brake: TermInfo(name: "Brake", what: "Whether the driver is braking.",
+                         how: "High line: braking. Compare where it starts and how long it lasts, not how hard it is.",
+                         unit: "on or off", limit: "The feed gives no brake pressure. With one sample every 22 metres at 300 km/h, the braking point is not known to the metre."),
+        .gear: TermInfo(name: "Gear", what: "The gear engaged.",
+                        how: "A lower gear in the same corner means higher revs and usually a lower speed.",
                         unit: "1-8", limit: rate),
-        .rpm: TermInfo(name: "Giri motore", what: "La velocità di rotazione del motore termico.",
-                       how: "Sale e scende a ogni cambiata. Con la stessa marcia segue la velocità.", unit: "giri/min", limit: rate),
-        .accel: TermInfo(name: "Accelerazione longitudinale", what: "Quanto l'auto accelera o rallenta, ricavata dalla velocità.",
-                         how: "Sopra lo zero accelera, sotto frena.", unit: "g", source: .estimated,
-                         limit: "Si calcola su una finestra di mezzo secondo: i picchi delle frenate risultano più bassi del vero."),
-        .drs: TermInfo(name: "DRS", what: "L'ala mobile posteriore, usata fino al 2025.", how: "La scritta DRS compare quando era aperta.",
-                       limit: "Dal 2026 non esiste più e il canale è vuoto."),
-        .delta: TermInfo(name: "Distacco lungo il giro", what: "Quanto tempo un pilota ha perso o guadagnato, metro per metro, rispetto al riferimento.",
-                         how: "Sopra lo zero è dietro. Guarda la pendenza: se sale perde in quel punto, se scende recupera.",
+        .rpm: TermInfo(name: "Engine speed", what: "How fast the combustion engine is turning.",
+                       how: "It rises and falls with every gear change. In the same gear it follows the car's speed.", unit: "rpm", limit: rate),
+        .accel: TermInfo(name: "Longitudinal acceleration", what: "How much the car speeds up or slows down, derived from its speed.",
+                         how: "Above zero it is accelerating, below zero it is braking.", unit: "g", source: .estimated,
+                         limit: "Worked out over a half-second window: braking peaks come out lower than they really are."),
+        .drs: TermInfo(name: "DRS", what: "The movable rear wing flap, used until 2025.", how: "The DRS label appears when it was open.",
+                       limit: "It no longer exists from 2026 and the channel is empty."),
+        .delta: TermInfo(name: "Delta along the lap", what: "How much time a driver has lost or gained against the reference, metre by metre.",
+                         how: "Above zero is behind. Watch the slope: rising means losing time at that point, falling means gaining it.",
                          unit: "s", source: .estimated,
-                         limit: "Alle linee dei settori coincide con i tempi ufficiali. Dentro un settore è una stima: una differenza sotto 0,1 s in un tratto non è un fatto."),
-        .distance: TermInfo(name: "Distanza", what: "I metri percorsi dal traguardo.", how: "Mette i piloti nello stesso punto della pista e non nello stesso istante.",
-                            unit: "m", source: .estimated, limit: "Si ricava dalla velocità, poi si allinea ai settori ufficiali."),
+                         limit: "At the sector lines it matches the official times. Inside a sector it is an estimate: a difference under 0.1 s over a stretch is not a fact."),
+        .distance: TermInfo(name: "Distance", what: "Metres covered since the finish line.", how: "Puts drivers at the same point on track rather than at the same moment.",
+                            unit: "m", source: .estimated, limit: "Derived from speed, then aligned to the official sectors."),
     ]
 
     private static let laps: [Term: TermInfo] = [
-        .lapTime: TermInfo(name: "Tempo sul giro", what: "Il tempo da un passaggio sul traguardo al successivo.",
-                           how: "In gara conta il passo su molti giri, in qualifica il giro singolo.", unit: "min:s", source: .official,
-                           limit: "È al millesimo."),
-        .sector: TermInfo(name: "Settore", what: "Il giro è diviso in tre parti, S1, S2 e S3.",
-                          how: "Dice dove nasce la differenza prima ancora di aprire le tracce.", unit: "s", source: .official, limit: "È al millesimo."),
-        .miniSector: TermInfo(name: "Tratti del giro", what: "Il giro diviso in 40 parti uguali.", how: "In ognuna si vede chi ci ha messo meno.",
-                              source: .estimated, limit: "Differenze sotto 0,1 s in un tratto stanno nell'errore dei dati."),
-        .deletedLap: TermInfo(name: "Giro cancellato", what: "Un tempo tolto dalla direzione gara, di solito per i limiti della pista.",
-                              how: "Il tempo resta visibile ma sbarrato e non conta per il giro migliore.", source: .official,
-                              limit: "Si riconosce dal messaggio della direzione gara: se quel messaggio non arriva, il giro non risulta cancellato."),
-        .outLap: TermInfo(name: "Uscita dai box", what: "Il primo giro dopo aver lasciato i box.", how: "È lento per forza: non si usa per il passo.",
+        .lapTime: TermInfo(name: "Lap time", what: "The time from one crossing of the finish line to the next.",
+                           how: "In a race the pace over many laps counts, in qualifying the single lap.", unit: "min:s", source: .official,
+                           limit: "To the thousandth."),
+        .sector: TermInfo(name: "Sector", what: "The lap is split into three parts: S1, S2 and S3.",
+                          how: "Shows where the difference comes from before you even open the traces.", unit: "s", source: .official, limit: "To the thousandth."),
+        .miniSector: TermInfo(name: "Lap stretches", what: "The lap split into 40 equal parts.", how: "Each one shows who was quickest through it.",
+                              source: .estimated, limit: "Differences under 0.1 s over a stretch are within the error of the data."),
+        .deletedLap: TermInfo(name: "Deleted lap", what: "A time removed by race control, usually for track limits.",
+                              how: "The time stays visible but struck through, and does not count as a best lap.", source: .official,
+                              limit: "Recognised from the race control message: if that message does not arrive, the lap is not shown as deleted."),
+        .outLap: TermInfo(name: "Out lap", what: "The first lap after leaving the pits.", how: "Slow by nature: it is not used for pace.",
                           source: .official),
-        .idealLap: TermInfo(name: "Giro ideale", what: "La somma dei tre migliori settori dello stesso pilota, anche di giri diversi.",
-                            how: "Resta è il tempo che non ha messo insieme nel giro migliore.", unit: "min:s", source: .computed,
-                            limit: "I settori sono ufficiali, il giro intero non è mai stato fatto."),
-        .segment: TermInfo(name: "Q1, Q2, Q3", what: "Le tre parti della qualifica: alla fine delle prime due i più lenti escono.",
-                           how: "Il confronto giusto è dentro la stessa parte: la pista cambia di minuto in minuto.", source: .estimated,
-                           limit: "Le parti si ricavano dalle bandiere a scacchi o, se mancano, dalle pause tra i giri."),
+        .idealLap: TermInfo(name: "Ideal lap", what: "The sum of the driver's three best sectors, even from different laps.",
+                            how: "What is left is the time the driver did not put together on the best lap.", unit: "min:s", source: .computed,
+                            limit: "The sectors are official, but the whole lap was never driven."),
+        .segment: TermInfo(name: "Q1, Q2, Q3", what: "The three parts of qualifying: the slowest drop out at the end of the first two.",
+                           how: "Compare within the same part: the track changes from minute to minute.", source: .estimated,
+                           limit: "The parts are worked out from the chequered flags or, if those are missing, from the pauses between laps."),
     ]
 
     private static let race: [Term: TermInfo] = [
-        .raceGap: TermInfo(name: "Distacco in gara", what: "Quanti secondi separano un pilota dal primo, o dal riferimento, alla fine di ogni giro.",
-                           how: "Una linea che scende sul grafico perde terreno. Un salto di molti secondi è quasi sempre una sosta.",
-                           unit: "s", source: .computed, limit: "Si misura al traguardo, una volta per giro. Fuori scala la linea si interrompe."),
-        .neutral: TermInfo(name: "Gara neutralizzata", what: "SC è la safety car, VSC quella virtuale, poi c'è la bandiera rossa.",
-                           how: "Nelle fasce colorate i tempi non dicono nulla del passo e con la SC i distacchi si azzerano.", source: .computed,
-                           limit: "Inizio e fine vengono dai messaggi della direzione gara, arrotondati al giro."),
-        .position: TermInfo(name: "Posizione", what: "L'ordine dei piloti alla fine del giro.", how: "P1 è il primo.", source: .computed),
-        .pitStop: TermInfo(name: "Sosta", what: "Il cambio gomme.", how: "Il segno in basso è sul giro in cui il pilota riparte; la lettera è la gomma nuova.",
+        .raceGap: TermInfo(name: "Race gap", what: "How many seconds separate a driver from the leader, or from the reference, at the end of each lap.",
+                           how: "A line that drops is losing ground. A jump of many seconds is almost always a pit stop.",
+                           unit: "s", source: .computed, limit: "Measured at the finish line, once per lap. Off the scale the line breaks."),
+        .neutral: TermInfo(name: "Neutralised race", what: "SC is the safety car, VSC the virtual one, and then there is the red flag.",
+                           how: "In the coloured bands lap times say nothing about pace, and the SC wipes out the gaps.", source: .computed,
+                           limit: "Start and end come from race control messages, rounded to the lap."),
+        .position: TermInfo(name: "Position", what: "The order of the drivers at the end of the lap.", how: "P1 is the leader.", source: .computed),
+        .pitStop: TermInfo(name: "Pit stop", what: "A tyre change.", how: "The mark at the bottom is on the lap the driver rejoins; the letter is the new tyre.",
                            source: .official),
     ]
 
     private static let tyres: [Term: TermInfo] = [
-        .compound: TermInfo(name: "Mescola", what: "S morbida, M media, H dura, I intermedia, W da bagnato.",
-                            how: "La morbida è più veloce sul giro singolo e di solito dura meno.", source: .official,
-                            limit: "La sigla dice la scelta del weekend, non quale delle mescole Pirelli."),
-        .tyreAge: TermInfo(name: "Età della gomma", what: "Quanti giri ha già fatto quel treno, compresi quelli di altre sessioni.",
-                           how: "Due piloti con lo stesso tempo e gomme di età diversa non hanno lo stesso passo.", unit: "giri", source: .official),
-        .stint: TermInfo(name: "Stint", what: "I giri fatti con lo stesso treno di gomme.", how: "Si confrontano stint sulla stessa mescola e con età simile.",
+        .compound: TermInfo(name: "Compound", what: "S soft, M medium, H hard, I intermediate, W wet.",
+                            how: "The soft is quicker over a single lap and usually lasts less.", source: .official,
+                            limit: "The letter is the choice for that weekend, not which Pirelli compound it is."),
+        .tyreAge: TermInfo(name: "Tyre age", what: "How many laps that set has already done, including in other sessions.",
+                           how: "Two drivers with the same time on tyres of different age do not have the same pace.", unit: "laps", source: .official),
+        .stint: TermInfo(name: "Stint", what: "The laps done on the same set of tyres.", how: "Compare stints on the same compound and at a similar age.",
                          source: .official),
-        .cleanLaps: TermInfo(name: "Giri puliti", what: "I giri usati per il passo.",
-                             how: "Sono esclusi il primo giro, rientri e uscite dai box e quelli oltre il 107% della mediana del pilota.",
-                             unit: "giri", source: .computed, limit: "Traffico e bandiere gialle possono restare dentro."),
-        .median: TermInfo(name: "Passo mediano", what: "Il tempo che sta a metà tra i giri puliti di un pilota.",
-                          how: "Meno sensibile della media a un giro sbagliato.", unit: "min:s", source: .computed,
-                          limit: "Non è corretto per gomme, carburante e traffico."),
-        .paceGap: TermInfo(name: "Distacco di passo", what: "Differenza tra il passo mediano del pilota e quello del migliore.",
-                           how: "Moltiplicato per i giri dà un'idea del distacco finale, senza soste né traffico.", unit: "s al giro", source: .computed),
-        .sigma: TermInfo(name: "Costanza (σ)", what: "La deviazione standard dei tempi dentro lo stint.", how: "Più è bassa, più i giri si somigliano.",
-                         unit: "s", source: .computed, limit: "Con pochi giri dice poco; cresce anche solo per il degrado."),
-        .spread: TermInfo(name: "Distribuzione dei tempi", what: "Come si spargono i giri puliti di un pilota.",
-                          how: "La scatola contiene la metà centrale dei giri, il segno bianco è la mediana, la linea va dal migliore al peggiore.",
+        .cleanLaps: TermInfo(name: "Clean laps", what: "The laps used for pace.",
+                             how: "Out: lap 1, in and out laps, safety car and yellow flag laps, wet laps, deleted laps and anything over 107% of the stint's median.",
+                             unit: "laps", source: .computed, limit: "Traffic is removed only where the panel says so."),
+        .median: TermInfo(name: "Median pace", what: "The time in the middle of a driver's clean laps.",
+                          how: "Less sensitive than the mean to one bad lap.", unit: "min:s", source: .computed,
+                          limit: "Not corrected for tyres, fuel or traffic."),
+        .paceGap: TermInfo(name: "Pace gap", what: "The difference between the driver's median pace and the best one.",
+                           how: "Multiplied by the laps it gives an idea of the final gap, without pit stops or traffic.", unit: "s per lap", source: .computed),
+        .sigma: TermInfo(name: "Consistency (σ)", what: "The standard deviation of the times within the stint.", how: "The lower it is, the more alike the laps are.",
+                         unit: "s", source: .computed, limit: "With few laps it says little; degradation alone also raises it."),
+        .spread: TermInfo(name: "Lap time spread", what: "How a driver's clean laps are spread out.",
+                          how: "The box holds the middle half of the laps, the white mark is the median, the line runs from best to worst.",
                           unit: "min:s", source: .computed),
-        .degradation: TermInfo(name: "Degrado", what: "Quanti secondi al giro si perdono mentre la gomma invecchia.",
-                               how: "+0,050 vuol dire mezzo decimo più lento a ogni giro. Si confronta a parità di mescola.", unit: "s al giro",
-                               source: .estimated, limit: "È la pendenza della retta sui giri dello stint. Traffico, gestione e pista che migliora la cambiano; sotto 5 giri non è affidabile."),
-        .fuel: TermInfo(name: "Correzione del carburante", what: "L'auto si alleggerisce e a ogni giro va un po' più forte: questo nasconde il degrado.",
-                        how: "Con la correzione accesa si toglie un effetto fisso di 0,03 s al giro.", unit: "s al giro", source: .estimated,
-                        limit: "0,03 è un'ipotesi uguale per tutti: il carburante a bordo non è un dato pubblico."),
+        .degradation: TermInfo(name: "Degradation", what: "How many seconds per lap are lost as the tyre ages.",
+                               how: "+0.050 means half a tenth slower every lap. Compare like with like: same compound.", unit: "s per lap",
+                               source: .estimated, limit: "It is the slope of the line through the stint's laps. Traffic, tyre management and an improving track all change it; under 5 laps it is not reliable."),
+        .fuel: TermInfo(name: "Fuel correction", what: "The car gets lighter and a little faster every lap, which hides degradation.",
+                        how: "In a race the start load is burnt lap by lap: about 0.03 to 0.06 s per lap, depending on the number of laps.", unit: "s per lap", source: .estimated,
+                        limit: "An assumption, the same for everyone: the fuel on board is not public data. Outside races it is not known at all."),
     ]
 
     private static let speeds: [Term: TermInfo] = [
-        .topSpeed: TermInfo(name: "Velocità massima", what: "Il valore più alto del giro o del tratto.",
-                            how: "Alta con pochi giri veloci può voler dire poca ala, scia o motore più spinto.", unit: "km/h", limit: rate),
-        .minSpeed: TermInfo(name: "Velocità minima", what: "Il valore più basso nella curva o nel tratto.",
-                            how: "Più è alta, più velocità il pilota porta dentro la curva.", unit: "km/h", limit: rate + " Il minimo vero può cadere tra due campioni."),
-        .meanSpeed: TermInfo(name: "Velocità media", what: "Lunghezza del giro divisa per il tempo.", how: "È un altro modo di leggere il tempo sul giro.",
-                             unit: "km/h", source: .computed, limit: "La lunghezza della pista è ricavata dalla telemetria."),
-        .trap: TermInfo(name: "Speed trap", what: "La velocità alla fotocellula ufficiale.", how: "Tutti misurati nello stesso punto: è il confronto più pulito.",
+        .topSpeed: TermInfo(name: "Top speed", what: "The highest value on the lap or stretch.",
+                            how: "High with a poor lap time can mean a small wing, a slipstream or a stronger engine mode.", unit: "km/h", limit: rate),
+        .minSpeed: TermInfo(name: "Minimum speed", what: "The lowest value in the corner or stretch.",
+                            how: "The higher it is, the more speed the driver carries through the corner.", unit: "km/h", limit: rate + " The true minimum can fall between two samples."),
+        .meanSpeed: TermInfo(name: "Average speed", what: "Lap length divided by lap time.", how: "Another way to read the lap time.",
+                             unit: "km/h", source: .computed, limit: "The track length is derived from telemetry."),
+        .trap: TermInfo(name: "Speed trap", what: "Speed at the official timing beam.", how: "Everyone is measured at the same point: it is the cleanest comparison.",
                         unit: "km/h", source: .official),
-        .sectionTime: TermInfo(name: "Tempo nel tratto", what: "Il tempo passato nel tratto visibile nei grafici.",
-                               how: "Ingrandisci una curva e leggi quanto ci mette ognuno.", unit: "s", source: .estimated,
-                               limit: "Sotto 0,1 s di differenza non è un fatto, salvo su un settore intero."),
+        .sectionTime: TermInfo(name: "Stretch time", what: "Time spent in the stretch visible in the charts.",
+                               how: "Zoom into a corner and read how long each driver takes.", unit: "s", source: .estimated,
+                               limit: "A difference under 0.1 s is not a fact, except over a whole sector."),
     ]
 
     private static let pedals: [Term: TermInfo] = [
-        .fullThrottle: TermInfo(name: "Gas a fondo", what: "Quota del giro con il gas almeno al 98%.",
-                                how: "Più è alta, più la pista o l'assetto permettono di spingere.", unit: "%", source: .computed),
-        .partial: TermInfo(name: "Gas parziale", what: "Quota con il gas tra 5 e 98%, senza freno.", how: "Molta parzializzazione in uscita di solito indica poca trazione.",
+        .fullThrottle: TermInfo(name: "Full throttle", what: "Share of the lap with the throttle at 98% or more.",
+                                how: "The higher it is, the more the track or the setup lets the driver push.", unit: "%", source: .computed),
+        .partial: TermInfo(name: "Part throttle", what: "Share with the throttle between 5 and 98%, off the brake.", how: "A lot of part throttle on corner exit usually points to poor traction.",
                            unit: "%", source: .computed),
-        .lift: TermInfo(name: "Gas chiuso", what: "Quota con il gas sotto il 5% e senza freno.", how: "Può essere inserimento in curva o risparmio.",
-                        unit: "%", source: .computed, limit: "I rilasci più corti di un quarto di secondo possono sfuggire."),
-        .braking: TermInfo(name: "In frenata", what: "Quota del giro con il freno premuto.", how: "Frenate più corte a parità di velocità in ingresso vogliono dire più grip o più coraggio.",
+        .lift: TermInfo(name: "Off throttle", what: "Share with the throttle under 5% and off the brake.", how: "It can be corner entry or saving.",
+                        unit: "%", source: .computed, limit: "Lifts shorter than a quarter of a second can be missed."),
+        .braking: TermInfo(name: "Braking", what: "Share of the lap on the brake.", how: "Shorter braking from the same entry speed means more grip or more commitment.",
                            unit: "%", source: .computed),
-        .liftCount: TermInfo(name: "Rilasci", what: "Quante volte il gas viene chiuso senza frenare, quanto durano e quante volte precedono una frenata.",
-                             how: "Molti rilasci prima delle frenate possono essere risparmio.", source: .computed, limit: rate),
-        .brakeCount: TermInfo(name: "Frenate", what: "Quante sono e quanto sono lunghe in media.", how: "Poche e lunghe su una pista da motore, molte e corte su una lenta.",
+        .liftCount: TermInfo(name: "Lifts", what: "How often the driver lifts without braking, for how long, and how often a lift comes before braking.",
+                             how: "Many lifts before braking can be a sign of saving.", source: .computed, limit: rate),
+        .brakeCount: TermInfo(name: "Braking zones", what: "How many there are and how long they are on average.", how: "Few and long on a power track, many and short on a slow one.",
                               unit: "n, m", source: .computed, limit: rate),
-        .exitThrottle: TermInfo(name: "Gas in uscita", what: "Gas medio nei 150 m dopo il punto centrale di ogni curva.", how: "Più è alto, prima il pilota riapre.",
+        .exitThrottle: TermInfo(name: "Exit throttle", what: "Average throttle over the 150 m after the middle of each corner.", how: "The higher it is, the earlier the driver gets back on the power.",
                                 unit: "%", source: .computed),
-        .clipping: TermInfo(name: "Clipping", what: "Gas a fondo ma velocità che cala: la parte elettrica ha smesso di spingere.",
-                            how: "Le barre in fondo alla velocità dicono dove. Quelle più chiare toccano una curva e valgono meno.",
-                            unit: "km/h persi", source: .estimated,
-                            limit: "La carica della batteria non è pubblica. Anche una salita o il vento fanno calare la velocità: è un indizio, provato su poche piste."),
-        .liftAndCoast: TermInfo(name: "Lift and coast", what: "Gas chiuso ad alta velocità prima di frenare.", how: "Serve a risparmiare carburante o a ricaricare la batteria.",
-                                unit: "s", source: .estimated, limit: "Il motivo non si vede dai dati."),
+        .clipping: TermInfo(name: "Clipping", what: "Full throttle but falling speed: the electrical power has stopped pushing.",
+                            how: "The bars below the speed trace show where. The lighter ones overlap a corner and count for less.",
+                            unit: "km/h lost", source: .estimated,
+                            limit: "Battery charge is not public. A climb or the wind also bring speed down: it is a clue, tested on only a few tracks."),
+        .liftAndCoast: TermInfo(name: "Lift and coast", what: "Throttle closed at high speed before braking.", how: "Used to save fuel or to recharge the battery.",
+                                unit: "s", source: .estimated, limit: "The data does not show the reason."),
     ]
 
     private static let track: [Term: TermInfo] = [
-        .corner: TermInfo(name: "Curva", what: "Numero della curva. Lenta sotto 130 km/h di minima, veloce da 210 in su, media tra le due.",
-                          how: "Un clic sulla riga porta lì cursore e zoom.", source: .computed,
-                          limit: "La numerazione viene da MultiViewer; se manca, le curve si riconoscono dalla velocità e i numeri non sono ufficiali."),
-        .zone: TermInfo(name: "Tempo per tipo di zona", what: "Somma dei tempi in tutte le curve di un tipo, o nei rettilinei a gas pieno oltre 300 m.",
-                        how: "Dice se un'auto guadagna nelle curve lente, veloci o in rettilineo.", unit: "s", source: .estimated,
-                        limit: "Le curve si ricavano da tratti di lunghezza fissa attorno al punto centrale."),
-        .zoneWins: TermInfo(name: "Zone vinte", what: "In quante zone di quel tipo il pilota è il più veloce.", how: "Va letto insieme al tempo: vincere di poco vale poco.",
+        .corner: TermInfo(name: "Corner", what: "Corner number. Slow is under 130 km/h minimum speed, fast is 210 or more, medium is in between.",
+                          how: "Click the row to take the cursor and zoom there.", source: .computed,
+                          limit: "The numbering comes from MultiViewer; if it is missing, corners are recognised from speed and the numbers are not official."),
+        .zone: TermInfo(name: "Time by zone type", what: "Total time in all corners of one type, or on full-throttle straights over 300 m.",
+                        how: "Shows whether a car gains in slow corners, fast corners or on the straights.", unit: "s", source: .estimated,
+                        limit: "Corners are stretches of fixed length around their middle point."),
+        .zoneWins: TermInfo(name: "Zones won", what: "In how many zones of that type the driver is quickest.", how: "Read it with the time: winning by a little is worth little.",
                             source: .estimated),
-        .dominance: TermInfo(name: "Dominio", what: "La pista colorata con chi è più veloce in ognuno dei 40 tratti.", how: "Tratti lunghi dello stesso colore contano, uno isolato no.",
-                             source: .estimated, limit: "Sotto 0,1 s in un tratto il colore può essere sbagliato."),
-        .timeShare: TermInfo(name: "Quota di tempo", what: "Quanto tempo del tratto è passato a ogni valore.", how: "Le barre di un pilota sommano a 100.",
+        .dominance: TermInfo(name: "Track dominance", what: "The track coloured by who is quickest in each of the 40 stretches.", how: "Long runs of one colour matter, an isolated one does not.",
+                             source: .estimated, limit: "Under 0.1 s over a stretch the colour can be wrong."),
+        .timeShare: TermInfo(name: "Share of time", what: "How much of the stretch's time was spent at each value.", how: "One driver's bars add up to 100.",
                              unit: "%", source: .computed),
-        .efficiency: TermInfo(name: "Efficienza", what: "Indice: alto se l'auto è veloce sia in media sia in punta.", how: "Zero è la media del gruppo.",
-                              unit: "da -1 a +1", source: .estimated, limit: "Non è una misura aerodinamica: scia, motore, carburante e programma di lavoro pesano."),
-        .downforce: TermInfo(name: "Carico", what: "Indice: alto se l'auto è veloce nel giro ma non in punta.", how: "Di solito vuol dire più ala.",
-                             unit: "da -1 a +1", source: .estimated, limit: "È un indizio, non una misura di carico."),
-        .aeroMap: TermInfo(name: "Mappa punta-media", what: "Ogni punto è il giro migliore: velocità media in orizzontale, di punta in verticale.",
-                           how: "In alto a destra veloci ovunque, in basso a destra molto carico, in alto a sinistra poco carico.", unit: "km/h",
-                           source: .estimated, limit: "Si legge bene in qualifica. Nelle libere carburante e mappe motore confondono."),
+        .efficiency: TermInfo(name: "Efficiency", what: "Index: high if the car is fast both on average and at top speed.", how: "Zero is the average of the field.",
+                              unit: "-1 to +1", source: .estimated, limit: "Not an aerodynamic measurement: slipstream, engine, fuel and run plan all weigh in."),
+        .downforce: TermInfo(name: "Downforce", what: "Index: high if the car is fast over the lap but not at top speed.", how: "It usually means more wing.",
+                             unit: "-1 to +1", source: .estimated, limit: "It is a clue, not a measurement of downforce."),
+        .aeroMap: TermInfo(name: "Speed trap vs average speed", what: "Each point is a best lap: average speed across, speed trap up.",
+                           how: "Top right is fast everywhere, bottom right is high downforce, top left is low downforce.", unit: "km/h",
+                           source: .estimated, limit: "It reads well in qualifying. In practice, fuel and engine modes blur it."),
     ]
 
     private static let session: [Term: TermInfo] = [
-        .trackTemp: TermInfo(name: "Temperatura della pista", what: "Il calore dell'asfalto.", how: "Pochi gradi cambiano il comportamento delle gomme.", unit: "°C"),
-        .airTemp: TermInfo(name: "Temperatura dell'aria", what: "Misurata dalla stazione della pista.", how: "Aria calda è meno densa: meno carico e meno resistenza.", unit: "°C"),
-        .humidity: TermInfo(name: "Umidità", what: "Umidità relativa dell'aria.", how: "Se sale mentre la pista si raffredda può arrivare pioggia.", unit: "%"),
-        .wind: TermInfo(name: "Vento", what: "Velocità del vento alla stazione meteo.", how: "In un rettilineo a favore o contro cambia la velocità di punta.", unit: "m/s",
-                        limit: "È un punto solo: sulla pista può essere diverso."),
-        .rain: TermInfo(name: "Pioggia", what: "Quota delle letture in cui la stazione segna pioggia.", how: "Dice se è piovuto, non quanto.", unit: "%"),
-        .raceControl: TermInfo(name: "Direzione gara", what: "I messaggi ufficiali: bandiere, indagini, penalità, giri cancellati.",
-                               how: "Il giro è quello indicato nel messaggio.", source: .official,
-                               limit: "In prove e qualifica il numero del giro nei messaggi è uno in più di quello delle tabelle. I conteggi sono ricavati dai testi."),
+        .trackTemp: TermInfo(name: "Track temperature", what: "How hot the asphalt is.", how: "A few degrees change how the tyres behave.", unit: "°C"),
+        .airTemp: TermInfo(name: "Air temperature", what: "Measured by the track's weather station.", how: "Hot air is less dense: less downforce and less drag.", unit: "°C"),
+        .humidity: TermInfo(name: "Humidity", what: "Relative humidity of the air.", how: "If it rises while the track cools, rain may be coming.", unit: "%"),
+        .wind: TermInfo(name: "Wind", what: "Wind speed at the weather station.", how: "A headwind or tailwind on a straight changes the top speed.", unit: "m/s",
+                        limit: "It is a single point: it can be different around the track."),
+        .rain: TermInfo(name: "Rain", what: "Share of readings in which the station reports rain.", how: "It says whether it rained, not how much.", unit: "%"),
+        .raceControl: TermInfo(name: "Race control", what: "The official messages: flags, investigations, penalties, deleted laps.",
+                               how: "The lap is the one given in the message.", source: .official,
+                               limit: "In practice and qualifying the lap number in the messages is one higher than in the tables. The counts are derived from the texts."),
     ]
 }
 
@@ -226,7 +236,7 @@ struct TermCard: View {
             Text(i.what).foregroundStyle(Theme.text)
             Text(i.how).foregroundStyle(Theme.text)
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(i.source.rawValue).fontWeight(.semibold).foregroundStyle(i.source == .estimated ? Color.orange : Theme.dim)
+                Text(i.source.title).fontWeight(.semibold).foregroundStyle(i.source == .estimated ? Color.orange : Theme.dim)
                 Text(i.limit).foregroundStyle(Theme.dim)
             }
         }
@@ -298,7 +308,7 @@ struct TermLabel: View {
                 .buttonStyle(.plain)
                 .onHover { hover = $0 }
                 .tracked(box)
-                .accessibilityHint("Spiega che cos'è")
+                .accessibilityHint("Explains what it is")
                 .accessibilityIdentifier("term.\(term.rawValue)")
         } else {
             Text(text)
@@ -328,7 +338,7 @@ struct TermSpot: View {
         .onHover { hover = $0 }
         .tracked(box)
         .accessibilityLabel(text)
-        .accessibilityHint("Spiega che cos'è")
+        .accessibilityHint("Explains what it is")
         .accessibilityIdentifier("term.\(term.rawValue)")
     }
 }
@@ -348,7 +358,7 @@ struct InfoButton: View {
         } label: { Image(systemName: "info.circle") }
             .buttonStyle(IconButtonStyle())
             .tracked(box)
-            .accessibilityLabel("Spiegazione")
+            .accessibilityLabel("Explanation")
     }
 }
 
@@ -371,26 +381,31 @@ extension PaneKind {
     /// Che cosa mostra il pannello, in due righe.
     var about: String {
         switch self {
-        case .tracce: return "I canali dei giri a confronto, uno sopra l'altro sulla stessa distanza. Trascina per ingrandire, passa per leggere i valori."
-        case .mappa: return "La pista vista dall'alto. Il colore dice chi è più veloce, oppure velocità, marcia o gas di un pilota."
-        case .valori: return "I numeri di tutti i piloti nel punto del cursore."
-        case .dispersione: return "Un canale contro l'altro, un punto ogni 15 metri del tratto visibile."
-        case .istogramma: return "Quanto tempo del tratto visibile si passa a ogni valore di un canale."
-        case .giri: return "Tutti i giri dei piloti a confronto. Un clic su un giro lo porta nelle tracce."
-        case .andamento: return "I tempi giro per giro, con la gomma nel punto e le soste in basso. Un clic su un punto lo mette a confronto."
-        case .distacchi: return "Il distacco alla fine di ogni giro, dal primo o dal pilota di riferimento."
-        case .confronto: return "I numeri del giro e del tratto visibile, pilota per pilota."
-        case .curve: return "Tutte le curve, con la velocità minima di ognuno e chi ci mette meno."
-        case .energia: return "I punti in cui l'auto sembra restare senza spinta elettrica o il pilota alza il piede prima di frenare."
-        case .sintesi: return "Che cosa distingue i giri a confronto, scritto in parole, e come si usa il gas."
-        case .qualifica: return "Tempi, settori e giro ideale in ogni parte della qualifica."
-        case .passo: return "Il passo di gara o dei long run: giri puliti, stint, costanza e degrado."
-        case .aero: return "Velocità di punta contro velocità media: un indizio di quanta ala usa ogni auto."
-        case .contesto: return "Meteo, circuito e messaggi della direzione gara."
-        case .classifica: return "La classifica nell'istante del replay."
-        case .auto: return "Dove sono le auto in pista nell'istante del replay."
-        case .cerchio: return "Le auto su un cerchio, distanziate per tempo: si vede dove si rientrerebbe dopo una sosta."
-        case .cronaca: return "Ciò che è successo fino all'istante del replay."
+        case .tracce: return "The channels of the compared laps, stacked over the same distance. Drag to zoom, hover to read the values."
+        case .mappa: return "The track from above. The colour shows who is fastest, or one driver's speed, gear or throttle."
+        case .valori: return "Every driver's numbers at the cursor."
+        case .dispersione: return "One channel against another, one point every 15 metres of the visible stretch."
+        case .istogramma: return "How much of the visible stretch's time is spent at each value of a channel."
+        case .giri: return "All the laps of the compared drivers. Click a lap to put it in the traces."
+        case .andamento: return "Lap by lap times, with the tyre in the point and pit stops at the bottom. Click a point to compare that lap."
+        case .distacchi: return "The gap at the end of each lap, to the leader or to the reference driver."
+        case .confronto: return "The numbers of the lap and of the visible stretch, driver by driver."
+        case .curve: return "Every corner, with each driver's minimum speed and who is quickest through it."
+        case .energia: return "Where the car seems to run out of electrical power or the driver lifts before braking."
+        case .sintesi: return "What sets the compared laps apart, in words, and how the throttle is used."
+        case .qualifica: return "Times, sectors and ideal lap in each part of qualifying."
+        case .passo: return "Race or long run pace: clean laps, stints, consistency and degradation."
+        case .aero: return "Top speed against average speed: a clue to how much wing each car runs."
+        case .contesto: return "Weather, circuit and race control messages."
+        case .classifica: return "The order at this moment of the replay."
+        case .auto: return "Where the cars are on track at this moment of the replay."
+        case .cerchio: return "The cars on a circle, spaced by time: it shows where a driver would rejoin after a pit stop."
+        case .cronaca: return "What has happened up to this moment of the replay."
+        case .ritmo: return "Every clean lap of the race, driver by driver or team by team. The box holds the middle half of the laps, the white line is the median, the thin one its uncertainty."
+        case .gomme: return "How many seconds per lap each stint loses as the tyre ages, with the range the data allow."
+        case .soste: return "What every pit stop really cost, and how long each team keeps the car stationary."
+        case .settori: return "How far each driver is from the best in every sector. All three share one scale, so the biggest bar is the biggest loss."
+        case .previsione: return "Chances for qualifying and the race, worked out only from what was known before. The error on past races is shown underneath."
         }
     }
 
@@ -412,6 +427,11 @@ extension PaneKind {
         case .passo: return [.median, .paceGap, .cleanLaps, .stint, .degradation, .fuel, .sigma, .spread]
         case .aero: return [.aeroMap, .efficiency, .downforce, .topSpeed, .meanSpeed]
         case .contesto: return [.trackTemp, .airTemp, .humidity, .wind, .rain, .raceControl]
+        case .ritmo: return [.median, .paceGap, .cleanLaps, .spread, .fuel, .compound]
+        case .gomme: return [.degradation, .tyreAge, .stint, .cleanLaps, .fuel, .sigma]
+        case .soste: return [.pitStop, .neutral, .median]
+        case .settori: return [.sector, .idealLap, .segment]
+        case .previsione: return [.position, .median]
         case .classifica, .auto, .cerchio, .cronaca: return [.raceGap, .pitStop, .tyreAge, .neutral]
         }
     }

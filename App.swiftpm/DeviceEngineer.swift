@@ -7,13 +7,13 @@ import FoundationModels
 // Il modello di Apple, dove c'è Apple Intelligence. Memoria piccola: niente strumenti, i dati glieli prepara l'app.
 
 enum DeviceEngineer {
-    static let name = "Sul dispositivo"
+    static let name = "On device"
 
     private static let instructions = """
-    The person's locale is it_IT. You MUST respond in Italian.
-    Sei un ingegnere di pista della Formula 1. Spieghi a un appassionato i dati che ricevi in <dati>.
-    Usa solo i numeri scritti lì, con la loro unità, e non fare calcoli. Ciò che è stimato o probabile resta stimato o probabile.
-    Prima la conclusione in una frase, poi al massimo quattro punti brevi. Se un dato manca, dillo.
+    The person's locale is en_GB. You MUST respond in English, unless the question is written in another language: then respond in that language.
+    You are a Formula 1 race engineer. You explain to a fan the data you receive in <data>.
+    Use only the numbers written there, with their unit, and do no calculations. What is estimated or likely stays estimated or likely.
+    First the conclusion in one sentence, then at most four short points. If a piece of data is missing, say so.
     """
 
     /// nil: si può usare. Altrimenti il motivo, da mostrare.
@@ -22,18 +22,18 @@ enum DeviceEngineer {
         let model = SystemLanguageModel.default
         switch model.availability {
         case .available:
-            return model.supportsLocale(Locale(identifier: "it_IT")) ? nil : "Il modello di questo dispositivo non parla ancora italiano."
+            return model.supportsLocale(Locale(identifier: "en_GB")) ? nil : "The model on this device does not support English yet."
         case .unavailable(.deviceNotEligible):
-            return "Questo dispositivo non ha Apple Intelligence, quindi il modello integrato non c'è."
+            return "This device does not have Apple Intelligence, so there is no built-in model."
         case .unavailable(.appleIntelligenceNotEnabled):
-            return "Il modello integrato c'è, ma Apple Intelligence è spenta: si accende nelle Impostazioni."
+            return "There is a built-in model, but Apple Intelligence is off: turn it on in Settings."
         case .unavailable(.modelNotReady):
-            return "Il modello integrato si sta ancora scaricando: riprova più tardi."
+            return "The built-in model is still downloading: try again later."
         case .unavailable:
-            return "Il modello integrato non è disponibile."
+            return "The built-in model is not available."
         }
         #else
-        return "Il modello integrato non è disponibile."
+        return "The built-in model is not available."
         #endif
     }
 
@@ -43,7 +43,7 @@ enum DeviceEngineer {
         var limit = PaneBrief.characters(context: SystemLanguageModel.default.contextSize)
         for attempt in 0..<2 {
             let session = LanguageModelSession(instructions: instructions)
-            let prompt = "<dati>\n\(PaneBrief.fit(data, characters: limit))\n</dati>\n\n\(question)"
+            let prompt = "<data>\n\(PaneBrief.fit(data, characters: limit))\n</data>\n\n\(question)"
             do {
                 for try await part in session.streamResponse(to: prompt) { await onText(part.content) }
                 try Task.checkCancellation()
@@ -64,12 +64,12 @@ enum DeviceEngineer {
     #if canImport(FoundationModels)
     private static func text(_ e: LanguageModelSession.GenerationError) -> String {
         switch e {
-        case .exceededContextWindowSize: return "I dati di questo pannello sono troppi per il modello del dispositivo."
-        case .guardrailViolation, .refusal: return "Il modello del dispositivo non ha voluto rispondere. Prova a riformulare."
-        case .assetsUnavailable: return "Il modello del dispositivo non è pronto: riprova più tardi."
-        case .unsupportedLanguageOrLocale: return "Il modello del dispositivo non parla ancora italiano."
-        case .rateLimited, .concurrentRequests: return "Il modello del dispositivo è occupato: riprova tra poco."
-        default: return "Il modello del dispositivo si è fermato."
+        case .exceededContextWindowSize: return "This panel has too much data for the on-device model."
+        case .guardrailViolation, .refusal: return "The on-device model declined to answer. Try rephrasing."
+        case .assetsUnavailable: return "The on-device model is not ready: try again later."
+        case .unsupportedLanguageOrLocale: return "The on-device model does not support this language yet."
+        case .rateLimited, .concurrentRequests: return "The on-device model is busy: try again shortly."
+        default: return "The on-device model stopped."
         }
     }
     #endif

@@ -32,7 +32,7 @@ struct PaneHeader: View {
         .clipped()
         .background(Theme.header)
         .tracked(box)
-        // Sull'intestazione il tocco prolungato serve già a trascinare: al tocco c'è il pulsante "Altro"
+        // Sull'intestazione il tocco prolungato serve già a trascinare: al tocco c'è il pulsante "More"
         .deskContext(touch: false) { window.paneItems(id, at: { box.rect }) }
     }
 
@@ -58,17 +58,17 @@ struct PaneHeader: View {
             .accessibilityHidden(true)
     }
 
-    // MARK: Scelte proprie di ogni pannello; in quelli stretti stanno nel menu "Altro"
+    // MARK: Scelte proprie di ogni pannello; in quelli stretti stanno nel menu "More"
 
     @ViewBuilder
     private var options: some View {
         switch pane.kind {
         case .tracce:
-            if width >= 280 { DeskMenuButton("pane.channels", items: { window.optionItems(id) }) { MenuLabel("Canali") } }
+            if width >= 280 { DeskMenuButton("pane.channels", items: { window.optionItems(id) }) { MenuLabel("Channels") } }
         case .istogramma:
             if width >= 340 { DeskMenuButton("pane.channel", items: { window.optionItems(id) }) { MenuLabel(name(pane.channels.first)) } }
         case .distacchi:
-            if width >= 340 { DeskMenuButton("pane.reference", items: { window.optionItems(id) }) { MenuLabel(pane.x == "rif" ? "dal riferimento" : "dal primo") } }
+            if width >= 340 { DeskMenuButton("pane.reference", items: { window.optionItems(id) }) { MenuLabel(pane.x == "rif" ? "to reference" : "to leader") } }
         case .dispersione:
             if width >= 460 {
                 DeskMenuButton("pane.x", items: { window.axisItems(id, vertical: false) }) { MenuLabel("X: " + name(pane.x)) }
@@ -80,7 +80,7 @@ struct PaneHeader: View {
 
     private func name(_ c: String?) -> String {
         guard let c = Channel(rawValue: c ?? "") else { return "–" }
-        return c == .accel ? "Acc. stimata" : c.title
+        return c == .accel ? "Accel. (est.)" : c.title
     }
 }
 
@@ -101,28 +101,28 @@ private struct PaneButtons: View {
                     Button { window.askEngineer(pane) } label: { Image(systemName: "sparkles") }
                         .buttonStyle(IconButtonStyle())
                         .disabled(assistant.busy || window.covers(pane, hidden) || !window.hasData(pane))
-                        .help("Chiedi all'ingegnere")
-                        .accessibilityLabel("Chiedi all'ingegnere")
+                        .help("Ask the engineer")
+                        .accessibilityLabel("Ask the engineer")
                         .accessibilityIdentifier("pane.engineer")
                 }
             }
             if width >= 250 {
-                DeskIconMenu(icon: "rectangle.split.2x1", label: "Dividi", id: "pane.split", items: { window.splitItems(id) })
+                DeskIconMenu(icon: "rectangle.split.2x1", label: "Split", id: "pane.split", items: { window.splitItems(id) })
             }
-            DeskIconMenu(icon: "ellipsis", label: "Altro", id: "pane.more", items: { window.paneItems(id, at: rect) })
+            DeskIconMenu(icon: "ellipsis", label: "More", id: "pane.more", items: { window.paneItems(id, at: rect) })
             Button { window.toggleMaximised(id) } label: {
                 Image(systemName: large ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
             }
             .buttonStyle(IconButtonStyle(on: large))
-            .help(large ? "Riduci" : "Ingrandisci")
-            .accessibilityLabel(large ? "Riduci" : "Ingrandisci")
+            .help(large ? "Restore" : "Maximise")
+            .accessibilityLabel(large ? "Restore" : "Maximise")
             .accessibilityIdentifier("pane.maximise")
             if width >= 250 {
                 Button { window.close(id) } label: { Image(systemName: "xmark") }
                     .buttonStyle(IconButtonStyle())
                     .disabled(window.book.sheet.root.panes.count < 2)
-                    .help("Chiudi")
-                    .accessibilityLabel("Chiudi il pannello")
+                    .help("Close")
+                    .accessibilityLabel("Close panel")
                     .accessibilityIdentifier("pane.close")
             }
         }

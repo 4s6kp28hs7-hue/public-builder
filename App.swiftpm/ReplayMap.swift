@@ -10,10 +10,12 @@ struct RaceMapPane: View {
 
     var body: some View {
         ReplayGate(window: window, replay: replay, id: "racemap",
-                   text: "Tutte le auto in movimento sul circuito, con le bandiere gialle nei settori.") {
+                   text: "Every car moving around the circuit, with yellow flags by sector.") {
             VStack(spacing: 0) {
-                ReplayInfoLine(state: replay.state, total: replay.totalLaps)
-                HLine()
+                if window.hasLapPanes {
+                    ReplayInfoLine(state: replay.state, total: replay.totalLaps)
+                    HLine()
+                }
                 RaceMap(vm: window.vm, replay: replay)
             }
         }
@@ -33,7 +35,7 @@ private struct RaceMap: View {
         if let o = replay.outline {
             GeometryReader { g in map(o, ReplayMapLayout(points: o.points, size: g.size)) }
         } else {
-            note(replay.outlinePending ? "Ricavo la linea del circuito…" : "Posizioni non disponibili per questa sessione.")
+            note(replay.outlinePending ? "Working out the circuit outline…" : "Positions not available for this session.")
         }
     }
 
@@ -46,7 +48,7 @@ private struct RaceMap: View {
     }
 
     private var message: String? {
-        if replay.waitingPositions { return replay.positionsError.map { "Posizioni: \($0)" } ?? "Carico le posizioni…" }
+        if replay.waitingPositions { return replay.positionsError.map { "Positions: \($0)" } ?? "Loading positions…" }
         return nil
     }
 
@@ -62,7 +64,7 @@ private struct RaceMap: View {
     }
 }
 
-/// Le coordinate sullo schermo, con la stessa rotazione di `MapLayout`: si gira solo se la pista diventa un quarto più grande.
+/// Le coordinate sullo schermo, con lo stesso verso di `MapLayout` (`TrackTurn`).
 struct ReplayMapLayout: Equatable {
     private var turnSin = 0.0
     private var turnCos = 1.0
@@ -73,14 +75,8 @@ struct ReplayMapLayout: Equatable {
     init(points: [CarPoint], size: CGSize) {
         let pad: CGFloat = min(size.width, size.height) < 260 ? 18 : 26
         let room = CGSize(width: max(size.width - 2 * pad, 1), height: max(size.height - 2 * pad, 1))
-        var turn = 0.0
-        box = Self.box(points, 0)
-        for step in 1..<12 {
-            let a = Double(step) * .pi / 12
-            let b = Self.box(points, a)
-            let bigger = Self.scale(b, room) / Self.scale(box, room)
-            if bigger > (turn == 0 ? 1.25 : 1) { (turn, box) = (a, b) }
-        }
+        let turn: Double = TrackTurn.angle(points.map { $0.x }, points.map { $0.y })
+        box = Self.box(points, turn)
         scale = Self.scale(box, room)
         origin = CGPoint(x: (size.width - box.width * scale) / 2, y: (size.height - box.height * scale) / 2)
         turnSin = sin(turn)
@@ -170,7 +166,7 @@ private struct TrackLine: View, Equatable {
         var d = CGPoint(x: pts[near].x - mid.x, y: pts[near].y - mid.y)
         if hypot(d.x, d.y) < 0.5 { d = CGPoint(x: -(b.y - a.y), y: b.x - a.x) }
         let len = max(hypot(d.x, d.y), 0.001)
-        return CGPoint(x: pts[near].x + d.x / len * 14, y: pts[near].y + d.y / len * 14)
+        return CGPoint(x: pts[near].x + d.x / len * 19, y: pts[near].y + d.y / len * 19)
     }
 }
 
@@ -209,7 +205,7 @@ private struct CarsLayer: View {
         .gesture(SpatialTapGesture().onEnded { g in
             if let d = nearest(g.location) { replay.pick(d, vm) }
         })
-        .accessibilityLabel("Auto in pista")
+        .accessibilityLabel("Cars on track")
         .accessibilityIdentifier("racemap.cars")
     }
 

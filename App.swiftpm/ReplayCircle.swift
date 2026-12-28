@@ -10,10 +10,12 @@ struct CirclePane: View {
 
     var body: some View {
         ReplayGate(window: window, replay: replay, id: "circle",
-                   text: "I distacchi in tempo su un cerchio, e dove si rientra dopo una sosta (stimato). Solo per gare e sprint.") {
+                   text: "Time gaps on a circle, and where a driver would rejoin after a pit stop (estimated). Races and sprints only.") {
             VStack(spacing: 0) {
-                ReplayInfoLine(state: replay.state, total: replay.totalLaps)
-                HLine()
+                if window.hasLapPanes {
+                    ReplayInfoLine(state: replay.state, total: replay.totalLaps)
+                    HLine()
+                }
                 circle
             }
         }
@@ -24,11 +26,11 @@ struct CirclePane: View {
     @ViewBuilder
     private var circle: some View {
         if !replay.isRace {
-            note("Solo per gare e sprint.")
+            note("Races and sprints only.")
         } else if let lap = replay.lapTime {
             GapCircle(vm: window.vm, replay: replay, cars: CircleMap.cars(replay.state, lapTime: lap, pitLoss: replay.pitLoss))
         } else {
-            note("Disponibile dalla fine del primo giro.")
+            note("Available from the end of the first lap.")
         }
     }
 
@@ -60,7 +62,7 @@ private struct GapCircle: View {
                 if let d = nearest(t.location, layout) { replay.pick(d, vm) }
             })
         }
-        .accessibilityLabel("Mappa dei distacchi")
+        .accessibilityLabel("Gap circle")
         .accessibilityIdentifier("circle.cars")
     }
 
@@ -71,18 +73,18 @@ private struct GapCircle: View {
 
     private var centre: some View {
         VStack(spacing: 3) {
-            if let l = replay.lapTime { Text("giro tipico \(fmtLap(l))") }
+            if let l = replay.lapTime { Text("typical lap \(fmtLap(l))") }
             if let p = replay.pitLoss {
-                Text(String(format: "sosta %.1f s*", p))
-                Text(hover == nil && vm.selected.isEmpty ? "scegli un pilota per vedere dove rientra" : "○ rientro dopo la sosta, stimato")
+                Text(String(format: "pit loss %.1f s*", p))
+                Text(hover == nil && vm.selected.isEmpty ? "choose a driver to see the pit exit position" : "○ pit exit position, estimated")
             } else {
-                Text("tempo della sosta non ancora stimabile")
+                Text("pit loss cannot be estimated yet")
             }
         }
         .font(Theme.small.monospacedDigit())
         .foregroundStyle(.secondary)
         .multilineTextAlignment(.center)
-        .help("* Stimato: mediana delle soste già viste, oppure valore del circuito (MultiViewer), anche sotto Safety Car")
+        .help("* Estimated: median of the pit stops seen so far, or the circuit value (MultiViewer), also under the safety car")
     }
 
     private func nearest(_ p: CGPoint, _ l: CircleLayout) -> Int? {

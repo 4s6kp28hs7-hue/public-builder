@@ -34,10 +34,10 @@ struct ProviderSettings: View {
 
     private var title: some View {
         HStack(spacing: 8) {
-            Text("Chi risponde").fontWeight(.semibold)
+            Text("Who answers").fontWeight(.semibold)
             Spacer(minLength: 0)
             if let close {
-                Button("Chiudi") { close() }.buttonStyle(BarButtonStyle())
+                Button("Close") { close() }.buttonStyle(BarButtonStyle())
             }
         }
     }
@@ -78,10 +78,10 @@ private struct ProviderRow: View {
     }
 
     private var tag: String {
-        if active { return "in uso" }
-        if ready { return "attivo" }
-        if provider.freeTier { return "ha un livello gratuito" }
-        if provider == .ollama || provider == .lmstudio { return "sul tuo computer" }
+        if active { return "in use" }
+        if ready { return "active" }
+        if provider.freeTier { return "has a free tier" }
+        if provider == .ollama || provider == .lmstudio { return "on your computer" }
         return ""
     }
 }
@@ -92,12 +92,12 @@ private struct DeviceSection: View {
         VStack(alignment: .leading, spacing: 5) {
             if let problem = DeviceEngineer.problem {
                 Text(problem).fontWeight(.semibold)
-                Text("Le strade che funzionano sono due:")
-                Text("1. Un fornitore con una chiave. Dichiarano un livello gratuito: \(free). I limiti cambiano spesso e il fornitore può usare ciò che invii: leggi le sue condizioni.")
-                Text("2. Ollama o LM Studio su un computer della stessa rete: nessun costo, i dati restano in casa.")
+                Text("There are two ways that work:")
+                Text("1. A provider with a key. These advertise a free tier: \(free). Limits change often and the provider may use what you send: read its terms.")
+                Text("2. Ollama or LM Studio on a computer on the same network: no cost, and the data stays at home.")
             } else {
-                Text("Ingegnere sul dispositivo: pronto").fontWeight(.semibold)
-                Text("Senza chiave e senza rete spiega un pannello alla volta, con risposte più semplici. Per le domande su tutta la sessione serve un fornitore.")
+                Text("On-device engineer: ready").fontWeight(.semibold)
+                Text("With no key and no network it explains one panel at a time, with simpler answers. Questions about the whole session need a provider.")
             }
         }
         .foregroundStyle(Color(white: 0.78))
@@ -139,20 +139,20 @@ private struct ProviderForm: View {
             ModelList(assistant: assistant)
             ConnectionTest(assistant: assistant).id(assistant.model)
         } else {
-            Button("Usa \(provider.title)") {
+            Button("Use \(provider.title)") {
                 assistant.choose(provider)
                 Task { await assistant.loadModels() }
             }
             .buttonStyle(BarButtonStyle(on: true))
-            if !assistant.items.isEmpty { Text("La conversazione aperta ricomincia da capo.").foregroundStyle(.secondary) }
+            if !assistant.items.isEmpty { Text("The open conversation will start over.").foregroundStyle(.secondary) }
         }
         HStack(spacing: 6) {
-            Button(provider.needsKey ? "Cambia chiave" : "Cambia indirizzo") { editing = true }.buttonStyle(BarButtonStyle())
-            Button(provider.needsKey ? "Togli la chiave" : "Togli") { assistant.disconnect(provider) }
+            Button(provider.needsKey ? "Change key" : "Change address") { editing = true }.buttonStyle(BarButtonStyle())
+            Button(provider.needsKey ? "Remove key" : "Remove") { assistant.disconnect(provider) }
                 .buttonStyle(BarButtonStyle()).foregroundStyle(.red)
         }
         if current, let done, !assistant.model.isEmpty {
-            Button("Vai alla conversazione") {
+            Button("Go to conversation") {
                 done()
                 assistant.resume()
             }
@@ -165,41 +165,41 @@ private struct ProviderForm: View {
     @ViewBuilder private var setup: some View {
         if let page = provider.keyPage, let url = URL(string: "https://" + page) {
             HStack(spacing: 4) {
-                Text("La chiave si crea su")
+                Text("Create the key at")
                 Link(page, destination: url).foregroundStyle(Color.accentColor)
             }
         }
         if provider.hasOwnAddress {
-            Text("Indirizzo").font(Theme.small).foregroundStyle(.secondary)
+            Text("Address").font(Theme.small).foregroundStyle(.secondary)
             TextField(provider.addressHint, text: $address)
                 .keyboardType(.URL)
                 .modifier(FieldLook())
                 .onSubmit { connect() }
                 .accessibilityIdentifier("provider.address")
         }
-        Text(provider.needsKey ? "Chiave" : "Chiave, solo se il server la chiede").font(Theme.small).foregroundStyle(.secondary)
-        SecureField("Incolla qui", text: $key)
+        Text(provider.needsKey ? "Key" : "Key, only if the server asks for it").font(Theme.small).foregroundStyle(.secondary)
+        SecureField("Paste here", text: $key)
             .modifier(FieldLook())
             .onSubmit { connect() }
             .accessibilityIdentifier("provider.key")
         if let problem { Text(problem).foregroundStyle(.orange).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
         Text(consent).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         HStack(spacing: 6) {
-            Button(checking ? "Verifico…" : "Accetto e attivo") { connect() }
+            Button(checking ? "Checking…" : "Accept and activate") { connect() }
                 .buttonStyle(BarButtonStyle(on: true))
                 .disabled(checking || (provider.needsKey ? key.isEmpty : address.isEmpty))
                 .accessibilityIdentifier("provider.connect")
-            if editing { Button("Annulla") { editing = false }.buttonStyle(BarButtonStyle()) }
+            if editing { Button("Cancel") { editing = false }.buttonStyle(BarButtonStyle()) }
         }
     }
 
     private var receiver: String {
         if let r = provider.receiver { return r }
-        return (try? ProviderEndpoint(provider, address: address))?.receiver ?? "il server a questo indirizzo"
+        return (try? ProviderEndpoint(provider, address: address))?.receiver ?? "the server at this address"
     }
 
     private var consent: String {
-        "Ogni domanda, e ogni pannello che fai spiegare, invia a \(receiver): il testo che scrivi, la sessione che stai guardando e i numeri che servono a rispondere. Mai da solo. La chiave resta nel Portachiavi di questo dispositivo e va solo a quell'indirizzo."
+        "Every question, and every panel you ask to have explained, sends to \(receiver): the text you write, the session you are viewing and the numbers needed to answer. Nothing is sent unless you ask. The key stays in this device's Keychain and goes only to that address."
     }
 
     private func connect() {
@@ -239,7 +239,7 @@ private struct ModelList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(heading).font(Theme.small).foregroundStyle(assistant.model.isEmpty ? Color.orange : Color.secondary)
-            if assistant.models.count > 8 { TextField("Filtra", text: $filter).modifier(FieldLook()) }
+            if assistant.models.count > 8 { TextField("Filter", text: $filter).modifier(FieldLook()) }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(shown) { m in
@@ -256,8 +256,8 @@ private struct ModelList: View {
     }
 
     private var heading: String {
-        if assistant.models.isEmpty { return assistant.model.isEmpty ? "Leggo i modelli…" : "Modello: \(assistant.model)" }
-        return assistant.model.isEmpty ? "Scegli un modello" : "Modello"
+        if assistant.models.isEmpty { return assistant.model.isEmpty ? "Loading models…" : "Model: \(assistant.model)" }
+        return assistant.model.isEmpty ? "Choose a model" : "Model"
     }
 
     private var shown: [AIModel] {
@@ -275,7 +275,7 @@ private struct ModelRow: View {
         HStack(spacing: 6) {
             Text(model.name).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 4)
-            if asks { Text(model.tools == true ? "strumenti" : "da provare").font(Theme.small).foregroundStyle(.secondary) }
+            if asks { Text(model.tools == true ? "tools" : "untested").font(Theme.small).foregroundStyle(.secondary) }
         }
         .padding(.horizontal, 7)
         .frame(maxWidth: .infinity, minHeight: 22)
@@ -290,10 +290,10 @@ private struct ConnectionTest: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                Button(running ? "Provo…" : "Prova il collegamento") { run() }
+                Button(running ? "Testing…" : "Test connection") { run() }
                     .buttonStyle(BarButtonStyle(on: true))
                     .disabled(running || assistant.model.isEmpty)
-                Text("Una richiesta vera, pochi token").font(Theme.small).foregroundStyle(.secondary)
+                Text("A real request, a few tokens").font(Theme.small).foregroundStyle(.secondary)
             }
             if let result {
                 Label(result.text, systemImage: result.ok ? "checkmark" : "exclamationmark.triangle")

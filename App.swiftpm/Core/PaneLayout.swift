@@ -9,13 +9,14 @@ enum PaneKind: String, Codable, CaseIterable {
     case giri, andamento, distacchi
     case confronto, curve, energia, sintesi
     case qualifica, passo, aero, contesto
+    case ritmo, gomme, soste, settori, previsione   // strategia: motore di AnalysisLoad
     case classifica, auto, cerchio, cronaca         // replay e live
 }
 
 struct Pane: Codable, Equatable, Identifiable {
     let id: Int
     var kind: PaneKind
-    var channels: [String] = []         // canali di "tracce"; il primo vale per l'istogramma
+    var channels: [String] = []         // canali di "tracce"; il primo vale per l'istogramma; negli altri, le caselle accese
     var x = ""                          // assi del grafico X/Y
     var y = ""
 }
@@ -131,6 +132,7 @@ struct Workbook: Codable, Equatable {
     private(set) var sheets: [Sheet]
     private(set) var current: Int               // id del foglio
     private var next: Int                       // prossimo id, mai riusato
+    private var language = "en"                 // dei nomi di serie: manca nei file di quando l'app era in italiano
 
     var sheet: Sheet { sheets.first { $0.id == current } ?? sheets[0] }
 
@@ -176,7 +178,7 @@ struct Workbook: Codable, Equatable {
 
     mutating func duplicate(_ id: Int) {
         guard let s = sheets.first(where: { $0.id == id }) else { return }
-        addSheet(s.name + " copia", root: renumber(s.root), select: true)
+        addSheet(s.name + " copy", root: renumber(s.root), select: true)
     }
 
     // MARK: Pannelli del foglio aperto
@@ -257,17 +259,52 @@ struct Workbook: Codable, Equatable {
         let main = ["speed", "delta", "throttle", "brake", "gear"]
         var w = Workbook(sheets: [], current: 0, next: 0)
         let list: [(String, PaneNode)] = [
-            ("Giro", row(0.7, col(0.72, p(.tracce, main), p(.giri)), col(0.45, p(.mappa), col(0.34, p(.valori), p(.curve))))),
-            ("Guida", row(0.55, col(0.62, p(.tracce, ["speed", "accel", "throttle"]), p(.confronto)),
+            ("Lap", row(0.7, col(0.72, p(.tracce, main), p(.giri)), col(0.45, p(.mappa), col(0.42, p(.valori), p(.curve))))),
+            ("Driving", row(0.55, col(0.62, p(.tracce, ["speed", "accel", "throttle"]), p(.confronto)),
                           col(0.5, p(.dispersione, x: "speed", y: "accel"), p(.istogramma, ["throttle"])))),
-            ("Energia", col(0.62, p(.tracce, ["speed", "throttle", "rpm", "gear"]), row(0.5, p(.energia), p(.dispersione, x: "speed", y: "rpm")))),
-            ("Gara", row(0.6, col(0.55, p(.distacchi), p(.andamento)), p(.passo))),
-            ("Qualifica", row(0.6, p(.qualifica), col(0.5, p(.andamento), p(.sintesi)))),
-            ("Assetto", p(.aero)),
-            ("Sessione", p(.contesto)),
+            ("Energy", col(0.62, p(.tracce, ["speed", "throttle", "rpm", "gear"]), row(0.5, p(.energia), p(.dispersione, x: "speed", y: "rpm")))),
+            ("Race", row(0.6, col(0.55, p(.distacchi), p(.andamento)), p(.passo))),
+            ("Strategy", row(0.58, col(0.58, p(.ritmo, ["clear"]), p(.soste)), col(0.72, p(.gomme), p(.previsione)))),
+            ("Qualifying", row(0.6, p(.qualifica), col(0.5, p(.settori), p(.sintesi)))),
+            ("Setup", p(.aero)),
+            ("Session", p(.contesto)),
         ]
         for (name, root) in list { w.addSheet(name, root: w.renumber(root), select: false) }
         w.current = w.sheets[0].id
         return w
     }()
+}
+
+// MARK: - Fogli salvati quando l'app era in italiano
+
+extension Workbook {
+    /// I nomi che dava l'app si leggono in inglese, una volta sola: dopo il primo salvataggio un foglio chiamato
+    /// "Gara" è una scelta dell'utente e resta così.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(sheets: try c.decode([Sheet].self, forKey: .sheets), current: try c.decode(Int.self, forKey: .current),
+                  next: try c.decode(Int.self, forKey: .next))
+        guard try c.decodeIfPresent(String.self, forKey: .language) == nil else { return }
+        for i in sheets.indices { sheets[i].name = Self.english(sheets[i].name) }
+    }
+
+    /// Fogli di partenza, disposizioni pronte (PaneMenus) e pannelli aperti in un foglio loro (PaneKind.title).
+    private static let oldNames = [
+        "Giro": "Lap", "Guida": "Driving", "Energia": "Energy", "Gara": "Race", "Qualifica": "Qualifying", "Assetto": "Setup", "Sessione": "Session",
+        "Tracce e pista": "Traces and track map", "Quattro parti": "Four panels",
+        "Tracce": "Traces", "Pista": "Track map", "Valori al cursore": "Cursor values", "Grafico X/Y": "X/Y plot", "Distribuzione": "Distribution",
+        "Tabella dei giri": "Lap table", "Tempi sul giro": "Lap times", "Distacchi in gara": "Race gaps", "Confronto": "Comparison",
+        "Curve": "Corners", "Sintesi": "Summary", "Passo e degrado": "Pace and degradation", "Aerodinamica": "Aero balance",
+        "Meteo e direzione gara": "Weather and race control", "Classifica dal vivo": "Live timing", "Auto in pista": "Cars on track",
+        "Mappa dei distacchi": "Gap circle", "Cronaca": "Event log", "Analisi": "Analysis",
+    ]
+
+    /// Solo il nome esatto: dato dall'app, "Foglio 3", oppure la copia di uno di questi.
+    private static func english(_ name: String) -> String {
+        if let n = oldNames[name] { return n }
+        if name.hasPrefix("Foglio "), Int(name.dropFirst(7)) != nil { return "Sheet " + name.dropFirst(7) }
+        guard name.hasSuffix(" copia") else { return name }
+        let base = String(name.dropLast(6)), new = english(base)
+        return new == base ? name : new + " copy"
+    }
 }

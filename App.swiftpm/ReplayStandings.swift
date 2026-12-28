@@ -10,9 +10,9 @@ struct StandingsPane: View {
 
     var body: some View {
         ReplayGate(window: window, replay: replay, id: "standings",
-                   text: "La classifica minuto per minuto: distacchi, settori, gomme e soste.") {
+                   text: "The order minute by minute: gaps, sectors, tyres and pit stops.") {
             GeometryReader { g in
-                StandingsTable(vm: window.vm, replay: replay, columns: StandingColumn.fitting(g.size.width, race: replay.isRace))
+                StandingsTable(vm: window.vm, replay: replay, info: window.hasLapPanes, columns: StandingColumn.fitting(g.size.width, race: replay.isRace))
             }
         }
     }
@@ -30,23 +30,23 @@ enum StandingColumn: String, CaseIterable, Identifiable {
         case .gap, .ahead: return 54
         case .last, .best: return 58
         case .sectors: return 3 * Self.sector
-        case .tyre: return 40
-        case .stops: return 28
+        case .tyre: return 48
+        case .stops: return 34
         case .lap: return 28
-        case .condition: return 40
+        case .condition: return 50
         }
     }
 
     func title(race: Bool) -> String {
         switch self {
-        case .gap: return race ? "primo" : "migliore"
-        case .ahead: return "davanti"
-        case .last: return "ultimo"
-        case .best: return race ? "migliore" : "tempo"
+        case .gap: return "Gap"
+        case .ahead: return "Interval"
+        case .last: return "Last"
+        case .best: return race ? "Best" : "Time"
         case .sectors, .condition: return ""
-        case .tyre: return "gomma"
-        case .stops: return "st."
-        case .lap: return "giro"
+        case .tyre: return "Tyre"
+        case .stops: return "Stops"
+        case .lap: return "Lap"
         }
     }
 
@@ -70,13 +70,16 @@ enum StandingColumn: String, CaseIterable, Identifiable {
 private struct StandingsTable: View {
     @ObservedObject var vm: ViewModel
     @ObservedObject var replay: ReplayModel
+    let info: Bool                      // la barra in alto lo dice già, se il foglio è solo del replay
     let columns: [StandingColumn]
 
     var body: some View {
         let s = replay.state
         VStack(spacing: 0) {
-            ReplayInfoLine(state: s, total: replay.totalLaps)
-            HLine()
+            if info {
+                ReplayInfoLine(state: s, total: replay.totalLaps)
+                HLine()
+            }
             StandingsHeader(columns: columns, race: replay.isRace)
             ScrollView {
                 LazyVStack(spacing: 0) {
@@ -106,9 +109,9 @@ private struct StandingsTable: View {
 
     private func menu(_ number: Int, _ name: String, _ on: Bool) -> [DeskItem] {
         guard let d = vm.drivers.first(where: { $0.driver_number == number }) else { return [] }
-        var items = [DeskItem(on ? "Togli dal confronto" : "Aggiungi al confronto") { vm.toggle(d) }]
-        if on { items.append(DeskItem("Usa come riferimento") { vm.makeReference(d) }) }
-        items.append(DeskItem("Solo \(name)") { vm.solo(d) })
+        var items = [DeskItem(on ? "Remove from comparison" : "Add to comparison") { vm.toggle(d) }]
+        if on { items.append(DeskItem("Use as reference") { vm.makeReference(d) }) }
+        items.append(DeskItem("Only \(name)") { vm.solo(d) })
         return items
     }
 }
@@ -201,11 +204,11 @@ struct StandingRow: Equatable, Identifiable {
 
     func spoken(_ name: String) -> String {
         var p = [place.map { "\($0), \(name)" } ?? name]
-        if !gap.isEmpty { p.append("distacco \(gap)") }
-        if let c = ReplayLoad.tyreName(compound) { p.append("gomme \(c)" + (tyreAge.map { ", \($0) giri" } ?? "")) }
-        p.append("ultimo giro \(last.text)")
-        if inPit { p.append("ai box") }
-        if stopped { p.append("probabilmente fermo") }
+        if !gap.isEmpty { p.append("gap \(gap)") }
+        if let c = ReplayLoad.tyreName(compound) { p.append("\(c) tyres" + (tyreAge.map { ", \($0) \($0 == 1 ? "lap" : "laps") old" } ?? "")) }
+        p.append("last lap \(last.text)")
+        if inPit { p.append("in the pits") }
+        if stopped { p.append("likely stopped") }
         return p.joined(separator: ", ")
     }
 }
@@ -272,9 +275,9 @@ private struct StandingLine: View, Equatable {
     }
 
     private var condition: some View {
-        Text(row.stopped ? "fermo*" : row.inPit ? "box" : "")
+        Text(row.stopped ? "stopped*" : row.inPit ? "pit" : "")
             .foregroundStyle(row.stopped ? Color.secondary : ReplayTint.blue)
             .frame(width: StandingColumn.condition.width, alignment: .trailing)
-            .help(row.stopped ? "Dedotto: nessun giro nuovo da troppo tempo" : "")
+            .help(row.stopped ? "Inferred: no new lap for too long" : "")
     }
 }
