@@ -26,7 +26,7 @@ enum Probe {
         case "cerca": window.showPalette = true
         case "sessioni": window.showSessions = true
         case "guida", "energia", "qualifica", "assetto", "sessione": sheet(sheets[scene] ?? "")
-        case "gara", "strategia", "duelli", "pari":
+        case "gara", "strategia", "duelli", "finestra", "pari":
             sheet(sheets[scene] ?? "Strategy")
             let catalog = Catalog.shared
             if let y = vm.meeting?.year { await catalog.load(y) }
@@ -42,8 +42,8 @@ enum Probe {
                 window.change(p.id) { $0.channels = ["same", "clear"] }
                 window.maximised = p.id
             }
-            if scene == "duelli", let p = window.book.sheet.root.panes.first(where: { $0.kind == .soste }) {
-                window.change(p.id) { $0.channels = ["duels"] }
+            if ["duelli", "finestra"].contains(scene), let p = window.book.sheet.root.panes.first(where: { $0.kind == .soste }) {
+                window.change(p.id) { $0.channels = [scene == "duelli" ? "duels" : "window"] }
                 window.maximised = p.id
             }
         case "ingegnere":

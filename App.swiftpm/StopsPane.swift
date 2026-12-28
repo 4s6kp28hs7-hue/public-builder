@@ -9,6 +9,7 @@ struct StopsPane: View {
     var still = false
     private var teams: Bool { options.has("teams") }
     private var duels: Bool { options.has("duels") }
+    private var window: Bool { options.has("window") }
 
     var body: some View {
         AnalysisGate(vm: vm, raceOnly: true, still: still) { a in
@@ -19,14 +20,14 @@ struct StopsPane: View {
             } else {
                 VStack(spacing: 0) {
                     if !still { bar(a) }
-                    PaneScroll(still: still) {
+                    if window { PitWindowView(vm: vm, analysis: a, still: still) } else { PaneScroll(still: still) {
                         VStack(spacing: 0) {
                             if duels { DuelTable(vm: vm, analysis: a, width: size.width) } else if teams { TeamStops(teams: a.teams, width: size.width) } else { StopTable(vm: vm, analysis: a, width: size.width) }
                             PaneNote(text: duels ? DuelText.note(a) : teams
                                      ? (a.teams.contains { $0.stops > 0 } ? "Time stationary, without stops that served a penalty." : "Stationary times are not published for this race.")
                                      : "Loss: time lost against each driver’s own clean laps before and after. Under SC or VSC, against the cars that stayed out: indicative.")
                         }
-                    }
+                    } }
                 }
             }
         }
@@ -35,9 +36,10 @@ struct StopsPane: View {
 
     private func bar(_ a: SessionAnalysis) -> some View {
         ThinBar {
-            Button("Every stop") { options.pick(nil, off: ["teams", "duels"]) }.buttonStyle(BarButtonStyle(on: !teams && !duels)).accessibilityIdentifier("stops.all")
-            Button("Teams") { options.pick("teams", off: ["duels"]) }.buttonStyle(BarButtonStyle(on: teams)).accessibilityIdentifier("stops.teams")
-            Button("Undercuts") { options.pick("duels", off: ["teams"]) }.buttonStyle(BarButtonStyle(on: duels)).accessibilityIdentifier("stops.duels")
+            Button("Every stop") { options.pick(nil, off: ["teams", "duels", "window"]) }.buttonStyle(BarButtonStyle(on: !teams && !duels && !window)).accessibilityIdentifier("stops.all")
+            Button("Teams") { options.pick("teams", off: ["duels", "window"]) }.buttonStyle(BarButtonStyle(on: teams)).accessibilityIdentifier("stops.teams")
+            Button("Undercuts") { options.pick("duels", off: ["teams", "window"]) }.buttonStyle(BarButtonStyle(on: duels)).accessibilityIdentifier("stops.duels")
+            Button("Pit window") { options.pick("window", off: ["teams", "duels"]) }.buttonStyle(BarButtonStyle(on: window)).accessibilityIdentifier("stops.window")
             VLine().frame(height: 14)
             ForEach(a.conditions.indices, id: \.self) { i in
                 let c = a.conditions[i]

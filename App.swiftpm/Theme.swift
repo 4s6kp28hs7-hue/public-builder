@@ -185,3 +185,8 @@ struct PaneNote: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
+
+/// Quanto spesso si ridisegna ciò che si muove: la frequenza dello schermo, o la metà con il risparmio energetico.
+enum Motion {
+    static var frame: Double { ProcessInfo.processInfo.isLowPowerModeEnabled ? 1.0 / 30 : 1.0 / 60 }
+}

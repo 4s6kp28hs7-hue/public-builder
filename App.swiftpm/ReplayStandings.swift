@@ -72,6 +72,7 @@ private struct StandingsTable: View {
     @ObservedObject var replay: ReplayModel
     let info: Bool                      // la barra in alto lo dice già, se il foglio è solo del replay
     let columns: [StandingColumn]
+    @Environment(\.accessibilityReduceMotion) private var calm
 
     var body: some View {
         let s = replay.state
@@ -90,6 +91,8 @@ private struct StandingsTable: View {
                         }
                     }
                 }
+                // Chi guadagna una posizione scivola nella nuova riga
+                .animation(calm ? nil : .easeInOut(duration: 0.4), value: s.drivers.map { $0.driver })
             }
         }
         .font(Theme.small.monospacedDigit())

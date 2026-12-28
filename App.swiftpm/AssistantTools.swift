@@ -508,7 +508,24 @@ struct AssistantTools {
             "\(a.names[c.driver]?.label ?? "\(c.driver)") lap \(c.lap): loss \(c.loss.map { f1($0) + " s" } ?? "unknown"), stationary \(c.stationary.map { f1($0) + " s" } ?? "unknown"), \(c.condition.title)\(c.hasPenalty ? ", penalty served" : "")"
         }
         let window = window
-        return ToolOutcome(text: warning(a) + sums + "\n" + lines.joined(separator: "\n") + duels(a), label: "Pit stops", again: { window.show(.soste) })
+        return ToolOutcome(text: warning(a) + sums + "\n" + lines.joined(separator: "\n") + duels(a) + exits(a), label: "Pit stops", again: { window.show(.soste) })
+    }
+
+    /// Solo per i piloti a confronto, due al massimo: una voce per giro.
+    private func exits(_ a: SessionAnalysis) -> String {
+        guard let loss = a.window.loss else { return "" }
+        func who(_ d: Int) -> String { a.names[d]?.label ?? "\(d)" }
+        let list: [String] = vm.selected.prefix(2).compactMap { d in
+            let e: [PitExit] = a.window.exits(d.driver_number)
+            guard !e.isEmpty else { return nil }
+            return "\(d.label): " + e.map { (x: PitExit) -> String in
+                let how: String = x.isReal ? " (real stop, measured)" : x.condition == .green ? "" : " (\(x.condition.title), rough, stop about \(x.cost.map(f1) ?? "?") s)"
+                let near: String = x.ahead.map { ", \(f1($0.gap)) s behind \(who($0.driver))" } ?? ", nobody ahead"
+                return "L\(x.lap)\(how) P\(x.place)\(near)\(x.hasRoom || x.isReal ? "" : ", too close to call")"
+            }.joined(separator: "; ")
+        }
+        guard !list.isEmpty else { return "" }
+        return "\nPit window, estimated: position at the end of the out lap (not at the pit exit) by stopping on each lap, with a green-flag stop costing \(f1(loss)) s against the pace before it and the others doing what they really did. \(PitWindowText.check(a.windowCheck)) Do not say what would have happened later in the race.\n" + list.joined(separator: "\n")
     }
 
     private func duels(_ a: SessionAnalysis) -> String {

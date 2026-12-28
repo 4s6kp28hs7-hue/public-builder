@@ -302,6 +302,7 @@ private struct ShareContent: View {
         case .settori: SectorPane(vm: vm, size: size, still: true)
         case .ritmo: RacePacePane(vm: vm, size: size, options: options, still: true)
         case .gomme: ShareFit(size: size) { TyrePane(vm: vm, size: size, options: options, still: true) }
+        case .soste where options.has("window"): StopsPane(vm: vm, size: size, options: options, still: true)
         case .soste: ShareFit(size: size) { StopsPane(vm: vm, size: size, options: options, still: true) }
         case .velocita: SpeedPane(vm: vm, size: size, options: options, still: true)
         case .previsione: ShareFit(size: size) { ForecastPane(vm: vm, width: size.width, still: true) }

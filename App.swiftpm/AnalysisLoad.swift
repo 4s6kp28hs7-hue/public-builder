@@ -125,6 +125,8 @@ struct SessionAnalysis {
     let conditions: [(condition: PitCost.Condition, median: Double, count: Int)]
     let teams: [TeamPitStops]
     let duels: [PitDuel]
+    let window: PitWindow                   // dove si rientra fermandosi a ogni giro
+    let windowCheck: [PitCheck]             // le soste vere di questa gara, previste dalle altre
     let names: [Int: Driver]
 
     /// Quanto è costata una sosta in verde in questa gara: mediana, s.
@@ -167,8 +169,12 @@ struct SessionAnalysis {
             let n: Int = s.judged.filter { $0.stint == r.stint && $0.isClean }.count
             return Run(id: i, stint: r.stint, clean: n, fit: r.result.fit)
         }
-        costs = PitLoss.compute(s.judged, pits: s.pits, windows: s.windows)
-        conditions = PitLoss.summary(costs)
+        let paid: [PitCost] = PitLoss.compute(s.judged, pits: s.pits, windows: s.windows)
+        costs = paid
+        conditions = PitLoss.summary(paid)
+        let exits = PitWindow(isRace ? s.judged : [], costs: paid, windows: s.windows)
+        window = exits
+        windowCheck = exits.check()
         teams = PitLoss.teams(s.pits, teams: team)
         duels = PitDuels.find(s.judged, pits: s.pits)
     }

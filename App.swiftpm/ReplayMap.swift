@@ -1,8 +1,8 @@
 import SwiftUI
 
 // MARK: - Auto in pista
-// Due strati: la pista si ridisegna solo se cambiano misura o bandiere, le auto a 30 fotogrammi al secondo e solo
-// mentre il replay va. Su un iPad del 2020 bastano: i dati arrivano a circa 4 posizioni al secondo.
+// Due strati: la pista si ridisegna solo se cambiano misura o bandiere, le auto a 60 fotogrammi al secondo (30 con
+// il risparmio energetico) e solo mentre il replay va. I dati arrivano a circa 4 posizioni al secondo.
 
 struct RaceMapPane: View {
     @ObservedObject var window: WindowState
@@ -192,7 +192,7 @@ private struct CarsLayer: View {
 
     var body: some View {
         let clock = replay.clock
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !clock.playing)) { tl in
+        TimelineView(.animation(minimumInterval: Motion.frame, paused: !clock.playing)) { tl in
             let cars = placed(at: clock.now(tl.date.timeIntervalSince1970))
             Canvas { ctx, _ in draw(ctx, cars) }
         }

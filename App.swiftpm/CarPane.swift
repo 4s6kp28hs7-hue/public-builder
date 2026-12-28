@@ -72,10 +72,13 @@ private struct CarStrip: View {
     let waiting: Bool
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 0.1, paused: !clock.playing)) { tl in
-            let t = clock.now(tl.date.timeIntervalSince1970)
-            HStack(spacing: 6) {
-                numbers(cars.stream.reading(driver, at: t))
+        HStack(spacing: 6) {
+            // I numeri cambiano circa 4 volte al secondo: solo il disegno scorre fluido
+            TimelineView(.animation(minimumInterval: 0.2, paused: !clock.playing)) { tl in
+                numbers(cars.stream.reading(driver, at: clock.now(tl.date.timeIntervalSince1970)))
+            }
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !clock.playing)) { tl in
+                let t = clock.now(tl.date.timeIntervalSince1970)
                 Canvas { ctx, size in draw(ctx, size, t) }
             }
         }

@@ -140,6 +140,7 @@ jobs:
           shoot gara 60 "$BIG" 5-gara
           shoot strategia 75 "$BIG" 24-strategia
           shoot duelli 60 "$BIG" 26-duelli
+          shoot finestra 60 "$BIG" 30-finestra
           shoot pari 60 "$BIG" 27-pari-gomma
           shoot replay 70 "$BIG" 22-replay
           # La diretta contro un finto OpenF1 che ritrasmette Abu Dhabi: tools/finta.py

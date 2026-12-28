@@ -45,6 +45,12 @@ enum AnalysisTuning {
     static let duelAnswer = 3               // giri: per il valore tipico, solo risposte vicine; oltre conta il passo, non la gomma fresca
     static let duelCount = 8                // coppie: con meno, la mediana cambia segno da una gara all'altra
 
+    // Finestra di sosta, su 200 soste vere di 7 gare del 2026: errore mediano 1,1 s, 9 su 10 entro 3,4 s
+    static let exitRoom = 3.5               // s previsti dall'auto davanti: oltre, pista libera in 97 casi su 109; sotto, in 53 su 91
+    static let laneBefore = 8.0             // s dall'ingresso in corsia al traguardo, e da lì all'uscita: valori tipici, scelta nostra
+    static let laneAfter = 22.0
+    static let exitStops = 3                // soste in verde misurate: con meno il costo non si stima
+
     // Previsioni
     static let simulations = 10_000         // errore di circa mezzo punto su una probabilità del 50%
     static let recentRaces = 5              // gare o qualifiche recenti che fanno la forma
