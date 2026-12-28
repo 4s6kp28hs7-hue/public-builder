@@ -426,7 +426,7 @@ struct ScatterPlot: View {
         let seen = visible
         for k in cmp.traces.indices.reversed() {
             var dots = Path()
-            for i in seen {
+            for i in seen where !cmp.traces[k].missing[i] {
                 dots.addEllipse(in: CGRect(x: a.px(xs[k][i]) - 1.5, y: a.py(ys[k][i]) - 1.5, width: 3, height: 3))
             }
             ctx.fill(dots, with: .color(cmp.traces[k].color.opacity(0.8)))
@@ -438,7 +438,7 @@ struct ScatterPlot: View {
         var best: Int?
         var bestD = CGFloat(20 * 20)
         for k in xs.indices {
-            for i in visible {
+            for i in visible where !cmp.traces[k].missing[i] {
                 let dx = a.px(xs[k][i]) - p.x, dy = a.py(ys[k][i]) - p.y
                 if dx * dx + dy * dy < bestD { (bestD, best) = (dx * dx + dy * dy, i) }
             }
@@ -457,7 +457,7 @@ struct ScatterPlot: View {
             Canvas { ctx, _ in
                 guard let d = cursor.value else { return }
                 let i = cmp.index(at: d)
-                for k in cmp.traces.indices.reversed() {
+                for k in cmp.traces.indices.reversed() where !cmp.traces[k].missing[i] {
                     let r = CGRect(x: axes.px(xs[k][i]) - 4.5, y: axes.py(ys[k][i]) - 4.5, width: 9, height: 9)
                     ctx.fill(Path(ellipseIn: r), with: .color(cmp.traces[k].color))
                     ctx.stroke(Path(ellipseIn: r), with: .color(.white), lineWidth: 1.2)
@@ -484,7 +484,7 @@ struct HistogramPlot: View {
         let lo = cmp.index(at: r.lowerBound), hi = max(cmp.index(at: r.upperBound), lo)
         let domain = channel == .throttle || channel == .brake ? 0...100 : channel.domain(cmp.traces)
         let bars = cmp.traces.map {
-            ChannelMath.histogram(Array(channel.values($0)[lo...hi]), time: Array($0.time[lo...hi]), range: domain, bins: bins)
+            ChannelMath.histogram(Array(channel.values($0)[lo...hi]), time: Array($0.time[lo...hi]), range: domain, bins: bins, skip: Array($0.missing[lo...hi]))
         }
         let top = max(bars.flatMap { $0 }.max() ?? 1, 1) * 1.08
         GeometryReader { g in

@@ -34,9 +34,12 @@ struct CarStream {
         var out: [Int: [CarMoment]] = [:]
         try FeedRows.read(data, ["driver_number", "date", "speed", "throttle", "brake", "n_gear", "rpm"]) { r in
             guard let d = r.int(0), let t = r.date(1) else { return }
-            out[d, default: []].append(CarMoment(time: t, speed: CarReading.speed(r.number(2)), throttle: CarReading.throttle(r.number(3)),
-                                                 brake: CarReading.brake(r.number(4)), gear: r.int(5).flatMap { (0...8).contains($0) ? $0 : nil },
-                                                 rpm: r.positive(6)))
+            let gas = r.number(3), pedal = r.number(4)
+            // Tutti e due i pedali fuori scala: la centralina tace e velocità, marcia e giri sono gli ultimi buoni ripetuti (Core/LapPath.swift)
+            let silent = gas != nil && pedal != nil && CarReading.throttle(gas) == nil && CarReading.brake(pedal) == nil
+            out[d, default: []].append(CarMoment(time: t, speed: silent ? nil : CarReading.speed(r.number(2)), throttle: CarReading.throttle(gas),
+                                                 brake: CarReading.brake(pedal), gear: silent ? nil : r.int(5).flatMap { (0...8).contains($0) ? $0 : nil },
+                                                 rpm: silent ? nil : r.positive(6)))
         }
         return out
     }

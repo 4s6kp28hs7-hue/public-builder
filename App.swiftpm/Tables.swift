@@ -245,6 +245,7 @@ private struct CursorValues: View {
 
     private func value(_ q: Int, _ k: Int) -> String {
         let t: Trace = cmp.traces[k]
+        if t.missing[index] || (q > 4 && cmp.traces[0].missing[index]) { return q > 4 && k == 0 && cmp.count > 1 ? "ref." : "–" }
         switch q {
         case 0: return "\(Int(t.speed[index]))"
         case 1: return "\(Int(t.throttle[index]))"
@@ -256,7 +257,7 @@ private struct CursorValues: View {
     }
 
     private func color(_ q: Int, _ k: Int) -> Color {
-        q == 2 && cmp.traces[k].brake[index] > 0 ? Color(red: 1, green: 0.4, blue: 0.36) : Theme.text
+        q == 2 && !cmp.traces[k].missing[index] && cmp.traces[k].brake[index] > 0 ? Color(red: 1, green: 0.4, blue: 0.36) : Theme.text
     }
 
     private var byDriver: [DeskColumn] {

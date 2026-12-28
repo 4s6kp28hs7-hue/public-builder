@@ -340,10 +340,11 @@ struct AssistantTools {
                 guard i > 0, let r = c.stats[0].sectors[k] else { return f3(v) }
                 return "\(f3(v)) (\(fmtSigned(v - r)))"
             }.joined(separator: " / ")
-            l += String(format: "; top speed %.0f km/h, minimum %.0f, average %.0f", s.top, s.low, s.avg)
+            l += String(format: "; top speed %@ km/h, minimum %@, average %.0f", s.topText, s.lowText, s.avg)
             l += String(format: "; full throttle %.0f%%, braking %.0f%%", s.fullThrottle, s.braking)
             l += "; lifts \(th.liftEvents)"
             if let g = s.compound { l += "; tyre \(g)" + (s.tyreAge.map { ", \($0) \($0 == 1 ? "lap" : "laps") old" } ?? "") }
+            if let m = t.missingText(c.grid) { l += "; WARNING: no telemetry at \(m), times inside are rough estimates and speeds are unknown: draw no conclusion there" }
             out.append(l)
         }
         if let w = c.weatherNote { out.append("Weather: \(w)") }
@@ -353,7 +354,7 @@ struct AssistantTools {
     private func corners(_ c: Comparison) -> [String] {
         var out = ["Corners (metres, type; per driver minimum speed in km/h, time in the zone in s and in brackets the difference to the reference, estimated, error ±0.1 s):"]
         for k in c.corners {
-            let v = c.traces.indices.map { "\(c.traces[$0].name) \(Int(k.minSpeeds[$0])) \(f3(k.times[$0]))\(diff(k.times, $0))" }.joined(separator: ", ")
+            let v = c.traces.indices.map { k.known[$0] ? "\(c.traces[$0].name) \(Int(k.minSpeeds[$0])) \(f3(k.times[$0]))\(k.known[0] ? diff(k.times, $0) : "")" : "\(c.traces[$0].name) no telemetry" }.joined(separator: ", ")
             out.append(String(format: "T%@ at %.0f m, %@: ", k.label, k.distance, k.kind.title.lowercased()) + v)
         }
         return out
@@ -488,9 +489,15 @@ struct AssistantTools {
             guard let s = c.section(k, r) else {
                 return .fail(String(format: "Stretch too short: the resolution is %.0f m.", c.step))
             }
+            if !c.known(k, r) {
+                // Un tempo vale solo se gli estremi del tratto sono letti
+                let time = c.timed(k, r) ? String(format: "%.3f s; ", s.time) : "time unknown; "
+                lines.append("\(t.name): \(time)no telemetry in part of this stretch, so speeds and pedals are unknown: draw no conclusion")
+                continue
+            }
             lines.append(String(format: "%@: %.3f s%@; speed min %.0f, max %.0f, average %.0f km/h; full throttle %.0f%%, braking %.0f%% of the time", t.name, s.time,
                                 first.map { String(format: " (%+.3f s)", s.time - $0) } ?? "", s.minSpeed, s.maxSpeed, s.meanSpeed, s.fullThrottle, s.braking))
-            first = first ?? s.time
+            if k == 0 { first = s.time }        // il distacco è sempre dal riferimento, mai da un altro
         }
         let vm = vm
         return ToolOutcome(text: String(format: "Stretch %.0f–%.0f m (estimated times, error ±0.1 s):\n", c.grid[r.lowerBound], c.grid[r.upperBound]) + lines.joined(separator: "\n"),

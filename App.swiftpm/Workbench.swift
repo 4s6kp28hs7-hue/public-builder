@@ -578,7 +578,7 @@ private struct StatusLine: View {
                 // Dove tracce o valori sono già in vista, ripeterli qui è rumore
                 ForEach(window.showsValues ? [] : Array(cmp.traces.indices), id: \.self) { k in
                     let t = cmp.traces[k]
-                    Text("\(t.name) \(Int(t.speed[i]))" + (k == 0 ? "" : " " + fmtSigned(t.time[i] - cmp.traces[0].time[i])))
+                    Text(t.missing[i] || cmp.traces[0].missing[i] ? "\(t.name) –" : "\(t.name) \(Int(t.speed[i]))" + (k == 0 ? "" : " " + fmtSigned(t.time[i] - cmp.traces[0].time[i])))
                         .foregroundStyle(t.color)
                 }
             }

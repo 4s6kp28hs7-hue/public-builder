@@ -45,6 +45,9 @@ struct PlotModel {
     let lanes: [Lane]
     let dashed: [Bool]                  // secondo pilota della stessa squadra
 
+    /// Senza letture qui: il distacco vuole anche quelle del riferimento.
+    func missing(_ i: Int, _ k: Int, _ lane: Lane) -> Bool { cmp.traces[i].missing[k] || (lane.kind == .delta && cmp.traces[0].missing[k]) }
+
     init(cmp: Comparison, range: ClosedRange<Double>, lanes kinds: [PlotLane]) {
         self.cmp = cmp
         self.range = range
@@ -334,6 +337,10 @@ struct PlotPainter {
             p.move(to: CGPoint(x: geo.x(grid[lo]), y: geo.y(v[lo], lane.domain, r)))
             for k in (lo + 1)...hi {
                 let x = geo.x(grid[k])
+                if model.missing(i, k, lane) || model.missing(i, k - 1, lane) {      // un vuoto resta un vuoto
+                    p.move(to: CGPoint(x: x, y: geo.y(v[k], lane.domain, r)))
+                    continue
+                }
                 if lane.stepped { p.addLine(to: CGPoint(x: x, y: geo.y(v[k - 1], lane.domain, r))) }
                 p.addLine(to: CGPoint(x: x, y: geo.y(v[k], lane.domain, r)))
             }
@@ -348,7 +355,7 @@ struct PlotPainter {
         let zero: CGFloat = geo.y(0, lane.domain, r)
         var area = Path()
         area.move(to: CGPoint(x: geo.x(grid[lo]), y: zero))
-        for k in lo...hi { area.addLine(to: CGPoint(x: geo.x(grid[k]), y: geo.y(v[k], lane.domain, r))) }
+        for k in lo...hi { area.addLine(to: CGPoint(x: geo.x(grid[k]), y: model.missing(1, k, lane) ? zero : geo.y(v[k], lane.domain, r))) }
         area.addLine(to: CGPoint(x: geo.x(grid[hi]), y: zero))
         area.closeSubpath()
         var above = ctx, below = ctx
@@ -433,13 +440,15 @@ struct PlotCursor: View {
             if lane.kind == .delta && k == 0 { continue }
             let trace = model.cmp.traces[k]
             let v = lane.series[k][i]
+            let gone = model.missing(k, i, lane)
             let text: String
-            if case .channel(let ch) = lane.kind { text = ch.format(v) } else { text = fmtSigned(v) }
+            if gone { text = "–" } else if case .channel(let ch) = lane.kind { text = ch.format(v) } else { text = fmtSigned(v) }
             let t = ctx.resolve(Text(short ? text : "\(trace.name) \(text)").font(.system(size: 10, weight: .semibold)).monospacedDigit()
                 .foregroundStyle(trace.color))
             ctx.draw(t, at: CGPoint(x: right, y: r.minY - PlotGeometry.header / 2), anchor: .trailing)
             right -= t.measure(in: CGSize(width: 300, height: 30)).width + 10
 
+            if gone { continue }
             let y = geo.y(v, lane.domain, r)
             ctx.fill(Path(ellipseIn: CGRect(x: x - 2.5, y: y - 2.5, width: 5, height: 5)), with: .color(trace.color))
         }

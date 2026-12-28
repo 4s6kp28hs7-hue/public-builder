@@ -20,7 +20,7 @@ enum ChannelMath {
     }
 
     /// Quota di tempo (%) passata in ogni fascia di valori: somma 100.
-    static func histogram(_ values: [Double], time: [Double], range: ClosedRange<Double>, bins: Int) -> [Double] {
+    static func histogram(_ values: [Double], time: [Double], range: ClosedRange<Double>, bins: Int, skip: [Bool] = []) -> [Double] {
         let n = min(values.count, time.count)
         guard n > 1, bins > 0, range.upperBound > range.lowerBound else { return [] }
         var out = [Double](repeating: 0, count: bins)
@@ -28,7 +28,7 @@ enum ChannelMath {
         var total = 0.0
         for i in 0..<(n - 1) {
             let dt = time[i + 1] - time[i]
-            guard dt > 0 else { continue }
+            guard dt > 0, !(i < skip.count && skip[i]) else { continue }       // skip: nessuna lettura
             let k = Int(((values[i] - range.lowerBound) / width).rounded(.down))
             out[min(max(k, 0), bins - 1)] += dt
             total += dt

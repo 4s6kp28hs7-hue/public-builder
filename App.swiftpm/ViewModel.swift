@@ -804,7 +804,13 @@ final class ViewModel: ObservableObject {
                let q = API.window(lap) {
                 let car: [CarSample] = (try? await API.get(
                     "/car_data?session_key=\(sk)&driver_number=\(best.driver.driver_number)&\(q)")) ?? []
-                if let raw = Analyzer.raw(lap: lap, car: car, loc: []), let d = raw.d.last, d > 1500 {
+                var raw = Analyzer.raw(lap: lap, car: car, loc: [])
+                if raw?.holes.isEmpty == false {        // dove manca la telemetria la strada viene dalle posizioni
+                    let loc: [LocSample] = (try? await API.get(
+                        "/location?session_key=\(sk)&driver_number=\(best.driver.driver_number)&\(q)")) ?? []
+                    raw = loc.isEmpty ? nil : Analyzer.raw(lap: lap, car: car, loc: loc)
+                }
+                if let raw, let d = raw.d.last, d > 1500 {
                     length = d
                     note = "Circuit length estimated from \(best.driver.label)'s telemetry: \(f2(d / 1000)) km."
                 }
@@ -844,6 +850,7 @@ extension Analyzer {
         let corners = c.corners.map { k in
             c.grid[max(k.lo, k.index - 4)]...c.grid[min(k.hi, k.index + 4)]
         }
+        // I campioni congelati restano: il gas mancante spezza da solo la sequenza
         let samples = car.sorted { $0.date < $1.date }.compactMap { s -> EnergySample? in
             let t = s.date.timeIntervalSince(start)
             guard t >= 0, t <= trace.lapTime, let v = CarReading.speed(s.speed) else { return nil }

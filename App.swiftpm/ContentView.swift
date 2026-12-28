@@ -240,6 +240,14 @@ struct RawTrace {
     var x: [Double] = []
     var y: [Double] = []
     var hasLocation = false
+    var holes: [ClosedRange<Int>] = []          // tratti senza letture: indici degli estremi
+
+    /// Il gas, zero nei vuoti: lì nessuno sa se era a fondo.
+    var knownThrottle: [Double] {
+        var out = throttle
+        for h in holes { for i in h { out[i] = 0 } }
+        return out
+    }
 }
 
 struct Trace {
@@ -259,6 +267,15 @@ struct Trace {
     let drs: [Double]
     let x: [Double]
     let y: [Double]
+    let missing: [Bool]             // nessuna lettura qui: i canali sono solo un ponte tra i bordi del vuoto
+}
+
+extension Trace {
+    /// "1960–2380 m, 4100–4200 m"; nil se le letture ci sono tutte.
+    func missingText(_ grid: [Double]) -> String? {
+        let list = Analyzer.runs(missing, minLen: 1).map { String(format: "%.0f–%.0f m", grid[$0.0], grid[$0.1]) }
+        return list.isEmpty ? nil : list.joined(separator: ", ")
+    }
 }
 
 enum Channel: String, CaseIterable, Hashable {
@@ -343,6 +360,9 @@ struct LapStats {
     let sectors: [Double?]
     let compound: String?
     let tyreAge: Int?
+    let partial: Bool               // mancano letture: la punta vera può essere più alta, la minima più bassa
+    var topText: String { (partial ? "≥ " : "") + "\(Int(top))" }
+    var lowText: String { (partial ? "≤ " : "") + "\(Int(low))" }
 }
 
 struct Insight: Identifiable {
@@ -394,10 +414,12 @@ struct Corner: Identifiable {
     let kind: ZoneKind
     let minSpeeds: [Double]
     let times: [Double]       // tempo di ogni pilota nella zona
-    let exits: [Double]       // gas medio nei 150 m dopo l'apice
+    let exits: [Double?]      // gas medio nei 150 m dopo l'apice
     var id: Int { ord }
     var label: String { "\(number)\(letter)" }
     var winner: Int { times.indices.min(by: { times[$0] < times[$1] }) ?? 0 }
+    let known: [Bool]         // falso: nella zona mancano letture di quel pilota
+    var allKnown: Bool { known.allSatisfy { $0 } }
     var margin: Double {
         let s = times.sorted()
         return s.count > 1 ? s[1] - s[0] : 0
@@ -429,6 +451,7 @@ struct MixAcc {
     var brake = 0
     
     mutating func add(_ t: Trace, _ k: Int) {
+        if t.missing[k] { return }
         if t.brake[k] > 0 {
             brake += 1
         } else if t.throttle[k] <= Tune.liftThrottle {
@@ -452,9 +475,10 @@ struct MixAcc {
 struct ClassStat: Identifiable {
     let kind: ZoneKind
     let count: Int
+    let judged: Int             // quelle con le letture di tutti: solo lì c'è un vincitore
     let wins: [Int]
     let totals: [Double]      // somma dei tempi nelle zone, per pilota
-    let speeds: [Double]      // vel. minima media (curve) o di punta media (rettilinei)
+    let speeds: [Double?]      // vel. minima media (curve) o di punta media (rettilinei)
     let mixes: [Mix]
     var id: String { kind.rawValue }
 }
@@ -491,6 +515,11 @@ struct Comparison {
     var energy: [[EnergyEvent]] = []     // indizi per pilota, solo dal 2026
     var samples: [(distance: [Double], speed: [Double])] = []     // campioni originali: minimi e massimi non dipendono dalla griglia
     
+    /// Letture complete nel tratto: senza, velocità e pedali non si possono dire.
+    func known(_ k: Int, _ r: ClosedRange<Int>) -> Bool { !traces[k].missing[r].contains(true) }
+    /// Il tempo del tratto vale anche con un vuoto dentro, purché i suoi estremi siano letti.
+    func timed(_ k: Int, _ r: ClosedRange<Int>) -> Bool { !traces[k].missing[r.lowerBound] && !traces[k].missing[r.upperBound] }
+
     /// Riassunto di un tratto per il pilota `k`, con minimo e massimo dai campioni.
     func section(_ k: Int, _ r: ClosedRange<Int>) -> ChannelMath.Section? {
         let t = traces[k]
@@ -701,25 +730,31 @@ enum Analyzer {
     
     static func raw(lap: Lap, car: [CarSample], loc: [LocSample]) -> RawTrace? {
         guard let start = lap.date_start, let dur = lap.lap_duration else { return nil }
-        // Senza velocità la distanza non si può integrare: quel campione si salta
-        let cs = car.filter { CarReading.speed($0.speed) != nil }.sorted { $0.date < $1.date }
+        // Senza velocità la distanza non si può integrare; quella ripetuta mentre la centralina tace è finta (Core/LapPath.swift)
+        let read = car.filter { CarReading.speed($0.speed) != nil }.sorted { $0.date < $1.date }
+        let stuck = LapPath.frozen(speed: read.map { $0.speed ?? 0 }, invalid: read.map { s in
+            (s.throttle != nil && CarReading.throttle(s.throttle) == nil) || (s.brake != nil && CarReading.brake(s.brake) == nil)
+        })
+        let cs = zip(read, stuck).filter { !$0.1 }.map { $0.0 }
         guard cs.count > 20 else { return nil }
-        let ls = loc.sorted { $0.date < $1.date }
-        
+        let ls = loc.sorted { $0.date < $1.date }.map { p in
+            LapPath.Position(time: p.date.timeIntervalSince(start), x: p.x ?? 0, y: p.y ?? 0)
+        }
+        let known = ls.filter { $0.x != 0 || $0.y != 0 }
+        let path = LapPath.build(times: cs.map { $0.date.timeIntervalSince(start) }, speeds: cs.map { $0.speed ?? 0 }, positions: known, duration: dur)
+
         var r = RawTrace()
         r.hasLocation = ls.count > 20
+        r.holes = path.holes
         var li = 0
-        var prevT = 0.0
-        var prevV = cs[0].speed ?? 0
-        var dist = 0.0
         // Una lettura mancante (104 nel feed) vale l'ultima buona, non "a fondo"
         var gas = 0.0
         var brk = 0.0
-        
-        func add(_ t: Double, _ s: CarSample) {
-            r.t.append(t)
-            r.d.append(dist)
-            r.speed.append(s.speed ?? 0)
+        for n in path.nodes {
+            let s = cs[n.sample]
+            r.t.append(n.time)
+            r.d.append(n.distance)
+            r.speed.append(n.speed)
             gas = CarReading.throttle(s.throttle) ?? gas
             brk = CarReading.brake(s.brake) ?? brk
             r.throttle.append(gas)
@@ -728,38 +763,22 @@ enum Analyzer {
             r.rpm.append(s.rpm ?? 0)
             r.drs.append(s.drs ?? 0)
             if r.hasLocation {
-                while li + 1 < ls.count &&
-                        abs(ls[li + 1].date.timeIntervalSince(s.date)) <= abs(ls[li].date.timeIntervalSince(s.date)) {
-                    li += 1
-                }
-                r.x.append(ls[li].x ?? 0)
-                r.y.append(ls[li].y ?? 0)
+                while li + 1 < ls.count && abs(ls[li + 1].time - n.time) <= abs(ls[li].time - n.time) { li += 1 }
+                r.x.append(ls[li].x)
+                r.y.append(ls[li].y)
             } else {
                 r.x.append(0)
                 r.y.append(0)
             }
         }
-        
-        add(0, cs[0])
-        for s in cs {
-            let t = max(s.date.timeIntervalSince(start), prevT)
-            let v = s.speed ?? 0
-            dist += (prevV + v) / 2 / 3.6 * (t - prevT)
-            prevT = t
-            prevV = v
-            add(t, s)
-        }
-        if prevT < dur, let last = cs.last {
-            dist += prevV / 3.6 * (dur - prevT)
-            add(dur, last)
-        }
         return r
     }
     
     static func stats(_ t: Trace, raw: RawTrace, lap: Lap, stints: [Stint], length: Double) -> LapStats {
-        let n = Double(max(t.speed.count, 1))
-        let full = Double(t.throttle.filter { $0 >= Tune.fullThrottle }.count) / n * 100
-        let brk = Double(t.brake.filter { $0 > 0 }.count) / n * 100
+        let read = t.missing.indices.filter { !t.missing[$0] }
+        let n = Double(max(read.count, 1))
+        let full = Double(read.filter { t.throttle[$0] >= Tune.fullThrottle }.count) / n * 100
+        let brk = Double(read.filter { t.brake[$0] > 0 }.count) / n * 100
         var compound: String?
         var age: Int?
         if let st = stints.first(where: {
@@ -774,7 +793,7 @@ enum Analyzer {
             avg: length / max(t.lapTime, 1) * 3.6,
             fullThrottle: full, braking: brk, trap: lap.st_speed,
             sectors: [lap.duration_sector_1, lap.duration_sector_2, lap.duration_sector_3],
-            compound: compound, tyreAge: age)
+            compound: compound, tyreAge: age, partial: !raw.holes.isEmpty)
     }
     
     /// Sequenze consecutive di `true` lunghe almeno minLen: (inizio, fine inclusa)
@@ -818,7 +837,7 @@ enum Analyzer {
         let n = t.speed.count
         var acc = MixAcc()
         for k in 0..<n { acc.add(t, k) }
-        let liftFlags = (0..<n).map { t.brake[$0] == 0 && t.throttle[$0] <= Tune.liftThrottle }
+        let liftFlags = (0..<n).map { !t.missing[$0] && t.brake[$0] == 0 && t.throttle[$0] <= Tune.liftThrottle }
         let liftRuns = runs(liftFlags, minLen: 2)
         let liftTotal = liftRuns.map { $0.1 - $0.0 + 1 }.reduce(0, +)
         var coast = 0
@@ -830,7 +849,7 @@ enum Analyzer {
                 coast += 1
             }
         }
-        let brakeRuns = runs((0..<n).map { t.brake[$0] > 0 }, minLen: 2)
+        let brakeRuns = runs((0..<n).map { !t.missing[$0] && t.brake[$0] > 0 }, minLen: 2)
         let brakeTotal = brakeRuns.map { $0.1 - $0.0 + 1 }.reduce(0, +)
         return ThrottleStats(
             mix: acc.mix,
@@ -907,7 +926,8 @@ enum Analyzer {
                 rpm: grid.map { interp(dd, raw.rpm, at: $0) },
                 drs: grid.map { hold(dd, raw.drs, at: $0) },
                 x: grid.map { interp(dd, raw.x, at: $0) },
-                y: grid.map { interp(dd, raw.y, at: $0) }))
+                y: grid.map { interp(dd, raw.y, at: $0) },
+                missing: grid.map { g in raw.holes.contains { dd[$0.lowerBound] < g && g < dd[$0.upperBound] } }))
         }
         let names = traces.map { $0.name }
         let hasLoc = raws[0].hasLocation && ((traces[0].x.max() ?? 0) - (traces[0].x.min() ?? 0)) > 10
@@ -922,7 +942,8 @@ enum Analyzer {
             let t = traces.map { $0.time[e] - $0.time[s] }
             winners[m] = t.indices.min(by: { t[$0] < t[$1] }) ?? 0
             let order = t.sorted()
-            if order.count > 1 { leads[m] = order[1] - order[0] }
+            // Con un vuoto di letture nel tratto non si dice chi era più veloce
+            if order.count > 1, !traces.contains(where: { $0.missing[s...e].contains(true) }) { leads[m] = order[1] - order[0] }
         }
         let mini = (0..<n).map { winners[min(N - 1, $0 * N / max(n - 1, 1))] }
         let lead = (0..<n).map { leads[min(N - 1, $0 * N / max(n - 1, 1))] }
@@ -973,13 +994,17 @@ enum Analyzer {
                 return t[1] - t[0]
             }
             let exitEnd = min(n - 1, idx + 10)
-            let exCount = Double(exitEnd - idx + 1)
-            let exits = traces.map { $0.throttle[idx...exitEnd].reduce(0, +) / exCount }
-            let meanMin = mins.reduce(0, +) / Double(n0)
+            let exits = traces.map { t -> Double? in
+                let read = (idx...exitEnd).filter { !t.missing[$0] }
+                return read.isEmpty ? nil : read.map { t.throttle[$0] }.reduce(0, +) / Double(read.count)
+            }
+            let known = traces.map { !$0.missing[lo...hi].contains(true) }
+            let sure = known.contains(true) ? mins.indices.filter { known[$0] }.map { mins[$0] } : mins
+            let meanMin = sure.reduce(0, +) / Double(sure.count)
             corners.append(Corner(
                 ord: j, number: p.num, letter: p.letter, index: idx, lo: lo, hi: hi,
                 distance: p.at, kind: zoneKind(forMinSpeed: meanMin),
-                minSpeeds: mins, times: ztimes, exits: exits))
+                minSpeeds: mins, times: ztimes, exits: exits, known: known))
         }
         let cornerCount = official ? Set(corners.map { $0.number }).count : corners.count
         
@@ -988,7 +1013,7 @@ enum Analyzer {
         let fullFlags = (0..<n).map { k -> Bool in
             var sum = 0.0
             for t in traces {
-                if t.brake[k] > 0 { return false }
+                if t.missing[k] || t.brake[k] > 0 { return false }
                 sum += t.throttle[k]
             }
             return sum / Double(n0) >= Tune.fullThrottle
@@ -1005,6 +1030,8 @@ enum Analyzer {
         
         // --- Statistiche per tipo di zona
         var cnt: [ZoneKind: Int] = [:]
+        var judgedK: [ZoneKind: Int] = [:]
+        var readK: [ZoneKind: [Int]] = [:]
         var winsK: [ZoneKind: [Int]] = [:]
         var totK: [ZoneKind: [Double]] = [:]
         var spdK: [ZoneKind: [Double]] = [:]
@@ -1012,20 +1039,25 @@ enum Analyzer {
         
         func tally(_ k: ZoneKind, lo: Int, hi: Int, times: [Double], speeds: [Double]) {
             cnt[k, default: 0] += 1
+            let known = traces.map { !$0.missing[lo...hi].contains(true) }
+            let fair = known.allSatisfy { $0 }           // con un vuoto dentro la zona non ha un vincitore
+            if fair { judgedK[k, default: 0] += 1 }
+            var seen = readK[k] ?? [Int](repeating: 0, count: n0)
             var w = winsK[k] ?? [Int](repeating: 0, count: n0)
-            if let wi = times.indices.min(by: { times[$0] < times[$1] }) { w[wi] += 1 }
+            if fair, let wi = times.indices.min(by: { times[$0] < times[$1] }) { w[wi] += 1 }
             winsK[k] = w
             var t = totK[k] ?? [Double](repeating: 0, count: n0)
             var s = spdK[k] ?? [Double](repeating: 0, count: n0)
             var a = accK[k] ?? [MixAcc](repeating: MixAcc(), count: n0)
             for i in 0..<n0 {
                 t[i] += times[i]
-                s[i] += speeds[i]
+                if known[i] { s[i] += speeds[i]; seen[i] += 1 }
                 for p in lo...hi { a[i].add(traces[i], p) }
             }
             totK[k] = t
             spdK[k] = s
             accK[k] = a
+            readK[k] = seen
         }
         
         // Curve e tratti in mezzo si dividono il giro senza sovrapporsi: i totali sommati danno il distacco finale
@@ -1045,17 +1077,20 @@ enum Analyzer {
         
         let classes = ZoneKind.allCases.map { zk -> ClassStat in
             let c = cnt[zk] ?? 0
-            let cd = Double(max(c, 1))
+            let sums: [Double] = spdK[zk] ?? [Double](repeating: 0, count: n0)
+            let seen: [Int] = readK[zk] ?? [Int](repeating: 0, count: n0)
+            let means: [Double?] = (0..<n0).map { i in seen[i] > 0 ? sums[i] / Double(seen[i]) : nil }
             return ClassStat(
-                kind: zk, count: c,
+                kind: zk, count: c, judged: judgedK[zk] ?? 0,
                 wins: winsK[zk] ?? [Int](repeating: 0, count: n0),
                 totals: totK[zk] ?? [Double](repeating: 0, count: n0),
-                speeds: (spdK[zk] ?? [Double](repeating: 0, count: n0)).map { $0 / cd },
+                speeds: means,
                 mixes: (accK[zk] ?? [MixAcc](repeating: MixAcc(), count: n0)).map { $0.mix })
         }
         
         let exitAvg = (0..<n0).map { i -> Double in
-            corners.isEmpty ? 0 : corners.map { $0.exits[i] }.reduce(0, +) / Double(corners.count)
+            let e = corners.compactMap { $0.exits[i] }
+            return e.isEmpty ? 0 : e.reduce(0, +) / Double(e.count)
         }
         let thr = (0..<n0).map { throttleStats(traces[$0], step: step, exit: exitAvg[$0]) }
         
@@ -1083,13 +1118,18 @@ enum Analyzer {
             icon: "map",
             text: "The lap has \(cornerCount) \(cornerCount == 1 ? "corner" : "corners")\(source): \(nSlow) slow, \(nMed) medium, \(nFast) fast, plus \(straights.count) full-throttle \(straights.count == 1 ? "straight" : "straights") over \(Int(Tune.straightMinMeters)) m."))
         
+        for t in traces {
+            guard let where_ = t.missingText(grid) else { continue }
+            insights.append(Insight(icon: "exclamationmark.triangle", text: "\(t.name): no telemetry at \(where_). Times inside are rough estimates and speeds are unknown."))
+        }
+
         // Dove si guadagna e dove si perde, raccontato con i numeri delle curve
         let win = max(1, Int(300 / step))
         if n0 >= 2 && n > win + 1 {
             for i in order.dropFirst() {
                 var maxLoss = (v: 0.0, k: 0)
                 var maxGain = (v: 0.0, k: 0)
-                for k in 0..<(n - win) {
+                for k in 0..<(n - win) where !traces[i].missing[k...(k + win)].contains(true) && !traces[fast].missing[k...(k + win)].contains(true) {
                     let gi = traces[i].time[k + win] - traces[i].time[k]
                     let gf = traces[fast].time[k + win] - traces[fast].time[k]
                     let diff = gi - gf
@@ -1120,11 +1160,11 @@ enum Analyzer {
         // Tipo di zona: chi vince e di quanto
         for cs in classes where cs.count > 0 {
             let what = cs.kind == .straight ? "Average top speed" : "Average minimum speed"
-            let speedList = (0..<n0).map { "\(names[$0]) \(Int(cs.speeds[$0]))" }.joined(separator: " · ")
+            let speedList = (0..<n0).map { "\(names[$0]) \(cs.speeds[$0].map { "\(Int($0))" } ?? "–")" }.joined(separator: " · ")
             if n0 == 1 {
                 insights.append(Insight(
                     icon: "flag.checkered",
-                    text: "\(cs.kind.title) (\(cs.count)): \(what.lowercased()) \(Int(cs.speeds[0])) km/h.",
+                    text: "\(cs.kind.title) (\(cs.count)): \(what.lowercased()) \(cs.speeds[0].map { "\(Int($0))" } ?? "–") km/h.",
                     kind: cs.kind))
             } else {
                 let ord = (0..<n0).sorted { cs.totals[$0] < cs.totals[$1] }
@@ -1133,7 +1173,7 @@ enum Analyzer {
                     .joined(separator: ", ")
                 insights.append(Insight(
                     icon: "flag.checkered",
-                    text: "\(cs.kind.title) (\(cs.count)): \(names[best]) is quickest in \(cs.wins[best]) of \(cs.count); \(rest). \(what): \(speedList) km/h.",
+                    text: "\(cs.kind.title) (\(cs.count)): \(names[best]) is quickest in \(cs.wins[best]) of \(cs.judged)\(cs.judged < cs.count ? " with full telemetry" : ""); \(rest). \(what): \(speedList) km/h.",
                     kind: cs.kind))
             }
         }
@@ -1182,7 +1222,7 @@ enum Analyzer {
         }
         insights.append(Insight(
             icon: "speedometer",
-            text: "Top speed: " + list { "\(Int(statsArr[$0].top))" } + " km/h."))
+            text: "Top speed: " + list { statsArr[$0].topText } + " km/h."))
         
         // --- Meteo al momento del giro
         var note: String?

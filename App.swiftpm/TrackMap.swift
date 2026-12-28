@@ -136,15 +136,18 @@ struct TrackPainter {
             let sure: Double = min((cmp.lead.indices.contains(k) ? cmp.lead[k] : 0) / (Tune.minGap / 2), 1)
             return cmp.traces[min(cmp.mini[k], cmp.count - 1)].color.opacity(0.35 + 0.65 * sure)
         case .speed:
+            if trace.missing[k] { return Color(white: 0.25) }
             let sp = trace.speed
             let lo = sp.min() ?? 0
             let hi = max(sp.max() ?? 1, lo + 1)
             let t = (sp[k] - lo) / (hi - lo)
             return Color(hue: 0.62 * (1 - t), saturation: 0.85, brightness: 1)
         case .gear:
+            if trace.missing[k] { return Color(white: 0.25) }
             let g = max(1, min(8, trace.gear[k]))
             return Color(hue: (g - 1) / 7 * 0.85, saturation: 0.8, brightness: 1)
         case .throttle:
+            if trace.missing[k] { return Color(white: 0.25) }
             if trace.brake[k] > 0 { return .red }
             if trace.throttle[k] <= Tune.liftThrottle { return .gray }
             if trace.throttle[k] >= Tune.fullThrottle { return .green }

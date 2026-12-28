@@ -20,7 +20,7 @@ final class PushStore: ObservableObject {
     func count(_ s: Session?, _ t: Trace) -> Int { 1 + (ready[key(s, t)]?.count ?? 0) }
 
     func curve(_ s: Session?, _ t: Trace) -> PowerCurve {
-        let own = PowerCurve.Run(time: t.time, speed: t.speed, throttle: t.throttle, brake: t.brake)
+        let own = PowerCurve.Run(time: t.time, speed: t.speed, throttle: zip(t.throttle, t.missing).map { $1 ? 0 : $0 }, brake: t.brake)
         return PowerCurve.compute([own] + (ready[key(s, t)] ?? []), full: Tune.fullThrottle)
     }
 
@@ -40,7 +40,7 @@ final class PushStore: ObservableObject {
                 let car: [CarSample]
                 do { car = try await API.get("/car_data?session_key=\(from.session)&driver_number=\(from.driver)&\(q)") } catch { return }    // si riprova alla prossima apertura
                 guard let r = Analyzer.raw(lap: l, car: car, loc: []) else { continue }
-                runs.append(PowerCurve.Run(time: r.t, speed: r.speed, throttle: r.throttle, brake: r.brake))
+                runs.append(PowerCurve.Run(time: r.t, speed: r.speed, throttle: r.knownThrottle, brake: r.brake))
             }
             ready[k] = runs
             order.append(k)

@@ -68,7 +68,7 @@ enum EnergyAnalysis {
         // Lift and coast: gas chiuso da una velocità alta, e subito dopo il freno
         for r in runs(s, where: { t in t.throttle.map { $0 <= limits.closedThrottle } == true && t.brake == 0 }) {
             let next = r.upperBound + 1
-            guard next < s.count, (s[next].brake ?? 0) > 0, s[r.lowerBound].speed >= limits.minSpeed else { continue }
+            guard next < s.count, s[next].time - s[next - 1].time <= LapPath.maxGap, (s[next].brake ?? 0) > 0, s[r.lowerBound].speed >= limits.minSpeed else { continue }
             add(.liftAndCoast, r.lowerBound, next)
         }
         return out.sorted { $0.start < $1.start }
@@ -79,6 +79,10 @@ enum EnergyAnalysis {
         var out: [ClosedRange<Int>] = []
         var start: Int?
         for i in s.indices {
+            if let a = start, s[i].time - s[i - 1].time > LapPath.maxGap {       // in mezzo non si sa che cosa è successo
+                out.append(a...(i - 1))
+                start = nil
+            }
             if ok(s[i]) {
                 if start == nil { start = i }
             } else if let a = start {

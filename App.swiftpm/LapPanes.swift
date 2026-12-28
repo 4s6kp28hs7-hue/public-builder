@@ -64,8 +64,8 @@ struct StatsPane: View {
             let v: [Double?] = s.map { $0.sectors[k] }
             out.append(StatLine("Sector \(k + 1)", .sector, v.map { $0.map(f3) ?? "–" }, best: bestIndex(v, lower: true)))
         }
-        out.append(StatLine("Top speed", .topSpeed, s.map { "\(Int($0.top))" }, best: bestIndex(s.map { $0.top }, lower: false)))
-        out.append(StatLine("Minimum speed", .minSpeed, s.map { "\(Int($0.low))" }))
+        out.append(StatLine("Top speed", .topSpeed, s.map { $0.topText }, best: s.contains { $0.partial } ? nil : bestIndex(s.map { $0.top }, lower: false)))
+        out.append(StatLine("Minimum speed", .minSpeed, s.map { $0.lowText }))
         out.append(StatLine("Average speed", .meanSpeed, s.map { f1($0.avg) }, best: bestIndex(s.map { $0.avg }, lower: false)))
         if s.contains(where: { $0.trap != nil }) {
             out.append(StatLine("Speed trap", .trap, s.map { $0.trap.map { "\(Int($0))" } ?? "–" }, best: bestIndex(s.map { $0.trap }, lower: false)))
@@ -75,17 +75,24 @@ struct StatsPane: View {
         return out
     }
 
-    private var parts: [ChannelMath.Section?] {
+    /// Il tratto in vista per ogni pilota; `read` falso: dentro mancano letture.
+    private var parts: [(all: ChannelMath.Section, timed: Bool, read: Bool)?] {
         let r: ClosedRange<Double> = focus.range ?? 0...cmp.length
         let lo: Int = cmp.index(at: r.lowerBound)
         let hi: Int = min(max(cmp.index(at: r.upperBound), lo + 1), cmp.grid.count - 1)
-        return cmp.traces.indices.map { lo < hi ? cmp.section($0, lo...hi) : nil }
+        guard lo < hi else { return cmp.traces.map { _ in nil } }
+        return cmp.traces.indices.map { k in
+            cmp.section(k, lo...hi).map { ($0, cmp.timed(k, lo...hi), cmp.known(k, lo...hi)) }
+        }
     }
 
     private var section: [StatLine] {
-        let p: [ChannelMath.Section?] = parts
-        let times: [Double?] = p.map { $0?.time }
-        let fastest: Double? = times.compactMap { $0 }.min()
+        let raw = parts
+        let p: [ChannelMath.Section?] = raw.map { $0.flatMap { $0.read ? $0.all : nil } }
+        let times: [Double?] = raw.map { $0.flatMap { $0.timed ? $0.all.time : nil } }
+        // Se di uno manca il valore, non si sa chi è il migliore
+        let sure: Bool = !p.contains { $0 == nil }, clocked: Bool = !times.contains { $0 == nil }
+        let fastest: Double? = clocked ? times.compactMap { $0 }.min() : nil
         let gaps: [String] = times.map { t in
             guard let t, let fastest else { return "–" }
             return t - fastest < 0.0005 ? "0" : fmtSigned(t - fastest)
@@ -93,10 +100,10 @@ struct StatsPane: View {
         func whole(_ v: Double?) -> String { v.map { "\(Int($0.rounded()))" } ?? "–" }
         func share(_ v: Double?) -> String { v.map { f1($0) + "%" } ?? "–" }
         return [
-            StatLine("Stretch time", .sectionTime, times.map { $0.map(f3) ?? "–" }, best: bestIndex(times, lower: true)),
+            StatLine("Stretch time", .sectionTime, times.map { $0.map(f3) ?? "–" }, best: clocked ? bestIndex(times, lower: true) : nil),
             StatLine("Delta", .delta, gaps),
-            StatLine("Average speed", .meanSpeed, p.map { whole($0?.meanSpeed) }, best: bestIndex(p.map { $0?.meanSpeed }, lower: false)),
-            StatLine("Top speed", .topSpeed, p.map { whole($0?.maxSpeed) }, best: bestIndex(p.map { $0?.maxSpeed }, lower: false)),
+            StatLine("Average speed", .meanSpeed, p.map { whole($0?.meanSpeed) }, best: sure ? bestIndex(p.map { $0?.meanSpeed }, lower: false) : nil),
+            StatLine("Top speed", .topSpeed, p.map { whole($0?.maxSpeed) }, best: sure ? bestIndex(p.map { $0?.maxSpeed }, lower: false) : nil),
             StatLine("Minimum speed", .minSpeed, p.map { whole($0?.minSpeed) }),
             StatLine("Full throttle, % time", .fullThrottle, p.map { share($0?.fullThrottle) }),
             StatLine("Braking, % time", .braking, p.map { share($0?.braking) }),
@@ -157,8 +164,8 @@ struct SummaryPane: View {
             DeskCell(text: first ? "\(z.kind.title) (\(z.count))" : "", color: z.kind.color, bold: true),
             DeskCell(text: cmp.traces[i].name, color: cmp.traces[i].color, bold: true),
             DeskCell(text: gap, bold: first),
-            .dim(cmp.count > 1 ? "\(z.wins[i])/\(z.count)" : "–"),
-            DeskCell(text: "\(Int(z.speeds[i]))"),
+            .dim(cmp.count > 1 ? "\(z.wins[i])/\(z.judged)" : "–"),
+            DeskCell(text: z.speeds[i].map { "\(Int($0))" } ?? "–"),
             .dim("\(Int(z.mixes[i].full.rounded()))%"),
         ]
         let kind: ZoneKind = z.kind
@@ -298,11 +305,13 @@ struct CornersPane: View {
             .dim(c.kind.short),
             .dim(String(format: "%.0f", c.distance)),
         ]
-        let fastest: Int = c.minSpeeds.map { Int($0) }.max() ?? 0
+        let fastest: Int = c.minSpeeds.indices.filter { c.known[$0] }.map { Int(c.minSpeeds[$0]) }.max() ?? 0
         for i in cmp.traces.indices {
-            cells.append(DeskCell(text: "\(Int(c.minSpeeds[i]))", color: cmp.traces[i].color, bold: cmp.count > 1 && Int(c.minSpeeds[i]) == fastest))
+            cells.append(DeskCell(text: c.known[i] ? "\(Int(c.minSpeeds[i]))" : "–", color: cmp.traces[i].color, bold: cmp.count > 1 && Int(c.minSpeeds[i]) == fastest))
         }
-        if cmp.count > 1 {
+        if cmp.count > 1 && !c.allKnown {
+            cells.append(.dim("no data"))
+        } else if cmp.count > 1 {
             let clear: Bool = c.margin >= Tune.minGap        // sotto, il nome resta ma senza colore: non è un fatto
             cells.append(DeskCell(text: "\(cmp.traces[c.winner].name) \(f3(c.margin))", color: clear ? cmp.traces[c.winner].color : Theme.dim))
         }
